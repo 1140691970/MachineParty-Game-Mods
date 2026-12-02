@@ -20,6 +20,7 @@ fn main() {
             commands::import_external_mod,
             commands::remove_external_mod,
             commands::launch_game,
+            commands::repair_game_via_steam,
             commands::open_author_url,
             commands::open_external_url,
         ])

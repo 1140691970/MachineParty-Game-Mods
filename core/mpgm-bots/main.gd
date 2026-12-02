@@ -204,13 +204,16 @@ func get_bot_profile(nid: int) -> Dictionary:
 	return {"skill": skill}
 
 
-func _is_connected_server() -> bool:
+func _is_connected_peer() -> bool:
 	return (
 		multiplayer != null
 		and multiplayer.has_multiplayer_peer()
 		and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
-		and multiplayer.is_server()
 	)
+
+
+func _is_connected_server() -> bool:
+	return _is_connected_peer() and multiplayer.is_server()
 
 
 func _connect_network() -> void:
@@ -473,7 +476,10 @@ func _leave_lobby() -> void:
 		var core = Engine.get_meta(&"mpm_core")
 		if core is Dictionary and core.get("event_bus") != null:
 			core["event_bus"].off("mpgm.capacity_changed", Callable(self, "_on_capacity_changed"))
-	if not _is_connected_server() or not locked:
+	if _is_connected_server():
+		if not locked:
+			_reset()
+	elif not _is_connected_peer():
 		_reset()
 
 
@@ -636,10 +642,18 @@ func _changed() -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func _sync_roster(roster: Dictionary[int, int], appearances: Dictionary[int, Array], difficulties: Dictionary[int, String] = {}) -> void:
-	bots.assign(roster)
-	outfits.assign(appearances)
-	bot_difficulties.assign(difficulties)
+func _sync_roster(roster: Dictionary, appearances: Dictionary, difficulties: Dictionary = {}) -> void:
+	bots.clear()
+	for k in roster.keys():
+		bots[int(k)] = int(roster[k])
+	outfits.clear()
+	for k in appearances.keys():
+		var app = appearances[k]
+		if app is Array:
+			outfits[int(k)] = (app as Array).duplicate()
+	bot_difficulties.clear()
+	for k in difficulties.keys():
+		bot_difficulties[int(k)] = str(difficulties[k])
 	_publish_meta()
 	_draw_rows()
 
@@ -719,10 +733,7 @@ func _send_presences(peer: int) -> void:
 		_configure_presence.rpc_id(peer, id, players.get_path_to(p), bots[id], p.customization)
 
 
-@rpc("authority", "call_remote", "reliable")
-func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) -> void:
-	var players = get_node("/root/PlayerManager")
-	var p = players.get_node(path)
+func _apply_presence_config(players: Node, p: Node, id: int, number: int, outfit: Array) -> void:
 	p.network_id = id
 	p.network_name = "Bot %d" % number
 	p.customization = outfit
@@ -737,6 +748,33 @@ func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) ->
 		p.local_controller_connected = false
 	p.set_multiplayer_authority(1)
 	players.player_presences[id] = p
+
+
+func _retry_configure_presence(id: int, path: NodePath, number: int, outfit: Array, attempt: int) -> void:
+	var players = get_node_or_null("/root/PlayerManager")
+	if players == null:
+		if attempt < 30:
+			call_deferred("_retry_configure_presence", id, path, number, outfit, attempt + 1)
+		return
+	var p = players.get_node_or_null(path)
+	if p == null:
+		if attempt < 30:
+			call_deferred("_retry_configure_presence", id, path, number, outfit, attempt + 1)
+		return
+	_apply_presence_config(players, p, id, number, outfit)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) -> void:
+	var players = get_node_or_null("/root/PlayerManager")
+	if players == null:
+		call_deferred("_retry_configure_presence", id, path, number, outfit, 1)
+		return
+	var p = players.get_node_or_null(path)
+	if p == null:
+		call_deferred("_retry_configure_presence", id, path, number, outfit, 1)
+		return
+	_apply_presence_config(players, p, id, number, outfit)
 
 
 func _lobby_seats() -> Array[int]:

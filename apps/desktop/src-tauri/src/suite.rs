@@ -75,7 +75,10 @@ pub struct GameCatalog {
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct ModStateFile {
+    #[serde(default)]
     pub disabled: Vec<String>,
+    #[serde(default)]
+    pub imported: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -109,6 +112,11 @@ pub struct SuiteStatus {
     pub installed_mods: Vec<String>,
     pub disabled_mods: Vec<String>,
     pub external_mods: Vec<ExternalModInfo>,
+    pub pck_integrity: pck_loader::PckIntegrity,
+    pub other_mods_detected: bool,
+    pub detected_conflicts: Vec<String>,
+    pub needs_steam_repair: bool,
+    pub repair_reason: Option<String>,
 }
 
 pub fn load_catalog() -> Result<GameCatalog, String> {
@@ -269,6 +277,72 @@ fn scan_external_mods(mods_dir: &Path, catalog: &GameCatalog) -> Vec<ExternalMod
     out
 }
 
+fn scan_other_mods(
+    mods_dir: &Path,
+    catalog: &GameCatalog,
+    state: &ModStateFile,
+    has_manifest: bool,
+) -> Vec<String> {
+    let mut allowed: BTreeSet<&str> = BTreeSet::new();
+    for c in &catalog.core_modules {
+        allowed.insert(c.id.as_str());
+    }
+    for g in &catalog.games {
+        allowed.insert(g.id.as_str());
+    }
+    for imp in &state.imported {
+        allowed.insert(imp.as_str());
+    }
+    if has_manifest {
+        allowed.insert("mpgm-core");
+    }
+
+    let mut out = Vec::new();
+    let Ok(entries) = fs::read_dir(mods_dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let folder = entry.file_name().to_string_lossy().to_string();
+        if folder.starts_with('.') || allowed.contains(folder.as_str()) {
+            continue;
+        }
+        let mod_json_path = path.join("mod.json");
+        if let Ok(raw) = fs::read_to_string(&mod_json_path)
+            && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+        {
+            if let Some(id) = val.get("id").and_then(|v| v.as_str()).map(str::trim)
+                && allowed.contains(id)
+            {
+                continue;
+            }
+            let name = val
+                .get("name")
+                .and_then(|v| v.as_str())
+                .map(str::trim)
+                .unwrap_or("");
+            if !name.is_empty() && name != folder {
+                out.push(format!("mods/{folder} ({name})"));
+            } else {
+                out.push(format!("mods/{folder}"));
+            }
+            continue;
+        }
+        let is_non_empty = fs::read_dir(&path)
+            .ok()
+            .and_then(|mut it| it.next())
+            .is_some();
+        if is_non_empty {
+            out.push(format!("mods/{folder}"));
+        }
+    }
+    out.sort();
+    out
+}
+
 pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
     let Some(pck_dir) = game::resolve_pck_dir(game_root) else {
         return Ok(SuiteStatus {
@@ -283,19 +357,42 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
             installed_mods: vec![],
             disabled_mods: vec![],
             external_mods: vec![],
+            pck_integrity: pck_loader::PckIntegrity::CleanVanilla,
+            other_mods_detected: false,
+            detected_conflicts: vec![],
+            needs_steam_repair: false,
+            repair_reason: None,
         });
     };
 
     let catalog = load_catalog()?;
     let game_running = game::is_game_running(&pck_dir).unwrap_or(false);
-    let loader_installed = pck_loader::read_managed_marker(&pck_dir)
-        .ok()
-        .flatten()
-        .is_some();
+    let pck_info = pck_loader::inspect_pck(&pck_dir);
+    let loader_installed = pck_info.integrity == pck_loader::PckIntegrity::MpgmInstalled;
     let mods_dir = pck_dir.join("mods");
     let manifest = read_manifest(&mods_dir);
     let state = read_state(&mods_dir);
     let external_mods = scan_external_mods(&mods_dir, &catalog);
+    let other_mod_dirs = scan_other_mods(&mods_dir, &catalog, &state, manifest.is_some());
+
+    let mut detected_conflicts = pck_info.findings;
+    detected_conflicts.extend(other_mod_dirs.iter().cloned());
+
+    let other_mods_detected = pck_info.integrity == pck_loader::PckIntegrity::OtherModDetected
+        || !other_mod_dirs.is_empty()
+        || (!detected_conflicts.is_empty()
+            && pck_info.integrity != pck_loader::PckIntegrity::MismatchOrModified);
+    let needs_steam_repair = matches!(
+        pck_info.integrity,
+        pck_loader::PckIntegrity::MismatchOrModified | pck_loader::PckIntegrity::OtherModDetected
+    ) || !detected_conflicts.is_empty();
+    let repair_reason = if pck_info.error_key.is_some() {
+        pck_info.error_key
+    } else if needs_steam_repair {
+        Some("otherModsDetected".to_string())
+    } else {
+        None
+    };
 
     let max_players = fs::read_to_string(mods_dir.join("mpgm-multiplayer").join("config.json"))
         .ok()
@@ -317,6 +414,11 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
         installed_mods: manifest.map(|m| m.managed_mods).unwrap_or_default(),
         disabled_mods: state.disabled,
         external_mods,
+        pck_integrity: pck_info.integrity,
+        other_mods_detected,
+        detected_conflicts,
+        needs_steam_repair,
+        repair_reason,
     })
 }
 
@@ -377,10 +479,12 @@ pub fn install_suite(
         .filter(|id| !required.contains(id.as_str()))
         .cloned()
         .collect();
+    let existing_state = read_state(&mods_dir);
     write_state(
         &mods_dir,
         &ModStateFile {
             disabled: filtered_disabled,
+            imported: existing_state.imported,
         },
     )?;
 
@@ -544,6 +648,11 @@ pub fn import_external_mod(game_root: &Path, source: &Path) -> Result<SuiteStatu
     let mods_dir = pck_dir.join("mods");
     fs::create_dir_all(&mods_dir).map_err(|_| "fileWriteError".to_string())?;
     copy_mod_dir(&mod_root, &mods_dir.join(id))?;
+    let mut state = read_state(&mods_dir);
+    if !state.imported.iter().any(|item| item == id) {
+        state.imported.push(id.to_string());
+        write_state(&mods_dir, &state)?;
+    }
     inspect_status(game_root)
 }
 
@@ -562,6 +671,7 @@ pub fn remove_external_mod(game_root: &Path, mod_id: &str) -> Result<SuiteStatus
     }
     let mut state = read_state(&mods_dir);
     state.disabled.retain(|id| id != mod_id);
+    state.imported.retain(|id| id != mod_id);
     let _ = write_state(&mods_dir, &state);
     inspect_status(game_root)
 }
@@ -600,6 +710,8 @@ mod tests {
         let status = import_external_mod(game_dir.path(), ext_src.path()).unwrap();
         assert_eq!(status.external_mods.len(), 1);
         assert_eq!(status.external_mods[0].id, "community-demo");
+        assert!(!status.needs_steam_repair);
+        assert!(!status.other_mods_detected);
 
         // Remove the external mod cleanly.
         let status = remove_external_mod(game_dir.path(), "community-demo").unwrap();
@@ -618,5 +730,68 @@ mod tests {
         let after_fp =
             pck_loader::file_fingerprint(&game_dir.path().join("Machine Party.pck")).unwrap();
         assert_eq!(after_fp, original_fp);
+    }
+
+    #[test]
+    fn inspect_status_detects_third_party_mods_and_requests_steam_repair() {
+        let game_dir = tempfile::tempdir().unwrap();
+        let backup_dir = tempfile::tempdir().unwrap();
+        fs::write(game_dir.path().join("Machine Party.exe"), b"exe").unwrap();
+        fs::write(
+            game_dir.path().join("Machine Party.pck"),
+            pck_loader::build_synthetic_pck_v3(),
+        )
+        .unwrap();
+
+        // Simulate third-party Overtime restore sidecar and an unmanaged folder in mods/.
+        fs::write(game_dir.path().join("overtime_restore.dat"), b"restore").unwrap();
+        let third_party_dir = game_dir.path().join("mods").join("lobby-bots");
+        fs::create_dir_all(&third_party_dir).unwrap();
+        fs::write(
+            third_party_dir.join("mod.json"),
+            r#"{"id":"lobby-bots","name":"Lobby Bots","version":"1.0.0","entry":"main.gd"}"#,
+        )
+        .unwrap();
+
+        let status = inspect_status(game_dir.path()).unwrap();
+        assert!(status.other_mods_detected);
+        assert!(status.needs_steam_repair);
+        assert!(
+            status
+                .detected_conflicts
+                .iter()
+                .any(|item| item == "MachineParty-Overtime (overtime_restore.dat)")
+        );
+        assert!(
+            status
+                .detected_conflicts
+                .iter()
+                .any(|item| item == "mods/lobby-bots (Lobby Bots)")
+        );
+
+        // Clean third-party leftovers and install MPGM suite, then mutate PCK externally.
+        let _ = fs::remove_file(game_dir.path().join("overtime_restore.dat"));
+        let _ = fs::remove_dir_all(game_dir.path().join("mods"));
+        let payload_root = resolve_payload_root().expect("repo payload root");
+        install_suite(game_dir.path(), &payload_root, backup_dir.path(), 16, &[]).unwrap();
+
+        let mut pck_bytes = fs::read(game_dir.path().join("Machine Party.pck")).unwrap();
+        pck_bytes.extend_from_slice(b"EXT_TAMPER");
+        fs::write(game_dir.path().join("Machine Party.pck"), pck_bytes).unwrap();
+
+        let status = inspect_status(game_dir.path()).unwrap();
+        assert_eq!(
+            status.pck_integrity,
+            pck_loader::PckIntegrity::MismatchOrModified
+        );
+        assert!(status.needs_steam_repair);
+        assert_eq!(
+            status.repair_reason.as_deref(),
+            Some("gameUpdatedOrModified")
+        );
+        assert_eq!(
+            restore_vanilla(game_dir.path(), backup_dir.path()).unwrap_err(),
+            "gameUpdatedOrModified"
+        );
     }
 }

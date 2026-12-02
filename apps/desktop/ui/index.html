@@ -75,10 +75,29 @@
             <button class="btn btn-danger btn-lg" id="btnRestore">
               <span id="btnRestoreText">一键还原纯净版</span>
             </button>
+            <button class="btn btn-warning btn-lg cta-full hidden" id="btnSteamRepair" type="button">
+              <span id="btnSteamRepairText">Steam 游戏修复</span>
+            </button>
             <button class="btn btn-launch btn-lg cta-full" id="btnLaunch">
               <span id="btnLaunchText">一键启动游戏</span>
             </button>
           </div>
+        </div>
+      </section>
+
+      <!-- Conflict / Corruption Steam Repair Alert -->
+      <section class="repair-alert hidden" id="repairAlert">
+        <div class="repair-alert-body">
+          <div class="repair-alert-title" id="repairAlertTitle">游戏文件与备份记录不一致</div>
+          <p class="repair-alert-desc" id="repairAlertDesc"></p>
+          <div class="repair-detected hidden" id="repairAlertDetectedWrap">
+            <span class="repair-detected-label" id="repairDetectedLabel">已检测到：</span>
+            <div class="tag-row" id="repairAlertList"></div>
+          </div>
+        </div>
+        <div class="repair-alert-actions">
+          <button class="btn btn-warning btn-sm" id="btnAlertSteamRepair" type="button">Steam 游戏修复</button>
+          <button class="btn btn-ghost btn-sm" id="btnAlertRecheck" type="button">重新检测</button>
         </div>
       </section>
 

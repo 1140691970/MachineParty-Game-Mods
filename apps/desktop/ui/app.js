@@ -6,6 +6,7 @@ const state = {
   catalog: null,
   gameRoot: localStorage.getItem("mpgm-game-root") || "",
   status: null,
+  lastRepairError: null,
   maxPlayers: 16,
   disabledSet: new Set(),
   search: "",
@@ -13,6 +14,14 @@ const state = {
   showCovers: localStorage.getItem("mpgm-show-covers") !== "0",
   busy: false,
 };
+
+const REPAIRABLE_ERRORS = new Set([
+  "gameUpdatedOrModified",
+  "restoreVerifyFailed",
+  "restoreCorrupt",
+  "externalLoaderPresent",
+  "otherModsDetected",
+]);
 
 const $ = (id) => document.getElementById(id);
 
@@ -66,6 +75,10 @@ function renderStaticText() {
   $("gameSearch").placeholder = m.searchPlaceholder;
   $("footerNote").textContent = m.footerNote;
   $("authorLabel").textContent = m.authorLabel;
+  $("btnSteamRepairText").textContent = m.steamRepairBtn;
+  $("btnAlertSteamRepair").textContent = m.steamRepairBtn;
+  $("btnAlertRecheck").textContent = m.recheckBtn;
+  $("repairDetectedLabel").textContent = m.repairDetectedLabel;
   syncCoverToggleUi();
 
   document.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -78,6 +91,14 @@ function renderStatus() {
   const s = state.status;
   const pill = $("statusPill");
   const text = $("statusText");
+  const repairErr = state.lastRepairError;
+  const showRepair =
+    Boolean(s?.validGame && (s.needsSteamRepair || s.otherModsDetected)) || Boolean(repairErr);
+  const isMismatch =
+    s?.pckIntegrity === "mismatchOrModified" ||
+    repairErr === "gameUpdatedOrModified" ||
+    repairErr === "restoreVerifyFailed" ||
+    repairErr === "restoreCorrupt";
 
   $("gamePathValue").textContent = state.gameRoot || m.noGameFound;
   $("capacityBadge").textContent = `${state.maxPlayers} ${m.playersUnit}`;
@@ -88,6 +109,12 @@ function renderStatus() {
   } else if (s.gameRunning) {
     pill.className = "status-pill warning";
     text.textContent = m.statusRunning;
+  } else if (s.pckIntegrity === "mismatchOrModified" || repairErr === "gameUpdatedOrModified") {
+    pill.className = "status-pill warning";
+    text.textContent = m.statusModified;
+  } else if (s.pckIntegrity === "otherModDetected" || s.otherModsDetected) {
+    pill.className = "status-pill warning";
+    text.textContent = m.statusOtherMods;
   } else if (s.installed) {
     pill.className = "status-pill installed";
     text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.1"})`;
@@ -97,10 +124,16 @@ function renderStatus() {
   }
 
   const canAct = Boolean(s?.validGame) && !s?.gameRunning && !state.busy;
+  const repairDisabled = state.busy || Boolean(s?.gameRunning);
   $("btnInstall").disabled = !canAct;
   $("btnRestore").disabled = !canAct || !s?.loaderInstalled;
   $("btnLaunch").disabled = !Boolean(s?.validGame) || state.busy;
   $("btnImportMod").disabled = !canAct;
+  $("btnSteamRepair").classList.toggle("hidden", !showRepair);
+  $("btnSteamRepair").disabled = repairDisabled;
+  $("repairAlert").classList.toggle("hidden", !showRepair);
+  $("btnAlertSteamRepair").disabled = repairDisabled;
+  $("btnAlertRecheck").disabled = state.busy;
   $("btnInstallText").textContent = state.busy
     ? m.working
     : s?.installed
@@ -108,6 +141,19 @@ function renderStatus() {
       : m.installBtn;
   $("btnRestoreText").textContent = state.busy ? m.working : m.restoreBtn;
   $("btnLaunchText").textContent = m.launchBtn;
+
+  if (showRepair) {
+    $("repairAlertTitle").textContent = isMismatch ? m.repairTitleMismatch : m.repairTitleOtherMods;
+    $("repairAlertDesc").textContent = m.repairDesc;
+    const conflicts = s?.detectedConflicts || [];
+    $("repairAlertDetectedWrap").classList.toggle("hidden", conflicts.length === 0);
+    $("repairAlertList").innerHTML = conflicts
+      .map((item) => `<span class="tag tag-conflict">${escapeHtml(item)}</span>`)
+      .join("");
+  } else {
+    $("repairAlertDetectedWrap").classList.add("hidden");
+    $("repairAlertList").innerHTML = "";
+  }
 }
 
 function renderAuthorRow(item, m) {
@@ -340,12 +386,23 @@ async function refreshGameStatus() {
 
 async function autoDetectGame() {
   clearBanner();
+  state.lastRepairError = null;
   const detected = await bridge.detectGames();
   if (detected.length > 0) {
     state.gameRoot = detected[0];
     localStorage.setItem("mpgm-game-root", state.gameRoot);
   }
   await refreshGameStatus();
+}
+
+async function handleSteamRepair() {
+  clearBanner();
+  try {
+    await bridge.repairGameViaSteam(state.gameRoot || "");
+    showBanner("info", t().steamRepairLaunched);
+  } catch (e) {
+    showBanner("error", translateError(e));
+  }
 }
 
 async function boot() {
@@ -384,12 +441,21 @@ async function boot() {
 
   $("btnPickFolder").addEventListener("click", async () => {
     clearBanner();
+    state.lastRepairError = null;
     const chosen = await bridge.pickGameFolder();
     if (chosen) {
       state.gameRoot = chosen;
       localStorage.setItem("mpgm-game-root", chosen);
       await refreshGameStatus();
     }
+  });
+
+  $("btnSteamRepair").addEventListener("click", handleSteamRepair);
+  $("btnAlertSteamRepair").addEventListener("click", handleSteamRepair);
+  $("btnAlertRecheck").addEventListener("click", async () => {
+    state.lastRepairError = null;
+    clearBanner();
+    await refreshGameStatus();
   });
 
   $("btnInstall").addEventListener("click", async () => {
@@ -403,8 +469,14 @@ async function boot() {
         state.maxPlayers,
         Array.from(state.disabledSet)
       );
+      state.lastRepairError = null;
       showBanner("success", t().installSuccess);
     } catch (e) {
+      const key = String(e || "");
+      if (REPAIRABLE_ERRORS.has(key)) {
+        state.lastRepairError = key;
+        await refreshGameStatus();
+      }
       showBanner("error", translateError(e));
     } finally {
       state.busy = false;
@@ -420,8 +492,14 @@ async function boot() {
     try {
       state.status = await bridge.restoreGameVanilla(state.gameRoot);
       state.disabledSet.clear();
+      state.lastRepairError = null;
       showBanner("success", t().restoreSuccess);
     } catch (e) {
+      const key = String(e || "");
+      if (REPAIRABLE_ERRORS.has(key)) {
+        state.lastRepairError = key;
+        await refreshGameStatus();
+      }
       showBanner("error", translateError(e));
     } finally {
       state.busy = false;

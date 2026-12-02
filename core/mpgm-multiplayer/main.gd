@@ -14,6 +14,12 @@ const META_KEY := &"mpgm_multiplayer"
 const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 
 const MULTIPLAYER_OVERRIDES := {
+	"res://modules/multiplayer/backends/enet_backend.gd": "override_enet_backend.gd",
+	"res://modules/multiplayer/backends/steam_backend.gd": "override_steam_backend.gd",
+	"res://modules/multiplayer/network_manager.gd": "override_network_manager.gd",
+	"res://modules/multiplayer_lobby/components/lobby_handler/lobby_handler.gd": "override_lobby_handler.gd",
+	"res://scenes/lobby/scripts/lobby_scene.gd": "override_lobby_scene.gd",
+	"res://modules/multiplayer_lobby/multiplayer_menu.gd": "override_multiplayer_menu.gd",
 	"res://minigames/intermission_new/components/intermission_briefing_screen.gd": "override_briefing.gd",
 	"res://minigames/intermission_new/components/intermission_score_screen.gd": "override_score_screen.gd",
 	"res://minigames/intermission_new/components/user_container_order_manager.gd": "override_order_manager.gd",
@@ -104,6 +110,9 @@ var _cam_saved: bool = false
 var _steam_synced_lobby_id: int = 0
 var _steam_synced_limit: int = 0
 var _watch_accum: float = 0.0
+var _seats_synced_target: int = 0
+var _syncing_seats: bool = false
+var _last_connected_sig: String = ""
 
 
 func _mod_init(loader) -> void:
@@ -258,10 +267,25 @@ func _is_connected_server() -> bool:
 	)
 
 
+func _bot_count() -> int:
+	if Engine.has_meta(&"mpgm_bots"):
+		var bm = Engine.get_meta(&"mpgm_bots")
+		if bm is Dictionary:
+			var bots_dict = (bm as Dictionary).get("bots", null)
+			if bots_dict is Dictionary:
+				return (bots_dict as Dictionary).size()
+	return 0
+
+
 func _apply_network_capacity() -> void:
 	var net = _network()
-	if net != null and "max_player_count" in net:
-		net.max_player_count = max_players
+	if net != null:
+		if "_mp8_cap_locked" in net:
+			net.set("_mp8_cap_locked", false)
+		if "_mp8_cap_want" in net:
+			net.set("_mp8_cap_want", max_players)
+		if "max_player_count" in net:
+			net.max_player_count = max_players
 	if net != null and "active_backend" in net and net.active_backend != null:
 		var backend = net.active_backend
 		if "max_players" in backend:
@@ -270,11 +294,43 @@ func _apply_network_capacity() -> void:
 		if steam != null and "lobby_id" in backend:
 			var lid: int = int(backend.lobby_id)
 			if lid > 0 and _is_connected_server():
-				if lid != _steam_synced_lobby_id or _steam_synced_limit != max_players:
-					var ok: bool = bool(steam.setLobbyMemberLimit(lid, max_players))
+				var human_count: int = 1
+				if "connected_players" in backend and backend.connected_players is Dictionary:
+					human_count = maxi(human_count, (backend.connected_players as Dictionary).size())
+				if steam.has_method("getNumLobbyMembers"):
+					human_count = maxi(human_count, int(steam.call("getNumLobbyMembers", lid)))
+				var expected_limit: int = maxi(human_count, max_players - _bot_count())
+				if steam.has_method("getLobbyMemberLimit"):
+					var cur_limit: int = int(steam.call("getLobbyMemberLimit", lid))
+					if cur_limit > 0 and cur_limit < expected_limit:
+						_steam_synced_limit = 0
+				if lid != _steam_synced_lobby_id or _steam_synced_limit != expected_limit:
+					var ok: bool = bool(steam.setLobbyMemberLimit(lid, expected_limit))
 					if ok:
 						_steam_synced_lobby_id = lid
-						_steam_synced_limit = max_players
+						_steam_synced_limit = expected_limit
+
+
+func _connected_players_signature() -> String:
+	var net = _network()
+	if net == null or not ("active_backend" in net) or net.active_backend == null:
+		return ""
+	var backend = net.active_backend
+	if not ("connected_players" in backend) or not (backend.connected_players is Dictionary):
+		return ""
+	var cp: Dictionary = backend.connected_players as Dictionary
+	var pids: Array = cp.keys()
+	pids.sort()
+	var parts := PackedStringArray()
+	for pid in pids:
+		var info = cp[pid]
+		var pname: String = ""
+		var is_dbg: bool = false
+		if info is Dictionary:
+			pname = str((info as Dictionary).get("name", ""))
+			is_dbg = bool((info as Dictionary).get("debug", false))
+		parts.append("%s:%s:%s" % [str(pid), pname, "1" if is_dbg else "0"])
+	return "|".join(parts)
 
 
 func _process(delta: float) -> void:
@@ -286,6 +342,12 @@ func _process(delta: float) -> void:
 	_watch_accum = 0.0
 
 	_apply_network_capacity()
+
+	var cur_sig: String = _connected_players_signature()
+	if cur_sig != _last_connected_sig:
+		_last_connected_sig = cur_sig
+		if _lobby.has_method("update_player_list"):
+			_lobby.update_player_list()
 
 	var seat_map = _lobby.get("player_order_by_seat")
 	var current_size: int = 0
@@ -306,7 +368,11 @@ func _on_node_added(node: Node) -> void:
 	if node == null or node.get_script() == null:
 		return
 	var script_path: String = str(node.get_script().resource_path)
-	if script_path.ends_with("multiplayer_menu.gd") or script_path.ends_with("network_manager.gd"):
+	if script_path.ends_with("multiplayer_menu.gd"):
+		call_deferred("_apply_network_capacity")
+		if _lobby != node and "lobby_handler" in node:
+			_on_lobby_entered(node)
+	elif script_path.ends_with("network_manager.gd"):
 		call_deferred("_apply_network_capacity")
 	elif (script_path.begins_with("res://minigames/") and not script_path.begins_with("res://minigames/intermission")) or node.has_signal(&"minigame_ready"):
 		if _spawn_topup != null:
@@ -316,6 +382,8 @@ func _on_node_added(node: Node) -> void:
 
 func _on_lobby_entered(lobby: Node) -> void:
 	_lobby = lobby
+	_seats_synced_target = 0
+	_syncing_seats = false
 	_extra_players.clear()
 	_base_positions.clear()
 	_base_rotations.clear()
@@ -338,14 +406,33 @@ func _on_lobby_entered(lobby: Node) -> void:
 	_steam_synced_lobby_id = 0
 	_steam_synced_limit = 0
 	_watch_accum = 0.0
+	_last_connected_sig = ""
 	if Engine.has_meta(META_KEY):
 		var meta = Engine.get_meta(META_KEY)
 		if meta is Dictionary:
 			meta.erase("lobby_panel_mount")
 			meta.erase("lobby_panel_sep")
 	_apply_network_capacity()
-	if not lobby.ready.is_connected(_setup_lobby_capacity):
+	if lobby.is_node_ready():
+		_setup_lobby_capacity()
+	elif not lobby.ready.is_connected(_setup_lobby_capacity):
 		lobby.ready.connect(_setup_lobby_capacity, CONNECT_ONE_SHOT)
+
+
+func ensure_lobby_seats_ready(lobby: Node = null) -> void:
+	if _syncing_seats:
+		return
+	if lobby != null and is_instance_valid(lobby) and _lobby != lobby:
+		_on_lobby_entered(lobby)
+	if _lobby == null or not is_instance_valid(_lobby):
+		return
+	var target: int = maxi(_base_seat_count, max_players)
+	if "lobby_handler" in _lobby and _lobby.lobby_handler != null:
+		var handler = _lobby.lobby_handler
+		if "players" in handler and handler.players is Array:
+			if (handler.players as Array).size() < target or _seats_synced_target != target:
+				_sync_lobby_3d_seats(false)
+	_ensure_seat_map_size(target)
 
 
 func _setup_lobby_capacity() -> void:
@@ -917,7 +1004,31 @@ func _ensure_seat_map_size(target: int) -> void:
 			arr.pop_back()
 
 
-func _sync_lobby_3d_seats() -> void:
+func _remap_clone_exports(source: Node, copy: Node, source_root: Node, copy_root: Node) -> void:
+	if source == null or copy == null:
+		return
+	for property in source.get_property_list():
+		if not (int(property.usage) & PROPERTY_USAGE_SCRIPT_VARIABLE):
+			continue
+		var value = source.get(property.name)
+		if value is Node and (value == source_root or source_root.is_ancestor_of(value)):
+			copy.set(property.name, copy_root.get_node(source_root.get_path_to(value)))
+		elif value is Array:
+			var rebound: Array = value.duplicate()
+			var changed: bool = false
+			for i in rebound.size():
+				if rebound[i] is Node and (rebound[i] == source_root or source_root.is_ancestor_of(rebound[i])):
+					rebound[i] = copy_root.get_node(source_root.get_path_to(rebound[i]))
+					changed = true
+			if changed:
+				copy.set(property.name, rebound)
+	for i in mini(source.get_child_count(), copy.get_child_count()):
+		_remap_clone_exports(source.get_child(i), copy.get_child(i), source_root, copy_root)
+
+
+func _sync_lobby_3d_seats(refresh_list: bool = true) -> void:
+	if _syncing_seats:
+		return
 	if _lobby == null or not is_instance_valid(_lobby):
 		return
 	if not ("lobby_handler" in _lobby) or _lobby.lobby_handler == null:
@@ -925,6 +1036,7 @@ func _sync_lobby_3d_seats() -> void:
 	var handler = _lobby.lobby_handler
 	if not ("players" in handler) or not (handler.players is Array) or handler.players.size() < 2:
 		return
+	_syncing_seats = true
 
 	if _base_positions.is_empty():
 		_base_seat_count = handler.players.size()
@@ -949,6 +1061,7 @@ func _sync_lobby_3d_seats() -> void:
 	var target: int = maxi(_base_seat_count, max_players)
 	var players_parent: Node = (handler.players[0] as Node).get_parent()
 	if players_parent == null:
+		_syncing_seats = false
 		return
 
 	var wide: float = _apply_room_width(players_parent, target)
@@ -960,19 +1073,31 @@ func _sync_lobby_3d_seats() -> void:
 		var src_slot: Node3D = handler.players[tpl_idx] as Node3D
 		var src_assigner: Node = handler.customization_assigners[tpl_idx] as Node if tpl_idx < handler.customization_assigners.size() else null
 		var src_nametag: Node = handler.nametags[tpl_idx] as Node if tpl_idx < handler.nametags.size() else null
+		var has_models: bool = "player_models" in handler and handler.player_models is Array
+		var src_model: Node = handler.player_models[tpl_idx] as Node if (has_models and tpl_idx < handler.player_models.size()) else null
 		if src_slot == null:
 			break
 
-		var dup: Node3D = src_slot.duplicate() as Node3D
+		# Use duplicate(14) (groups | scripts | instantiation) without DUPLICATE_SIGNALS
+		# so runtime Skeleton3D.skeleton_updated connections are not duplicated onto clones.
+		var dup: Node3D = src_slot.duplicate(14) as Node3D
 		if dup == null:
 			break
 		dup.name = "MpgmSlot%d" % seat_idx
+		_remap_clone_exports(src_slot, dup, src_slot, dup)
 		players_parent.add_child(dup)
 		dup.position = (_base_positions[tpl_idx] as Vector3) + _row_offset_for(row_idx, target)
 		dup.visible = false
 
 		handler.players.append(dup)
 		_extra_players.append(dup)
+
+		if has_models and src_model != null:
+			if src_slot.is_ancestor_of(src_model):
+				var cloned_m := dup.get_node_or_null(src_slot.get_path_to(src_model))
+				handler.player_models.append(cloned_m if cloned_m != null else src_model)
+			else:
+				handler.player_models.append(src_model)
 
 		if src_assigner != null and src_slot.is_ancestor_of(src_assigner):
 			var rel_a: NodePath = src_slot.get_path_to(src_assigner)
@@ -1037,8 +1162,10 @@ func _sync_lobby_3d_seats() -> void:
 		_sync_chair_rows(players_parent, target)
 
 	_ensure_seat_map_size(target)
+	_seats_synced_target = target
+	_syncing_seats = false
 
-	if _lobby.has_method("update_player_list"):
+	if refresh_list and _lobby.has_method("update_player_list"):
 		_lobby.update_player_list()
 
 

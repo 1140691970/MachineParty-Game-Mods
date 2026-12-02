@@ -39,6 +39,11 @@ export async function inspectGame(gameRoot) {
       ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "template-sprint", "template-arena"]
       : [],
     disabledMods: [...mockDisabled],
+    pckIntegrity: "cleanVanilla",
+    otherModsDetected: false,
+    detectedConflicts: [],
+    needsSteamRepair: false,
+    repairReason: null,
   };
 }
 
@@ -74,6 +79,11 @@ export async function toggleModEnabled(gameRoot, modId, enabled) {
 
 export async function launchGame(gameRoot) {
   if (hasTauri()) return invoke("launch_game", { gameRoot });
+  return null;
+}
+
+export async function repairGameViaSteam(gameRoot) {
+  if (hasTauri()) return invoke("repair_game_via_steam", { gameRoot });
   return null;
 }
 

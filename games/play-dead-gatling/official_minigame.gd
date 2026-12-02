@@ -36,13 +36,28 @@ func player_loaded(network_id: int):
 	all_players_loaded()
 
 
+func _mpgm_bot_ids() -> Dictionary:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var bots = (meta as Dictionary).get("bots", {})
+			if bots is Dictionary:
+				return bots as Dictionary
+	return {}
+
+
 func all_players_loaded():
 	if is_all_player_loaded:
 		return
 	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		return
-	var ids: Array = PlayerManager.player_presences.keys()
-	for id in ids:
+	var bot_ids: Dictionary = _mpgm_bot_ids()
+	for id in PlayerManager.player_presences.keys():
+		if bot_ids.has(int(id)):
+			continue
+		var presence = PlayerManager.player_presences[id]
+		if presence != null and bool(presence.get("debug_player")):
+			continue
 		if not players_loaded.has(id):
 			return
 	is_all_player_loaded = true
@@ -57,6 +72,8 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 	ids.sort()
 	for id in ids:
 		var presence = PlayerManager.player_presences[id]
+		if presence != null and bool(presence.get("debug_player")):
+			continue
 		var cust = presence.get("customization")
 		roster.append({
 			"id": roster.size(),

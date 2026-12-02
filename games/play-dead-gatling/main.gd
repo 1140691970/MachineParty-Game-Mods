@@ -28,34 +28,34 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"80m 废墟逃生：[W/S/A/D] 冲刺，红光扫来按住 [Shift/Ctrl/C] 扑倒装死（趴太久会打喷嚏暴露！），[Space/E] 近身飞踹坑队友，[F/右键] 释放尖叫鸡、废机油、搋子钩等恶搞道具，在防爆门闭合前滑铲逃入安全屋！",
-		"80m 廢墟逃生：[W/S/A/D] 衝刺，紅光掃來按住 [Shift/Ctrl/C] 撲倒裝死（趴太久會打噴嚏暴露！），[Space/E] 近身飛踹坑隊友，[F/右鍵] 釋放尖叫雞、廢機油、搋子鉤等惡搞道具，在防爆門閉合前滑鏟逃入安全屋！",
-		"80m wreckage escape: sprint with [WASD], hold [Shift/Ctrl/C] to play dead under red spotlights (don't hold too long or you'll sneeze!), [Space/E] kick rivals, [F/Right-Click] use chaos gadgets, and slide under the closing blast door!"
+		"60秒障碍冲刺：[W/S/A/D] 冲刺，[Space] 跳跃躲过低矮横杆，[Shift/Ctrl/C] 滑铲钻过高位横梁（起身后方可再次滑铲），左右走位穿过防爆墙缺口，[鼠标左键 / E] 推人，[F / 右键] 释放恶搞道具！撞到障碍或掉落深渊将退回起点并获得 1.5s 无敌保护！",
+		"60秒障礙衝刺：[W/S/A/D] 衝刺，[Space] 跳躍躲過低矮橫桿，[Shift/Ctrl/C] 滑鏟鑽過高位橫樑（起身後方可再次滑鏟），左右走位穿過防爆牆缺口，[滑鼠左鍵 / E] 推人，[F / 右鍵] 釋放惡搞道具！撞到障礙或掉落深淵將退回起點並獲得 1.5s 無敵保護！",
+		"60s Obstacle Sprint: sprint with [WASD], press [Space] to jump over low bars, [Shift/Ctrl/C] to slide under high beams (stand up before sliding again), weave through 2.4m blast wall gaps, [Left-Click / E] to shove rivals, [F / RMB] for chaos gadgets!"
 	)
 
 
 static func _controls_data() -> Array:
 	return [
 		{
-			"control_text": _pick_loc("冲刺 [W前 S后 A左 D右]", "衝刺 [W前 S後 A左 D右]", "SPRINT [WASD]"),
+			"control_text": _pick_loc("移动冲刺 [W前 S后 A左 D右]", "移動衝刺 [W前 S後 A左 D右]", "SPRINT [WASD]"),
 			"controller_text": "MOVE",
 			"keyboard_icons": ["KeyboardWASD"],
 			"controller_icons": ["ControllerAnalog"],
 		},
 		{
-			"control_text": _pick_loc("扑倒装死 / 滑铲 [Shift / C]", "撲倒裝死 / 滑鏟 [Shift / C]", "PLAY DEAD / SLIDE [SHIFT / C]"),
-			"controller_text": "CROUCH",
-			"keyboard_icons": [],
-			"controller_icons": ["ControllerFaceEast"],
-		},
-		{
-			"control_text": _pick_loc("飞踹互坑 [Space / E]", "飛踹互坑 [Space / E]", "SHOVE / KICK [SPACE / E]"),
-			"controller_text": "SHOVE",
+			"control_text": _pick_loc("跳跃躲低栏 [Space]", "跳躍躲低欄 [Space]", "JUMP [SPACE]"),
+			"controller_text": "JUMP",
 			"keyboard_icons": [],
 			"controller_icons": ["ControllerFaceSouth"],
 		},
 		{
-			"control_text": _pick_loc("恶搞道具 [F / 右键]", "惡搞道具 [F / 右鍵]", "CHAOS GADGET [F / RMB]"),
+			"control_text": _pick_loc("低姿滑铲 [Shift / Ctrl / C]", "低姿滑鏟 [Shift / Ctrl / C]", "SLIDE [SHIFT / CTRL / C]"),
+			"controller_text": "SLIDE",
+			"keyboard_icons": [],
+			"controller_icons": ["ControllerFaceEast"],
+		},
+		{
+			"control_text": _pick_loc("推人 [左键 / E] · 道具 [F / 右键]", "推人 [左鍵 / E] · 道具 [F / 右鍵]", "SHOVE [LMB / E] · GADGET [F / RMB]"),
 			"controller_text": "ITEM",
 			"keyboard_icons": ["MouseRightButton"],
 			"controller_icons": ["ControllerFaceWest"],

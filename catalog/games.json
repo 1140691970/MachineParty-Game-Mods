@@ -137,14 +137,14 @@
         "en": "Play Dead Gatling"
       },
       "summary": {
-        "zh-CN": "80m 废墟逃生关卡，躲避加特林扫射、装死低姿滑铲，支持 8/16 人动态扩容。",
-        "zh-TW": "80m 廢墟逃生關卡，躲避加特林掃射、裝死低姿滑鏟，支援 8/16 人動態擴容。",
-        "en": "80m wreckage escape: dodge gatling fire, play dead and slide under the closing blast door, with 8/16-player dynamic scaling."
+        "zh-CN": "60 秒第一人称工业工厂障碍冲刺：跳跃躲低栏、滑铲钻高梁、穿缺口防爆墙、左键推人，撞障退回起点重生，支持 8/16 人动态扩容。",
+        "zh-TW": "60 秒第一人稱工業工廠障礙衝刺：跳躍躲低欄、滑鏟鑽高樑、穿缺口防爆牆、左鍵推人，撞障退回起點重生，支援 8/16 人動態擴容。",
+        "en": "60s first-person factory obstacle sprint: jump low bars, slide under high beams, weave through blast wall gaps, shove with LMB (respawns at start on hit), with 8/16-player scaling."
       },
       "controls": {
-        "zh-CN": "W 前 / S 后 / A 左 / D 右 冲刺，Shift/Ctrl 装死（机械狂欢官方人物模型）",
-        "zh-TW": "W 前 / S 後 / A 左 / D 右 衝刺，Shift/Ctrl 裝死（機械狂歡官方人物模型）",
-        "en": "W forward / S back / A left / D right, Shift/Ctrl to play dead (official Machine Party characters)"
+        "zh-CN": "WASD 移动，Space 跳跃，Shift/Ctrl/C 滑铲，左键/E 推人，F/右键 道具（机械狂欢官方人物模型）",
+        "zh-TW": "WASD 移動，Space 跳躍，Shift/Ctrl/C 滑鏟，左鍵/E 推人，F/右鍵 道具（機械狂歡官方人物模型）",
+        "en": "WASD move, Space jump, Shift/Ctrl/C slide, LMB/E shove, F/RMB gadget (official Machine Party characters)"
       }
     },
     {

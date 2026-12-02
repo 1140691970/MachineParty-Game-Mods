@@ -140,6 +140,17 @@ pub fn launch_game(game_root: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn repair_game_via_steam(game_root: String) -> Result<(), String> {
+    if !game_root.trim().is_empty()
+        && let Some(pck_dir) = game::resolve_pck_dir(&PathBuf::from(&game_root))
+        && game::is_game_running(&pck_dir)?
+    {
+        return Err("gameRunning".into());
+    }
+    game::open_steam_validate()
+}
+
+#[tauri::command]
 pub fn open_author_url() -> Result<(), String> {
     open_external_url("https://github.com/1140691970".to_string())
 }

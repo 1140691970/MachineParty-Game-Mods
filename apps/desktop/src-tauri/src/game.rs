@@ -6,6 +6,31 @@ use std::{
 
 pub const STEAM_APP_ID: u32 = 4108000;
 
+pub fn steam_validate_uri() -> String {
+    format!("steam://validate/{STEAM_APP_ID}")
+}
+
+/// Launches Steam's integrity verification (`steam://validate/4108000`) for Machine Party.
+pub fn open_steam_validate() -> Result<(), String> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let uri = steam_validate_uri();
+        Command::new("cmd")
+            .args(["/C", "start", "", &uri])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|_| "steamRepairFailed".to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("steamRepairFailed".into())
+    }
+}
+
 fn has_game_files(dir: &Path) -> bool {
     ["Machine Party.exe", "Machine Party.pck"]
         .iter()
@@ -93,12 +118,13 @@ pub fn steam_installations() -> Vec<PathBuf> {
 #[cfg(windows)]
 pub fn is_game_running(pck_dir: &Path) -> Result<bool, String> {
     use std::ffi::OsStr;
-    use sysinfo::{ProcessRefreshKind, RefreshKind, System};
+    use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
     let target_exe = pck_dir.join("Machine Party.exe");
     let target_id = file_id::get_file_id(&target_exe).map_err(|_| "invalidGame".to_string())?;
     let system = System::new_with_specifics(
-        RefreshKind::nothing().with_processes(ProcessRefreshKind::nothing()),
+        RefreshKind::nothing()
+            .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
     );
     for process in system.processes().values() {
         if process
@@ -142,5 +168,10 @@ mod tests {
             Some(nested.clone())
         );
         assert_eq!(resolve_pck_dir(&nested), Some(nested));
+    }
+
+    #[test]
+    fn steam_validate_uri_matches_app_id() {
+        assert_eq!(steam_validate_uri(), "steam://validate/4108000");
     }
 }

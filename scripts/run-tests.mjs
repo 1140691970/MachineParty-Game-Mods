@@ -89,6 +89,9 @@ test("UI i18n dictionary has zh-CN, zh-TW, and en parity", async () => {
   const baseKeys = Object.keys(MESSAGES["zh-CN"]).sort();
   assert.deepEqual(Object.keys(MESSAGES["zh-TW"]).sort(), baseKeys);
   assert.deepEqual(Object.keys(MESSAGES["en"]).sort(), baseKeys);
+  const baseErrorKeys = Object.keys(MESSAGES["zh-CN"].errors).sort();
+  assert.deepEqual(Object.keys(MESSAGES["zh-TW"].errors).sort(), baseErrorKeys);
+  assert.deepEqual(Object.keys(MESSAGES["en"].errors).sort(), baseErrorKeys);
 });
 
 console.log(`\nAll ${passed} contract tests passed!`);
