@@ -1,0 +1,433 @@
+extends "res://minigames/duck_hunt/scripts/duck_hunt.gd"
+
+## 4-16P compatibility override for DuckHunt (猎鸭).
+## Fixes:
+## 1. Runs _unlock_spawners(self) BEFORE super._ready().
+## 2. Fixes fatal `player_character.setup_rpc` typo -> vanilla `teleport_rpc.rpc(sp.global_position)`
+##    AND `dead` signal (not `died`).
+## 3. Places <=2 hunters cleanly inside the window opening (no right-wall clipping!) and
+##    places >2 hunters (3rd/4th) behind the front row AND elevated +0.72m on visual step-stools
+##    so every hunter has a clear unobstructed sightline without overlapping teammates.
+## 4. Normalizes multi-hunter kill points and configures balanced tier stats per hunter.
+## 5. Fixes RoleReveal/Round transition params and prefixes new RPCs with `zz_mpgm_`.
+
+var mpgm_owns_spawns: bool = true
+
+const _FRONT_HALF_SPAN: float = 1.45
+const _BACK_HALF_SPAN: float = 0.80
+const _BACK_ROW_STEP_Y: float = 0.72
+const _BACK_ROW_DEPTH: float = 1.15
+
+var _hunter_players: Array[DuckHuntHunterPlayer] = []
+var _span_set: bool = false
+var _span_min: float = -5.0
+var _span_max: float = 5.0
+var _mpgm_round_transitioned: bool = false
+var _mpgm_initial_ducks: int = 0
+var _mpgm_ducks_killed: int = 0
+var _mpgm_hunter_points_awarded: int = 0
+
+
+static func _unlock_spawners(node: Node) -> void:
+	if node == null or not is_instance_valid(node):
+		return
+	if node is MultiplayerSpawner:
+		var sp: MultiplayerSpawner = node as MultiplayerSpawner
+		if sp.spawn_limit > 0:
+			sp.spawn_limit = 0
+	for ch in node.get_children():
+		_unlock_spawners(ch)
+
+
+static func _is_bot_id(nid: int) -> bool:
+	if nid >= 2147480000:
+		return true
+	if Engine.has_meta(&"mpgm_bots"):
+		var bm = Engine.get_meta(&"mpgm_bots")
+		if bm is Dictionary:
+			var bots_dict = (bm as Dictionary).get("bots", null)
+			if bots_dict is Dictionary and (bots_dict as Dictionary).has(nid):
+				return true
+	return false
+
+
+func _ready() -> void:
+	_unlock_spawners(self)
+	super._ready()
+	if multiplayer.is_server():
+		if countdown_state != null and countdown_state.has_signal(&"countdown_started"):
+			if not countdown_state.countdown_started.is_connected(_on_mpgm_countdown_started):
+				countdown_state.countdown_started.connect(_on_mpgm_countdown_started)
+		if state_machine != null and state_machine.has_signal(&"state_changed"):
+			if not state_machine.state_changed.is_connected(_on_mpgm_state_transitioned):
+				state_machine.state_changed.connect(_on_mpgm_state_transitioned)
+
+
+func _on_mpgm_countdown_started() -> void:
+	_enable_all_hunters_aim()
+
+
+func _on_mpgm_state_transitioned(state_name: StringName) -> void:
+	if state_name == &"Countdown" or state_name == &"Play":
+		_enable_all_hunters_aim()
+
+
+func _enable_all_hunters_aim() -> void:
+	if not multiplayer.is_server():
+		return
+	for h in _hunter_players:
+		if is_instance_valid(h) and h.has_method("set_can_aim_rpc"):
+			h.set_can_aim_rpc.rpc(true)
+
+
+func _hunter_count(total_players: int) -> int:
+	if total_players <= 5:
+		return 1
+	if total_players <= 8:
+		return 2
+	if total_players <= 12:
+		return 3
+	return clampi(4, 1, maxi(total_players - 1, 1))
+
+
+func _hunter_axes() -> Dictionary:
+	var base: Vector3 = hunter_player_spawn_position.global_position
+	var forward := -hunter_player_spawn_position.global_transform.basis.z
+	if duck_player_spawn_positions != null and duck_player_spawn_positions.get_child_count() > 0:
+		var sum := Vector3.ZERO
+		var cnt := 0
+		for ch in duck_player_spawn_positions.get_children():
+			if ch is Node3D:
+				sum += (ch as Node3D).global_position
+				cnt += 1
+		if cnt > 0:
+			var to_ducks: Vector3 = (sum / float(cnt)) - base
+			to_ducks.y = 0.0
+			if to_ducks.length_squared() > 0.01:
+				forward = to_ducks.normalized()
+	forward.y = 0.0
+	if forward.length_squared() < 0.001:
+		forward = Vector3(0.0, 0.0, 1.0)
+	else:
+		forward = forward.normalized()
+	var right: Vector3 = forward.cross(Vector3.UP).normalized()
+	if right.length_squared() < 0.001:
+		right = Vector3(1.0, 0.0, 0.0)
+	return {"base": base, "forward": forward, "right": right}
+
+
+func _hunter_position(idx: int, total_hunters: int, axes: Dictionary) -> Vector3:
+	var base: Vector3 = axes["base"] as Vector3
+	var forward: Vector3 = axes["forward"] as Vector3
+	var right: Vector3 = axes["right"] as Vector3
+	if total_hunters <= 1:
+		return base
+	if idx == 0:
+		return base - right * _FRONT_HALF_SPAN
+	if idx == 1:
+		return base + right * _FRONT_HALF_SPAN
+	if total_hunters == 3:
+		return base + Vector3.UP * _BACK_ROW_STEP_Y - forward * _BACK_ROW_DEPTH
+	var back_side: float = -_BACK_HALF_SPAN if idx == 2 else _BACK_HALF_SPAN
+	return base + right * back_side + Vector3.UP * _BACK_ROW_STEP_Y - forward * _BACK_ROW_DEPTH
+
+
+func _ensure_duck_spawns(needed: int) -> void:
+	var container: Node3D = duck_player_spawn_positions
+	if container == null or needed <= 0:
+		return
+	var kids: Array = container.get_children()
+	if kids.is_empty():
+		return
+	if not _span_set:
+		var xs: Array[float] = []
+		for k in kids:
+			if k is Node3D:
+				xs.append((k as Node3D).position.x)
+		xs.sort()
+		if not xs.is_empty():
+			_span_min = xs[0]
+			_span_max = xs[xs.size() - 1]
+			_span_set = true
+
+	var template: Node3D = kids[0] as Node3D
+	while container.get_child_count() < needed:
+		var dup: Node3D = template.duplicate() as Node3D
+		dup.name = "MPGMDuckSpawn%d" % container.get_child_count()
+		container.add_child(dup)
+
+	var all: Array = container.get_children()
+	var n := all.size()
+	for i in range(n):
+		if all[i] is Node3D:
+			var node := all[i] as Node3D
+			var t := 0.5 if n <= 1 else float(i) / float(n - 1)
+			node.position = Vector3(lerpf(_span_min, _span_max, t), node.position.y, node.position.z)
+
+
+func _pick_hunters_preferring_humans(hunter_want: int) -> Array[int]:
+	var humans: Array[int] = []
+	var bots: Array[int] = []
+	for pid in possible_hunters:
+		var id: int = int(pid)
+		if _is_bot_id(id):
+			bots.append(id)
+		else:
+			humans.append(id)
+	humans.shuffle()
+	bots.shuffle()
+
+	var picked: Array[int] = []
+	for id in humans:
+		if picked.size() >= hunter_want:
+			break
+		picked.append(id)
+	for id in bots:
+		if picked.size() >= hunter_want:
+			break
+		picked.append(id)
+	for id in picked:
+		possible_hunters.erase(id)
+	return picked
+
+
+func _auto_ack_bots_and_arm_failsafe() -> void:
+	if not multiplayer.is_server() or GameManager.local_game:
+		return
+	for raw_id in PlayerManager.player_presences.keys():
+		var pid: int = int(raw_id)
+		var is_connected_peer: bool = pid == 1 or Array(multiplayer.get_peers()).has(pid)
+		if _is_bot_id(pid) or not is_connected_peer:
+			acknowledge_role_rpc(pid)
+
+	var tree: SceneTree = get_tree()
+	if tree != null and is_inside_tree():
+		var captured_round: int = int(current_round)
+		tree.create_timer(3.0, false).timeout.connect(func():
+			if not is_instance_valid(self) or not is_inside_tree():
+				return
+			if _mpgm_round_transitioned or int(current_round) != captured_round:
+				return
+			for raw_id in PlayerManager.player_presences.keys():
+				acknowledge_role_rpc(int(raw_id))
+		, CONNECT_ONE_SHOT)
+
+
+func spawn_players():
+	_unlock_spawners(self)
+	_mpgm_round_transitioned = false
+	_mpgm_ducks_killed = 0
+	_mpgm_hunter_points_awarded = 0
+
+	var total: int = PlayerManager.player_presences.size()
+	if total <= 5 and duck_player_spawn_positions != null and duck_player_spawn_positions.get_child_count() >= maxi(total - 1, 1):
+		_hunter_players.clear()
+		zz_mpgm_sync_hunter_stools_rpc.rpc([], Vector3.FORWARD)
+		await super()
+		if is_instance_valid(hunter_player):
+			_hunter_players.append(hunter_player)
+		_mpgm_initial_ducks = maxi(duck_players.size(), 1)
+		_auto_ack_bots_and_arm_failsafe()
+		return
+
+	if GameManager.local_game:
+		local_handler.clear_views()
+	await get_tree().create_timer(1.0, false).timeout
+	if not is_inside_tree():
+		return
+
+	players_acknowledged.clear()
+	duck_players.clear()
+	players.clear()
+	_hunter_players.clear()
+	var player_presence: PlayerPresence
+
+	for pid in PlayerManager.player_presences.keys():
+		player_presence = PlayerManager.player_presences[pid]
+		local_game_players_order[player_presence] = null
+
+	var hunter_want: int = _hunter_count(total)
+	var hunter_ids: Array[int] = _pick_hunters_preferring_humans(hunter_want)
+	var hunter_names: Array[String] = []
+	for hid in hunter_ids:
+		if PlayerManager.player_presences.has(hid):
+			hunter_names.append(String(PlayerManager.player_presences[hid].network_name))
+
+	set_hunter_name_rpc.rpc(", ".join(hunter_names))
+	zz_mpgm_set_ambient_light_rpc.rpc(hunter_ids)
+	_ensure_duck_spawns(maxi(total - hunter_ids.size(), 1))
+
+	var spawn_positions: Array = duck_player_spawn_positions.get_children()
+	spawn_positions.shuffle()
+	player_count = total
+
+	var counter := 0
+	for network_id in PlayerManager.player_presences.keys():
+		if hunter_ids.has(int(network_id)):
+			continue
+		player_presence = PlayerManager.player_presences[network_id]
+		var player_character = duck_player_scene.instantiate()
+		duck_player_spawn_parent.add_child(player_character, true)
+		player_character.set_player_presence.rpc(player_presence.network_id)
+		var sp: Node3D = spawn_positions[counter % spawn_positions.size()] as Node3D
+		player_character.teleport_rpc.rpc(sp.global_position)
+		player_character.dead.connect(_on_player_died)
+		player_character.finished.connect(_on_player_finished)
+		duck_players[player_presence.network_id] = player_character
+		players.append(player_character)
+		local_game_players_order[player_presence.network_id] = player_character
+		if GameManager.local_game:
+			local_duck_players[player_presence.network_id] = player_character
+		counter += 1
+
+	duck_player_count = duck_players.size()
+	_mpgm_initial_ducks = maxi(duck_player_count, 1)
+	zz_mpgm_set_hunters_rpc.rpc(hunter_ids)
+
+	var delay := 8.0
+	if current_round > 0:
+		delay = 5.0
+	if GameManager.local_game:
+		delay -= 2.0
+
+	var axes: Dictionary = _hunter_axes()
+	var base_y: float = (axes["base"] as Vector3).y
+	var stool_bases: Array = []
+
+	for hi in range(hunter_ids.size()):
+		var hid: int = int(hunter_ids[hi])
+		var hp: Node = hunter_player_scene.instantiate()
+		hunter_player_spawn_parent.add_child(hp, true)
+		hp.set_player_presence.rpc(hid)
+		var h_pos: Vector3 = _hunter_position(hi, hunter_ids.size(), axes)
+		if hi >= 2:
+			stool_bases.append(Vector3(h_pos.x, base_y, h_pos.z))
+		hp.setup_rpc.rpc(h_pos, duck_player_count)
+		hp.initialize_hunter_rpc.rpc(delay)
+		local_game_players_order[hid] = hp
+		_hunter_players.append(hp)
+		players.append(hp)
+
+	zz_mpgm_sync_hunter_stools_rpc.rpc(stool_bases, axes["forward"] as Vector3)
+
+	hunter_player = _hunter_players[0] if not _hunter_players.is_empty() else null
+	for nid in duck_players.keys():
+		duck_player_added_rpc.rpc(nid)
+
+	if GameManager.local_game and hunter_player != null:
+		local_handler.setup(local_multiplayer_camera_viewport, hunter_player.local_viewport)
+		for id in PlayerManager.player_presences.keys():
+			acknowledge_role_rpc(id)
+	else:
+		_auto_ack_bots_and_arm_failsafe()
+
+
+@rpc("any_peer", "call_local", "reliable")
+func acknowledge_role_rpc(_network_id: int):
+	if not players_acknowledged.has(_network_id):
+		players_acknowledged.append(_network_id)
+	if not multiplayer.is_server():
+		return
+	if _mpgm_round_transitioned:
+		return
+	if players_acknowledged.size() >= PlayerManager.player_presences.size():
+		_mpgm_round_transitioned = true
+		if current_round == 0:
+			state_machine.transition_to_rpc.rpc(&"Round", {"round": round_number, "total": total_rounds})
+		else:
+			state_machine.transition_to_rpc.rpc(&"RoleReveal")
+
+
+func _on_player_died(_network_id: int):
+	if not duck_players.has(_network_id):
+		return
+	var primary_id: int = -1
+	var pre_score: int = 0
+	if _hunter_players.size() > 1 and is_instance_valid(hunter_player) and hunter_player.player_presence != null:
+		primary_id = int(hunter_player.player_presence.network_id)
+		pre_score = int(player_scores.get(primary_id, 0))
+
+	super(_network_id)
+
+	if _hunter_players.size() > 1:
+		if primary_id >= 0:
+			player_scores[primary_id] = pre_score
+		_mpgm_ducks_killed += 1
+		var max_pts: int = 3 if _mpgm_initial_ducks <= 9 else 4
+		var target_pts: int = mini(
+			max_pts,
+			int(floor(float(_mpgm_ducks_killed * max_pts) / float(maxi(_mpgm_initial_ducks, 1))))
+		)
+		while _mpgm_hunter_points_awarded < target_pts:
+			_mpgm_hunter_points_awarded += 1
+			for h in _hunter_players:
+				if is_instance_valid(h) and h.player_presence != null:
+					var hid: int = int(h.player_presence.network_id)
+					player_scores[hid] = int(player_scores.get(hid, 0)) + 1
+
+
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_sync_hunter_stools_rpc(stool_bases: Array, forward_dir: Vector3) -> void:
+	var old: Node = get_node_or_null("MpgmHunterStools")
+	if old != null and is_instance_valid(old):
+		old.queue_free()
+	if stool_bases.is_empty():
+		return
+
+	var container := Node3D.new()
+	container.name = "MpgmHunterStools"
+	add_child(container)
+
+	var body_mat := StandardMaterial3D.new()
+	body_mat.albedo_color = Color(0.28, 0.19, 0.12, 1.0)
+	body_mat.roughness = 0.85
+
+	var trim_mat := StandardMaterial3D.new()
+	trim_mat.albedo_color = Color(0.42, 0.30, 0.19, 1.0)
+	trim_mat.roughness = 0.72
+
+	var yaw: float = atan2(forward_dir.x, forward_dir.z)
+	for i in range(stool_bases.size()):
+		var base_pos: Vector3 = stool_bases[i] as Vector3
+		var stool := Node3D.new()
+		stool.name = "HunterStool%d" % i
+		container.add_child(stool)
+		stool.global_position = base_pos
+		stool.rotation.y = yaw
+
+		var base_mesh := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		box.size = Vector3(0.95, _BACK_ROW_STEP_Y, 0.95)
+		box.material = body_mat
+		base_mesh.mesh = box
+		base_mesh.position = Vector3(0.0, _BACK_ROW_STEP_Y * 0.5, 0.0)
+		stool.add_child(base_mesh)
+
+		var top_mesh := MeshInstance3D.new()
+		var top_box := BoxMesh.new()
+		top_box.size = Vector3(1.04, 0.08, 1.04)
+		top_box.material = trim_mat
+		top_mesh.mesh = top_box
+		top_mesh.position = Vector3(0.0, _BACK_ROW_STEP_Y - 0.02, 0.0)
+		stool.add_child(top_mesh)
+
+
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_set_ambient_light_rpc(hunter_ids: Array) -> void:
+	if light_parent_ducks_only != null:
+		light_parent_ducks_only.visible = not hunter_ids.has(multiplayer.get_unique_id())
+
+
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_set_hunters_rpc(hunter_ids: Array) -> void:
+	if GameManager.local_game:
+		is_hunter = false
+		for id in PlayerManager.player_presences.keys():
+			if not PlayerManager.player_presences[id].using_joystick:
+				is_hunter = hunter_ids.has(id)
+				break
+		return
+	is_hunter = hunter_ids.has(multiplayer.get_unique_id())
+	if is_hunter:
+		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+	acknowledge_role_rpc.rpc(multiplayer.get_unique_id())

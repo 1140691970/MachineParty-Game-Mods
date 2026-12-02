@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+.godot/
+.agent/
+.cursor/
+.codegraph/
+.workbuddy/
+*.pck
+*.log
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db

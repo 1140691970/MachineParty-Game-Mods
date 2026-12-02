@@ -1,0 +1,822 @@
+extends RefCounted
+
+## Parkour, Dodge & Survival Bot Brains (7 official minigames):
+## 1. ExplodingCollarRace (地雷阵)
+## 2. EscalatorPit (逆向行进)
+## 3. DiscoDodge (立足之本)
+## 4. DvdRoomba (致命反弹)
+## 5. TrainRace (隧道险境)
+## 6. JunkPlatform (残骸平台)
+## 7. ScavengerChairs (拾荒避难所 / 抢椅子)
+
+
+class BaseSpatialBrain:
+	var profile: Dictionary = {}
+	var watchdog = null
+	var _desired_move: Vector3 = Vector3.ZERO
+	var _think_cd: float = 0.0
+	var _shove_cd: float = 0.0
+	var _react_cd: float = 0.0
+	var _bot_num: int = 1
+
+	func _init(prof: Dictionary, wd, bot_number: int = 1) -> void:
+		profile = prof
+		watchdog = wd
+		_bot_num = maxi(1, bot_number)
+
+	func _xz(v: Vector3) -> Vector3:
+		return Vector3(v.x, 0.0, v.z)
+
+	func _safe_dir(v: Vector3) -> Vector3:
+		var flat := Vector3(v.x, 0.0, v.z)
+		return flat.normalized() if flat.length_squared() > 0.0001 else Vector3.ZERO
+
+	func _face_dir(actor: Node3D, dir: Vector3) -> void:
+		var flat := _safe_dir(dir)
+		if flat == Vector3.ZERO:
+			return
+		var vis = actor.get("visuals")
+		if vis is Node3D and is_instance_valid(vis):
+			(vis as Node3D).rotation.y = atan2(-flat.x, -flat.z)
+
+	func _nearest_rival(actor: Node3D, game: Node, max_dist: float = 999.0):
+		var players_dict = game.get("active_players") if game != null else null
+		if not (players_dict is Dictionary):
+			return null
+		var pos := actor.global_position
+		var best = null
+		var best_d2 := max_dist * max_dist
+		for p in (players_dict as Dictionary).values():
+			if p == null or not is_instance_valid(p) or p == actor:
+				continue
+			if "active" in p and not bool(p.get("active")):
+				continue
+			var d2 := pos.distance_squared_to((p as Node3D).global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = p
+		return best
+
+	func _refresh_shove_proximity(actor: Node, game: Node) -> void:
+		if not ("players_in_shove_proximity" in actor) or not ("shove_area" in actor):
+			return
+		var area = actor.get("shove_area")
+		if area == null or not is_instance_valid(area) or not area.has_method("get_overlapping_bodies"):
+			return
+		var prox: Array = actor.get("players_in_shove_proximity")
+		prox.clear()
+		var players_dict = game.get("active_players") if game != null else null
+		var participants: Array = (players_dict as Dictionary).values() if players_dict is Dictionary else []
+		for body in area.get_overlapping_bodies():
+			if body is CharacterBody3D and body != actor and participants.has(body) and (not ("active" in body) or bool(body.get("active"))):
+				prox.append(body)
+
+	func _try_shove(actor: Node3D, rival: Node3D, delta: float) -> bool:
+		_shove_cd -= delta
+		if _shove_cd > 0.0 or rival == null or not is_instance_valid(rival):
+			return false
+		if not ("players_in_shove_proximity" in actor) or not actor.has_method("shove"):
+			return false
+		var prox: Array = actor.get("players_in_shove_proximity")
+		if not prox.has(rival):
+			return false
+		if randf() > float(profile.get("shove_prob", 0.35)):
+			_shove_cd = 0.45
+			return false
+		_face_dir(actor, rival.global_position - actor.global_position)
+		actor.call("shove")
+		_shove_cd = maxf(0.55, float(profile.get("action_interval", 0.32)) * 2.4)
+		return true
+
+	func _apply_watchdog(actor: Node3D, desired: Vector3, delta: float, blocked: bool) -> Vector3:
+		if watchdog == null:
+			return desired
+		var wd: Dictionary = watchdog.tick_spatial(actor.global_position, desired, delta, blocked)
+		if bool(wd.get("active", false)):
+			var esc: Vector3 = wd.get("move_dir", Vector3.ZERO)
+			if esc.length_squared() > 0.001:
+				return esc
+		return desired
+
+	func apply_inputs(actor: Node) -> void:
+		if is_instance_valid(actor) and "movement_input" in actor:
+			actor.set("movement_input", _desired_move)
+
+
+class ExplodingCollarBrain extends BaseSpatialBrain:
+	var _finish_pos: Vector3 = Vector3.ZERO
+	var _has_finish: bool = false
+
+	func tick(actor: Node3D, game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or game == null:
+			return
+		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
+		var allowed_ok: bool = not ("movement_allowed" in actor) or bool(actor.get("movement_allowed"))
+		if not active_ok or not allowed_ok:
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		var pos := actor.global_position
+		if not _has_finish:
+			var fa = game.get("finish_area")
+			if fa is Node3D and is_instance_valid(fa):
+				_finish_pos = (fa as Node3D).global_position
+				_has_finish = true
+			else:
+				_finish_pos = pos + Vector3(0.0, 0.0, 80.0)
+				_has_finish = true
+
+		var fwd := _safe_dir(_finish_pos - pos)
+		if fwd == Vector3.ZERO:
+			fwd = Vector3(0.0, 0.0, 1.0)
+
+		var steer := fwd * 1.35
+		var awareness: float = float(profile.get("awareness_radius", 10.0))
+		var look_r: float = clampf(awareness * 0.45, 2.5, 7.5)
+
+		# Avoid active/pinging mines within look_r
+		var mines_parent = game.get("mines_node_parent")
+		if mines_parent is Node and is_instance_valid(mines_parent):
+			for m in (mines_parent as Node).get_children():
+				if not (m is Node3D) or not is_instance_valid(m):
+					continue
+				var mpos := (m as Node3D).global_position
+				var diff := _xz(pos - mpos)
+				var d := diff.length()
+				if d > look_r:
+					continue
+				var pinging: bool = ("pinging" in m and bool(m.get("pinging"))) or ("in_explosion_area" in m and bool(m.get("in_explosion_area")))
+				var danger_w: float = 3.2 if pinging else 1.4
+				if d < 0.05:
+					steer += Vector3(1.0 if (_bot_num % 2 == 0) else -1.0, 0.0, 0.5) * danger_w
+				else:
+					steer += (diff / d) * (danger_w * (1.0 - d / look_r))
+
+		# Urgency boost if harvester is close behind
+		var harv = game.get("harvester")
+		if harv is Node3D and is_instance_valid(harv):
+			var hd := _xz(pos - (harv as Node3D).global_position).length()
+			if hd < 9.0:
+				steer += fwd * 1.2
+
+		# Soft player separation to reduce clump-stalling
+		var players_dict = game.get("active_players")
+		if players_dict is Dictionary:
+			for other in (players_dict as Dictionary).values():
+				if other == actor or not (other is Node3D) or not is_instance_valid(other):
+					continue
+				var sep := _xz(pos - (other as Node3D).global_position)
+				var sd := sep.length()
+				if sd > 0.01 and sd < 1.1:
+					steer += (sep / sd) * 0.65
+
+		# Low skill adds minor weave imperfection
+		if randf() < float(profile.get("mistake_rate", 0.1)) * delta * 3.0:
+			steer = steer.rotated(Vector3.UP, randf_range(-0.4, 0.4))
+
+		var move_dir := _safe_dir(steer)
+		move_dir = _apply_watchdog(actor, move_dir, delta, false)
+		_desired_move = move_dir
+		apply_inputs(actor)
+
+
+class EscalatorPitBrain extends BaseSpatialBrain:
+	var _beat_cd: float = 0.0
+	var _pulse_speed: float = 0.0
+	var _stumble_cd: float = 0.0
+
+	func tick(actor: Node, _game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor):
+			return
+		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
+		if not active_ok:
+			return
+		var gi = actor.get("game_instance")
+		if gi == null or not is_instance_valid(gi):
+			return
+		var active_p = gi.get("active_players")
+		if active_p is Dictionary and (active_p as Dictionary).size() <= 1:
+			return
+
+		var esc_speed: float = float(actor.get("escalator_speed")) if "escalator_speed" in actor else 0.5
+		var max_spd: float = float(actor.get("maximum_speed")) if "maximum_speed" in actor else 3.0
+		var ratio_scale: float = float(actor.get("progress_ratio_increase_scale")) if "progress_ratio_increase_scale" in actor else 0.1
+		var pf = actor.get("path_follow_3d")
+		var cur_ratio: float = float(pf.get("progress_ratio")) if pf != null else 0.5
+
+		_beat_cd -= delta
+		_stumble_cd -= delta
+		if _beat_cd <= 0.0:
+			var interval: float = float(profile.get("action_interval", 0.32))
+			var jitter: float = float(profile.get("rhythm_jitter", 0.18))
+			_beat_cd = maxf(0.08, interval * randf_range(1.0 - jitter, 1.0 + jitter))
+
+			var skill: float = float(profile.get("skill", 0.5))
+			var target_adv: float = lerpf(-0.08, 0.65, skill)
+			if cur_ratio < 0.25:
+				target_adv += 0.45 # Recovery burst near bottom pit
+			elif cur_ratio > 0.85:
+				target_adv *= 0.65
+
+			if randf() < float(profile.get("mistake_rate", 0.12)):
+				_stumble_cd = 0.35
+			if _stumble_cd > 0.0:
+				_pulse_speed = maxf(0.1, esc_speed * 0.72)
+			else:
+				_pulse_speed = clampf(esc_speed + target_adv, 0.2, max_spd)
+
+		if watchdog != null and watchdog.tick_stationary(snappedf(cur_ratio, 0.01), delta, true):
+			_pulse_speed = clampf(esc_speed + 0.75, 0.5, max_spd)
+
+		var cur_spd: float = float(actor.get("speed")) if "speed" in actor else 0.0
+		var next_spd: float = move_toward(cur_spd, _pulse_speed, delta * 4.5)
+		actor.set("speed", next_spd)
+		if pf != null and is_instance_valid(pf):
+			var advance: float = (next_spd - esc_speed) * ratio_scale * delta
+			pf.set("progress_ratio", clampf(cur_ratio + advance, 0.0, 1.0))
+		var anim_tree = actor.get("character_animation_tree")
+		if anim_tree != null and is_instance_valid(anim_tree):
+			anim_tree.set("parameters/run_blend/blend_amount", minf(1.5, next_spd + esc_speed))
+
+
+class DiscoDodgeBrain extends BaseSpatialBrain:
+	var _waypoint: Vector3 = Vector3.ZERO
+	var _last_symbol: int = -2
+	var _known_symbol: int = -1
+	var _symbol_react_cd: float = 0.0
+
+	func _cell(arena: Node, pos: Vector3) -> Vector2i:
+		if not ("tile_size" in arena) or not ("tile_rows" in arena) or not ("tile_columns" in arena):
+			return Vector2i.ZERO
+		var ts: float = maxf(0.01, float(arena.get("tile_size")))
+		var rows: float = float(arena.get("tile_rows"))
+		var cols: float = float(arena.get("tile_columns"))
+		return Vector2i(floori(pos.x / ts + rows * 0.5), floori(pos.z / ts + cols * 0.5))
+
+	func _tile_at(arena: Node, idx: Vector2i):
+		var raw = arena.get("tiles")
+		if not (raw is Array):
+			return null
+		var tiles: Array = raw as Array
+		if idx.y < 0 or idx.y >= tiles.size():
+			return null
+		var row_raw = tiles[idx.y]
+		if not (row_raw is Array):
+			return null
+		var row: Array = row_raw as Array
+		if idx.x < 0 or idx.x >= row.size():
+			return null
+		return row[idx.x]
+
+	func _solid(tile) -> bool:
+		if tile == null or not is_instance_valid(tile):
+			return false
+		var col = tile.get("collision_shape")
+		var col_disabled: bool = col != null and is_instance_valid(col) and bool(col.get("disabled"))
+		return not bool(tile.get("armed")) and not bool(tile.get("is_tile_removed_from_play")) and not col_disabled
+
+	func _nearest_solid_pos(arena: Node, pos: Vector3, want_symbol: int) -> Vector3:
+		var raw = arena.get("tiles")
+		if not (raw is Array):
+			return pos
+		var tiles: Array = raw as Array
+		var best_pos := pos
+		var best_d2 := INF
+		for row in tiles:
+			if not (row is Array):
+				continue
+			for tile in row:
+				if not _solid(tile):
+					continue
+				if want_symbol >= 0 and int(tile.get("symbol_index")) != want_symbol:
+					continue
+				var d2 := pos.distance_squared_to((tile as Node3D).global_position)
+				if d2 < best_d2:
+					best_d2 = d2
+					best_pos = (tile as Node3D).global_position
+		if best_d2 < INF:
+			return best_pos
+		if want_symbol >= 0:
+			return _nearest_solid_pos(arena, pos, -1)
+		return pos
+
+	func _decide(actor: Node3D, arena: Node) -> void:
+		var pos := actor.global_position
+		var start := _cell(arena, pos)
+		var current = _tile_at(arena, start)
+		_waypoint = pos
+
+		if not _solid(current):
+			_waypoint = _nearest_solid_pos(arena, pos, _known_symbol)
+			return
+
+		var rival = _nearest_rival(actor, arena)
+		var symbol := _known_symbol
+		var safe_here: bool = _solid(current) and (symbol < 0 or int(current.get("symbol_index")) == symbol)
+
+		if safe_here and rival != null and _try_shove(actor, rival, 0.0):
+			return
+
+		var queue: Array[Vector2i] = [start]
+		var first_step: Dictionary = {start: start}
+		var best: Vector2i = start
+		var best_dist := INF
+		var rival_cell: Vector2i = _cell(arena, (rival as Node3D).global_position) if rival != null else start
+		var qi := 0
+		while qi < queue.size():
+			var index: Vector2i = queue[qi]
+			qi += 1
+			var tile = _tile_at(arena, index)
+			if _solid(tile) and (symbol < 0 or int(tile.get("symbol_index")) == symbol):
+				var d: float = float(index.distance_squared_to(rival_cell)) if rival != null else 0.0
+				if d < best_dist:
+					best = index
+					best_dist = d
+				if not safe_here or d == 0.0:
+					break
+			for offset in [Vector2i.LEFT, Vector2i.RIGHT, Vector2i.UP, Vector2i.DOWN]:
+				var next: Vector2i = index + offset
+				if first_step.has(next):
+					continue
+				var adj = _tile_at(arena, next)
+				if not _solid(adj):
+					continue
+				if safe_here and symbol >= 0 and int(adj.get("symbol_index")) != symbol:
+					continue
+				first_step[next] = next if index == start else first_step[index]
+				queue.append(next)
+
+		if safe_here and rival != null and start == rival_cell:
+			_waypoint = (rival as Node3D).global_position
+		elif best != start or safe_here:
+			var next_tile = _tile_at(arena, first_step[best])
+			if next_tile is Node3D:
+				_waypoint = (next_tile as Node3D).global_position
+		else:
+			_waypoint = _nearest_solid_pos(arena, pos, symbol)
+
+	func tick(actor: Node3D, arena: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or arena == null:
+			return
+		if "active" in actor and not bool(actor.get("active")):
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		_refresh_shove_proximity(actor, arena)
+		_shove_cd -= delta
+
+		# Read live symbol with reaction delay
+		var live_sym := -1
+		var syms = arena.get("display1_symbols")
+		if syms is Array:
+			for i in (syms as Array).size():
+				var s_node = syms[i]
+				if s_node != null and is_instance_valid(s_node) and bool(s_node.get("visible")):
+					live_sym = i
+					break
+		if live_sym != _last_symbol:
+			_last_symbol = live_sym
+			_symbol_react_cd = float(profile.get("reaction_delay", 0.25))
+		if _symbol_react_cd > 0.0:
+			_symbol_react_cd -= delta
+			if _symbol_react_cd <= 0.0:
+				_known_symbol = _last_symbol
+		else:
+			_known_symbol = _last_symbol
+
+		var shoved_or_shoving: bool = ("shoved" in actor and bool(actor.get("shoved"))) or ("shoving" in actor and bool(actor.get("shoving")))
+		if shoved_or_shoving:
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			return
+
+		_think_cd -= delta
+		if _think_cd <= 0.0:
+			_decide(actor, arena)
+			_think_cd = clampf(float(profile.get("action_interval", 0.20)) * 0.5, 0.08, 0.28)
+
+		var dir := _xz(_waypoint - actor.global_position)
+		var desired := dir.normalized() if dir.length() > 0.16 else Vector3.ZERO
+		desired = _apply_watchdog(actor, desired, delta, false)
+		_desired_move = desired
+		apply_inputs(actor)
+
+
+class DvdRoombaBrain extends BaseSpatialBrain:
+	func tick(actor: Node3D, game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or game == null:
+			return
+		if "active" in actor and not bool(actor.get("active")):
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		_refresh_shove_proximity(actor, game)
+		_shove_cd -= delta
+		var shoved_or_shoving: bool = ("shoved" in actor and bool(actor.get("shoved"))) or ("shoving" in actor and bool(actor.get("shoving")))
+		if shoved_or_shoving:
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			return
+
+		var pos := actor.global_position
+		var lookahead: float = float(profile.get("lookahead_sec", 0.6))
+		var awareness: float = float(profile.get("awareness_radius", 10.0))
+		var steer := Vector3.ZERO
+		var threat_max := 0.0
+
+		var rp = game.get("roomba_parent_node")
+		if rp is Node and is_instance_valid(rp):
+			for rb in (rp as Node).get_children():
+				if not (rb is Node3D) or not is_instance_valid(rb):
+					continue
+				if "active" in rb and not bool(rb.get("active")):
+					continue
+				var rpos := (rb as Node3D).global_position
+				var rdir: Vector3 = _safe_dir(rb.get("direction") if "direction" in rb else Vector3.ZERO)
+				var rspd: float = float(rb.get("speed")) if "speed" in rb else 6.0
+				var to_actor := _xz(pos - rpos)
+				var dist := to_actor.length()
+				if dist > awareness:
+					continue
+
+				# Predict closest approach along roomba velocity ray over lookahead_sec
+				var closest_pt := rpos
+				if rdir != Vector3.ZERO:
+					var seg_len := rspd * lookahead
+					var t_proj := clampf(to_actor.dot(rdir), 0.0, seg_len)
+					closest_pt = rpos + rdir * t_proj
+				var away := _xz(pos - closest_pt)
+				var perp_dist := away.length()
+				var danger_r := 3.6
+				if perp_dist < danger_r or dist < 3.2:
+					var w: float = (danger_r - minf(perp_dist, dist)) / danger_r + 0.35
+					threat_max = maxf(threat_max, w)
+					var escape := _safe_dir(away)
+					if escape == Vector3.ZERO and rdir != Vector3.ZERO:
+						escape = Vector3(-rdir.z, 0.0, rdir.x)
+					elif escape == Vector3.ZERO:
+						escape = Vector3(1.0, 0.0, 0.0)
+					steer += escape * (w * 2.4)
+
+		# Stay away from arena walls/corners (soft centering force)
+		var center_pull := _xz(Vector3.ZERO - pos)
+		var center_d := center_pull.length()
+		if center_d > 5.0:
+			steer += center_pull.normalized() * clampf((center_d - 5.0) * 0.35, 0.2, 1.4)
+
+		# Opportunistic shove when safe
+		var rival = _nearest_rival(actor, game, 2.2)
+		if threat_max < 0.4 and rival != null:
+			_try_shove(actor, rival, 0.0)
+
+		if steer.length_squared() < 0.01:
+			# Gentle patrol around center so bot never stands like a statue
+			var ang := float(Time.get_ticks_msec()) * 0.001 + float(_bot_num) * 1.3
+			steer = Vector3(cos(ang), 0.0, sin(ang)) * 0.55
+
+		var move_dir := _safe_dir(steer)
+		move_dir = _apply_watchdog(actor, move_dir, delta, false)
+		_desired_move = move_dir
+		apply_inputs(actor)
+
+
+class TrainRaceBrain extends BaseSpatialBrain:
+	var _target_nook = null
+	var _shelter_react_cd: float = 0.0
+	var _prev_shelter_open: bool = false
+	var _patrol_dir: float = 1.0
+
+	func _pick_nook(actor: Node3D, game: Node) -> Node3D:
+		var nh = game.get("nook_handler")
+		if nh == null or not is_instance_valid(nh):
+			return null
+		var nooks = nh.get("nooks")
+		if not (nooks is Array) or (nooks as Array).is_empty():
+			return null
+		var pos := actor.global_position
+		var best: Node3D = null
+		var best_score := INF
+		for nk in (nooks as Array):
+			if not (nk is Node3D) or not is_instance_valid(nk):
+				continue
+			if watchdog != null and watchdog.is_blacklisted(nk.get_instance_id()):
+				continue
+			var npos := (nk as Node3D).global_position
+			var d := _xz(pos - npos).length()
+			var occ_pen := 6.0 if ("player_in_nook" in nk and bool(nk.get("player_in_nook"))) else 0.0
+			var sc := d + occ_pen
+			if sc < best_score:
+				best_score = sc
+				best = nk as Node3D
+		return best
+
+	func tick(actor: Node3D, game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or game == null:
+			return
+		if "active" in actor and not bool(actor.get("active")):
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		_refresh_shove_proximity(actor, game)
+		_shove_cd -= delta
+		var shoved_or_shoving: bool = ("shoved" in actor and bool(actor.get("shoved"))) or ("shoving" in actor and bool(actor.get("shoving")))
+		if shoved_or_shoving:
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			return
+
+		var nh = game.get("nook_handler")
+		var gh = game.get("game_handler")
+		var th = gh.get("train_handler") if gh != null and is_instance_valid(gh) else null
+		var nooks_open: bool = nh != null and is_instance_valid(nh) and bool(nh.get("nooks_opened"))
+		var train_active: bool = th != null and is_instance_valid(th) and bool(th.get("train_active"))
+		var need_shelter: bool = nooks_open or train_active
+
+		if need_shelter and not _prev_shelter_open:
+			_shelter_react_cd = float(profile.get("reaction_delay", 0.25))
+			_target_nook = null
+		_prev_shelter_open = need_shelter
+		if _shelter_react_cd > 0.0:
+			_shelter_react_cd -= delta
+
+		var pos := actor.global_position
+		var move_dir := Vector3.ZERO
+
+		if need_shelter and _shelter_react_cd <= 0.0:
+			if _target_nook == null or not is_instance_valid(_target_nook):
+				_target_nook = _pick_nook(actor, game)
+			if _target_nook != null and is_instance_valid(_target_nook):
+				var to_nook := _xz((_target_nook as Node3D).global_position - pos)
+				if to_nook.length() > 0.45:
+					move_dir = to_nook.normalized()
+				else:
+					move_dir = Vector3.ZERO
+					# Defend nook if rival tries to crowd in
+					var rival = _nearest_rival(actor, game, 1.8)
+					if rival != null:
+						_try_shove(actor, rival, 0.0)
+			else:
+				# Emergency hug wall X away from center track (X=0)
+				move_dir = Vector3(-1.0 if pos.x < 0.0 else 1.0, 0.0, 0.0)
+		else:
+			_target_nook = null
+			# Roam safely along tunnel center corridor between trains
+			var target_x := 0.0
+			if absf(pos.x) > 2.2:
+				target_x = -signf(pos.x) * 1.2
+			if absf(pos.z) > 10.0:
+				_patrol_dir = -signf(pos.z)
+			move_dir = _safe_dir(Vector3(target_x, 0.0, _patrol_dir))
+
+		if move_dir != Vector3.ZERO:
+			move_dir = _apply_watchdog(actor, move_dir, delta, false)
+			if watchdog != null and _target_nook != null and is_instance_valid(_target_nook) and move_dir != _safe_dir((_target_nook as Node3D).global_position - pos):
+				watchdog.blacklist((_target_nook as Node).get_instance_id(), 2.0)
+				_target_nook = null
+		elif not need_shelter:
+			move_dir = _apply_watchdog(actor, Vector3(0.0, 0.0, _patrol_dir), delta, false)
+
+		_desired_move = move_dir
+		apply_inputs(actor)
+
+
+class JunkPlatformBrain extends BaseSpatialBrain:
+	var _action_cd: float = 0.0
+
+	func _nearest_platform_center(actor: Node3D, game: Node) -> Vector3:
+		var plats = game.get("platforms")
+		var pos := actor.global_position
+		if not (plats is Array) or (plats as Array).is_empty():
+			return Vector3(pos.x, 0.0, pos.z)
+		var best_pos := pos
+		var best_d2 := INF
+		for p in (plats as Array):
+			if not (p is Node3D) or not is_instance_valid(p):
+				continue
+			if "visible" in p and not bool(p.get("visible")):
+				continue
+			var d2 := pos.distance_squared_to((p as Node3D).global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best_pos = (p as Node3D).global_position
+		return best_pos
+
+	func _nearest_free_cube(actor: Node3D, game: Node):
+		var jn = game.get("junks_node")
+		if not (jn is Node) or not is_instance_valid(jn):
+			return null
+		var pos := actor.global_position
+		var best = null
+		var best_d2 := 9.0 * 9.0
+		for c in (jn as Node).get_children():
+			if not (c is Node3D) or not is_instance_valid(c):
+				continue
+			if watchdog != null and watchdog.is_blacklisted(c.get_instance_id()):
+				continue
+			var holder = c.get("held_by_player") if "held_by_player" in c else null
+			if holder != null and is_instance_valid(holder):
+				continue
+			if absf((c as Node3D).global_position.y - pos.y) > 2.2:
+				continue
+			var d2 := pos.distance_squared_to((c as Node3D).global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = c
+		return best
+
+	func tick(actor: Node3D, game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or game == null:
+			return
+		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
+		if not active_ok:
+			return
+
+		var pos := actor.global_position
+		var plat_center := _nearest_platform_center(actor, game)
+		var to_center := _xz(plat_center - pos)
+		var steer := Vector3.ZERO
+		_action_cd -= delta
+
+		# 1. Keep away from platform edge
+		if to_center.length() > 2.4:
+			steer += to_center.normalized() * 1.6
+
+		# 2. Dodge falling cubes above player
+		var jn = game.get("junks_node")
+		if jn is Node and is_instance_valid(jn):
+			for c in (jn as Node).get_children():
+				if not (c is Node3D) or not is_instance_valid(c):
+					continue
+				var cpos := (c as Node3D).global_position
+				if cpos.y > pos.y + 0.8 and cpos.y < pos.y + 12.0:
+					var away := _xz(pos - cpos)
+					var d := away.length()
+					if d < 2.6:
+						steer += (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)) * 2.5
+
+		# 3. Grab & throw cubes at rivals
+		var held = actor.get("held_item") if "held_item" in actor else null
+		if held != null and is_instance_valid(held):
+			var rival = _nearest_rival(actor, game, 18.0)
+			if rival != null and _action_cd <= 0.0:
+				_face_dir(actor, (rival as Node3D).global_position - pos)
+				if actor.has_method("throw_item_rpc"):
+					actor.throw_item_rpc.rpc()
+					_action_cd = maxf(0.4, float(profile.get("action_interval", 0.32)) * 2.0)
+			elif _action_cd <= 0.0:
+				_face_dir(actor, pos - plat_center)
+				if actor.has_method("throw_item_rpc"):
+					actor.throw_item_rpc.rpc()
+					_action_cd = 0.5
+		else:
+			# Try picking up item already in grab area
+			var in_grab: Array = actor.get("in_grab_area") if "in_grab_area" in actor else []
+			var grabbed := false
+			if _action_cd <= 0.0 and not in_grab.is_empty():
+				for item in in_grab:
+					if item != null and is_instance_valid(item):
+						var holder = item.get("held_by_player") if "held_by_player" in item else null
+						if holder != null and is_instance_valid(holder) and holder != actor:
+							continue
+						actor.set("held_item", item)
+						var ga = actor.get("grab_area")
+						var gl = actor.get("grab_layer")
+						if ga != null and gl != null:
+							ga.set_collision_layer_value(int(gl), false)
+						if item.has_method("set_held_rpc"):
+							item.set_held_rpc.rpc(true, actor.get_path())
+						if "freeze" in item:
+							item.set("freeze", true)
+						_action_cd = 0.35
+						grabbed = true
+						break
+			if not grabbed and randf() < float(profile.get("aggression", 0.4)) + 0.35:
+				var cube = _nearest_free_cube(actor, game)
+				if cube != null:
+					var to_cube := _xz((cube as Node3D).global_position - pos)
+					if to_cube.length() > 0.4:
+						steer += to_cube.normalized() * 0.95
+
+		if steer.length_squared() < 0.01:
+			var ang := float(Time.get_ticks_msec()) * 0.0012 + float(_bot_num)
+			steer = _xz(plat_center + Vector3(cos(ang), 0.0, sin(ang)) * 1.4 - pos)
+
+		var move_dir := _safe_dir(steer)
+		move_dir = _apply_watchdog(actor, move_dir, delta, "is_hit" in actor and bool(actor.get("is_hit")))
+		_desired_move = move_dir
+		apply_inputs(actor)
+
+		# Native server physics drive (matches original mpgm-bots)
+		if actor.has_method("update_movement"):
+			actor.call("update_movement", delta)
+		if actor.has_method("update_fall"):
+			actor.call("update_fall", delta)
+		if actor.has_method("update_animations"):
+			actor.call("update_animations", delta)
+
+
+class ScavengerChairsBrain extends BaseSpatialBrain:
+	var _interact_cd: float = 0.0
+	var _last_target_id: int = -999
+
+	func _nearest_matching_item(actor: Node3D, game: Node, target_id: int):
+		var items_val = game.get("items")
+		var pool: Array = []
+		if items_val is Array:
+			pool = items_val
+		elif game.get("items_node") is Node:
+			pool = (game.get("items_node") as Node).get_children()
+		var pos := actor.global_position
+		var best = null
+		var best_d2 := INF
+		var want_wrong := randf() < float(profile.get("mistake_rate", 0.1)) * 0.35
+		for it in pool:
+			if not (it is Node3D) or not is_instance_valid(it):
+				continue
+			if (it as Node3D).global_position.y < -50.0:
+				continue
+			if watchdog != null and watchdog.is_blacklisted(it.get_instance_id()):
+				continue
+			var iid: int = int(it.get("item_id")) if "item_id" in it else -1
+			if iid < 0:
+				continue
+			if not want_wrong and iid != target_id:
+				continue
+			var d2 := pos.distance_squared_to((it as Node3D).global_position)
+			if d2 < best_d2:
+				best_d2 = d2
+				best = it
+		return best
+
+	func tick(actor: Node3D, game: Node, delta: float) -> void:
+		if actor == null or not is_instance_valid(actor) or game == null:
+			return
+		var active_ok: bool = (not ("active" in actor) or bool(actor.get("active"))) and (not ("finished" in actor) or not bool(actor.get("finished")))
+		if not active_ok:
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		_refresh_shove_proximity(actor, game)
+		_shove_cd -= delta
+		_interact_cd -= delta
+		var shoved_or_shoving: bool = ("shoved" in actor and bool(actor.get("shoved"))) or ("shoving" in actor and bool(actor.get("shoving")))
+		if shoved_or_shoving:
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			return
+
+		var target_id: int = int(game.get("target_item_id")) if "target_item_id" in game else -1
+		if target_id != _last_target_id:
+			_last_target_id = target_id
+			_react_cd = float(profile.get("reaction_delay", 0.2))
+		if _react_cd > 0.0:
+			_react_cd -= delta
+			return
+
+		var pos := actor.global_position
+		var held_id: int = int(actor.get("held_item_identifier")) if "held_item_identifier" in actor else -1
+		var safe_node = game.get("safe_area")
+		if not (safe_node is Node3D) or not is_instance_valid(safe_node):
+			safe_node = game.get("aperture_area")
+		var safe_pos: Vector3 = (safe_node as Node3D).global_position if safe_node is Node3D and is_instance_valid(safe_node) else Vector3.ZERO
+
+		var move_dir := Vector3.ZERO
+		if target_id >= 0 and held_id != target_id:
+			# Check interacts_in_range first
+			var in_range: Array = actor.get("interacts_in_range") if "interacts_in_range" in actor else []
+			var picked := false
+			if _interact_cd <= 0.0:
+				for it in in_range:
+					if it == null or not is_instance_valid(it) or not ("item_id" in it):
+						continue
+					var iid: int = int(it.get("item_id"))
+					if iid == target_id or (held_id < 0 and randf() < float(profile.get("mistake_rate", 0.1)) * 0.25):
+						if actor.has_method("set_item_by_id_rpc"):
+							actor.set_item_by_id_rpc.rpc(iid)
+						if it.has_method("teleport_rpc"):
+							it.teleport_rpc.rpc(Vector3.DOWN * 999.0, Vector3.ZERO)
+						_interact_cd = maxf(0.25, float(profile.get("action_interval", 0.3)))
+						picked = true
+						break
+			if not picked:
+				var want_item = _nearest_matching_item(actor, game, target_id)
+				if want_item is Node3D and is_instance_valid(want_item):
+					move_dir = _safe_dir((want_item as Node3D).global_position - pos)
+				else:
+					move_dir = _safe_dir(safe_pos - pos)
+		else:
+			# Has correct item (or between rounds): go into safe aperture area and shove rivals out
+			var to_safe := _xz(safe_pos - pos)
+			if to_safe.length() > 1.2:
+				move_dir = to_safe.normalized()
+			else:
+				var rival = _nearest_rival(actor, game, 2.2)
+				if rival != null:
+					_try_shove(actor, rival, 0.0)
+				var ang := float(Time.get_ticks_msec()) * 0.001 + float(_bot_num)
+				move_dir = _safe_dir(safe_pos + Vector3(cos(ang), 0.0, sin(ang)) * 0.8 - pos)
+
+		move_dir = _apply_watchdog(actor, move_dir, delta, false)
+		_desired_move = move_dir
+		apply_inputs(actor)

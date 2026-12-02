@@ -1,0 +1,15 @@
+{
+  "id": "bonus-standoff",
+  "name": "Bonus Standoff (暗槍分紅)",
+  "version": "0.1.3",
+  "authors": ["MachineParty Mod Team"],
+  "entry": "main.gd",
+  "priority": 0,
+  "minLoaderApi": 2,
+  "requires": ["mpm-core"],
+  "requireVersions": {
+    "mpm-core": {
+      "minVersion": "0.2.0"
+    }
+  }
+}

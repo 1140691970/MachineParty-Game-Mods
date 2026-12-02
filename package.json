@@ -1,0 +1,20 @@
+{
+  "name": "machine-party-game-mods",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Standalone MachineParty Game Mods suite with 16P multiplayer, built-in bots, scalable minigame hub, and desktop installer",
+  "type": "module",
+  "scripts": {
+    "pack": "node scripts/pack-mods.mjs --all",
+    "verify:catalog": "node scripts/pack-mods.mjs --all --verify-catalog",
+    "lint:mods": "node sdk/mpm-core/tools/lint.mjs core/mpm-core core/mpgm-multiplayer core/mpgm-bots games/template-sprint games/template-arena games/play-dead-gatling games/roller-carnival games/bubble-blitz games/spike-ring games/core-heist games/bomb-cart games/voltage-greed games/bonus-standoff",
+    "new-game": "node scripts/new-game.mjs",
+    "build:release": "node scripts/build-release.mjs",
+    "test": "node scripts/run-tests.mjs",
+    "dev": "cargo run --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "debug:game": "node scripts/debug-game.mjs",
+    "test:rust": "cargo test --manifest-path apps/desktop/src-tauri/Cargo.toml",
+    "lint:rust": "cargo fmt --check --manifest-path apps/desktop/src-tauri/Cargo.toml && cargo clippy --all-targets --manifest-path apps/desktop/src-tauri/Cargo.toml -- -D warnings"
+  },
+  "license": "GPL-3.0-only"
+}

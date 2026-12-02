@@ -1,0 +1,25 @@
+[package]
+name = "machine-party-game-mods"
+version = "0.0.1"
+edition = "2024"
+license = "GPL-3.0-only"
+build = "build.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rfd = "0.15"
+steamlocate = "2"
+tempfile = "3"
+sha2 = "0.11"
+hex = "0.4"
+file-id = "0.2"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+sysinfo = { version = "0.37", default-features = false, features = ["system"] }
+windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }

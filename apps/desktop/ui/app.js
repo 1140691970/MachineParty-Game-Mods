@@ -1,0 +1,475 @@
+import * as bridge from "./bridge.js";
+import { MESSAGES, pickLoc } from "./i18n.js";
+
+const state = {
+  lang: localStorage.getItem("mpgm-lang") || "zh-CN",
+  catalog: null,
+  gameRoot: localStorage.getItem("mpgm-game-root") || "",
+  status: null,
+  maxPlayers: 16,
+  disabledSet: new Set(),
+  search: "",
+  category: "all",
+  showCovers: localStorage.getItem("mpgm-show-covers") !== "0",
+  busy: false,
+};
+
+const $ = (id) => document.getElementById(id);
+
+function t() {
+  return MESSAGES[state.lang] || MESSAGES["zh-CN"];
+}
+
+function showBanner(type, text) {
+  const el = $("feedbackBanner");
+  el.className = `banner ${type}`;
+  el.textContent = text;
+}
+
+function clearBanner() {
+  $("feedbackBanner").className = "banner hidden";
+}
+
+function translateError(err) {
+  const key = String(err || "");
+  return t().errors[key] || key;
+}
+
+function syncCoverToggleUi() {
+  const m = t();
+  const btn = $("btnToggleCovers");
+  const grid = $("gamesGrid");
+  if (grid) {
+    grid.classList.toggle("covers-hidden", !state.showCovers);
+  }
+  if (btn) {
+    btn.textContent = state.showCovers ? m.hideCoversBtn : m.showCoversBtn;
+    btn.setAttribute("aria-pressed", String(!state.showCovers));
+    btn.classList.toggle("active", !state.showCovers);
+  }
+}
+
+function renderStaticText() {
+  const m = t();
+  document.documentElement.lang = state.lang;
+  $("brandSub").textContent = m.brandSub;
+  $("heroTitle").textContent = m.heroTitle;
+  $("heroDesc").textContent = m.heroDesc;
+  $("pathLabel").textContent = m.pathLabel;
+  $("btnDetect").textContent = m.detect;
+  $("btnPickFolder").textContent = m.pickFolder;
+  $("capacityLabel").textContent = m.capacityLabel;
+  $("coreSectionTitle").textContent = m.coreSectionTitle;
+  $("coreSectionMeta").textContent = m.coreSectionMeta;
+  $("gamesSectionTitle").textContent = m.gamesSectionTitle;
+  $("btnImportMod").textContent = m.importModBtn;
+  $("gameSearch").placeholder = m.searchPlaceholder;
+  $("footerNote").textContent = m.footerNote;
+  $("authorLabel").textContent = m.authorLabel;
+  syncCoverToggleUi();
+
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.lang === state.lang);
+  });
+}
+
+function renderStatus() {
+  const m = t();
+  const s = state.status;
+  const pill = $("statusPill");
+  const text = $("statusText");
+
+  $("gamePathValue").textContent = state.gameRoot || m.noGameFound;
+  $("capacityBadge").textContent = `${state.maxPlayers} ${m.playersUnit}`;
+
+  if (!s || !s.validGame) {
+    pill.className = "status-pill warning";
+    text.textContent = m.statusInvalid;
+  } else if (s.gameRunning) {
+    pill.className = "status-pill warning";
+    text.textContent = m.statusRunning;
+  } else if (s.installed) {
+    pill.className = "status-pill installed";
+    text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.1"})`;
+  } else {
+    pill.className = "status-pill ready";
+    text.textContent = m.statusReady;
+  }
+
+  const canAct = Boolean(s?.validGame) && !s?.gameRunning && !state.busy;
+  $("btnInstall").disabled = !canAct;
+  $("btnRestore").disabled = !canAct || !s?.loaderInstalled;
+  $("btnLaunch").disabled = !Boolean(s?.validGame) || state.busy;
+  $("btnImportMod").disabled = !canAct;
+  $("btnInstallText").textContent = state.busy
+    ? m.working
+    : s?.installed
+      ? m.reinstallBtn
+      : m.installBtn;
+  $("btnRestoreText").textContent = state.busy ? m.working : m.restoreBtn;
+  $("btnLaunchText").textContent = m.launchBtn;
+}
+
+function renderAuthorRow(item, m) {
+  if (!item?.author) return "";
+  return `<div class="card-author-row">
+    <span class="card-author-label">${escapeHtml(m.authorPrefix)}</span>
+    ${
+      item.authorUrl
+        ? `<a class="card-author-link js-author-link" href="${escapeHtml(item.authorUrl)}" title="${escapeHtml(m.openRepoHint)}: ${escapeHtml(item.authorUrl)}">${escapeHtml(item.author)} ↗</a>`
+        : `<span class="card-author-name">${escapeHtml(item.author)}</span>`
+    }
+  </div>`;
+}
+
+function bindAuthorLink(card, url) {
+  const authorLink = card.querySelector(".js-author-link");
+  if (authorLink && url) {
+    authorLink.addEventListener("click", async (e) => {
+      e.preventDefault();
+      try {
+        await bridge.openExternalUrl(url);
+      } catch (err) {
+        showBanner("error", translateError(err));
+      }
+    });
+  }
+}
+
+function renderCoreModules() {
+  const m = t();
+  const grid = $("coreGrid");
+  grid.innerHTML = "";
+  for (const mod of state.catalog?.coreModules || []) {
+    const enabled = !state.disabledSet.has(mod.id);
+    const card = document.createElement("article");
+    card.className = "core-card";
+    card.innerHTML = `
+      <div>
+        <div class="card-top">
+          <div class="card-title">${escapeHtml(pickLoc(mod.name, state.lang))}</div>
+          <span class="card-version">v${escapeHtml(mod.version)}</span>
+        </div>
+        <p class="card-summary">${escapeHtml(pickLoc(mod.summary, state.lang))}</p>
+      </div>
+      <div>
+        ${renderAuthorRow(mod, m)}
+        <div class="card-footer">
+          <span class="tag">${mod.required ? escapeHtml(m.requiredTag) : escapeHtml(mod.id)}</span>
+          ${
+            mod.required
+              ? `<span class="tag">${escapeHtml(m.enabled)}</span>`
+              : `<label class="toggle"><input type="checkbox" ${enabled ? "checked" : ""} /><span>${escapeHtml(enabled ? m.enabled : m.disabled)}</span></label>`
+          }
+        </div>
+      </div>
+    `;
+    const checkbox = card.querySelector("input[type=checkbox]");
+    if (checkbox) {
+      checkbox.addEventListener("change", () => handleToggle(mod.id, checkbox.checked));
+    }
+    bindAuthorLink(card, mod.authorUrl);
+    grid.appendChild(card);
+  }
+}
+
+function renderCategoryPills() {
+  const m = t();
+  const categories = [
+    { id: "all", label: m.catAll },
+    { id: "race", label: m.catRace },
+    { id: "survival", label: m.catSurvival },
+    { id: "party", label: m.catParty },
+  ];
+  const container = $("categoryPills");
+  container.innerHTML = "";
+  for (const cat of categories) {
+    const btn = document.createElement("button");
+    btn.className = `pill-btn ${state.category === cat.id ? "active" : ""}`;
+    btn.textContent = cat.label;
+    btn.addEventListener("click", () => {
+      state.category = cat.id;
+      renderCategoryPills();
+      renderGames();
+    });
+    container.appendChild(btn);
+  }
+}
+
+function escapeHtml(text) {
+  return String(text ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function renderGames() {
+  const m = t();
+  const q = state.search.trim().toLowerCase();
+  const builtinGames = (state.catalog?.games || []).map((g) => ({ ...g, isExternal: false }));
+  const externalGames = (state.status?.externalMods || []).map((ext) => ({
+    id: ext.id,
+    version: ext.version,
+    category: "party",
+    minPlayers: 1,
+    maxPlayers: state.maxPlayers || 16,
+    tags: ["community", ext.id],
+    name: { "zh-CN": ext.name, "zh-TW": ext.name, en: ext.name },
+    summary: { "zh-CN": m.communityTag, "zh-TW": m.communityTag, en: m.communityTag },
+    controls: { "zh-CN": ext.folder, "zh-TW": ext.folder, en: ext.folder },
+    isExternal: true,
+  }));
+  const allGames = [...builtinGames, ...externalGames];
+  const filtered = allGames.filter((g) => {
+    if (state.category !== "all" && g.category !== state.category) return false;
+    if (!q) return true;
+    const hay = [
+      g.id,
+      g.author || "",
+      pickLoc(g.name, state.lang),
+      pickLoc(g.summary, state.lang),
+      ...(g.tags || []),
+    ]
+      .join(" ")
+      .toLowerCase();
+    return hay.includes(q);
+  });
+
+  $("gamesCountMeta").textContent = m.gamesCount(filtered.length);
+  const grid = $("gamesGrid");
+  grid.innerHTML = "";
+
+  for (const g of filtered) {
+    const enabled = !state.disabledSet.has(g.id);
+    const titleText = pickLoc(g.name, state.lang);
+    const summaryText = pickLoc(g.summary, state.lang);
+    const controlsText = g.isExternal ? g.id : m.controlsPrefix + pickLoc(g.controls, state.lang);
+    const coverHtml = g.cover
+      ? `<img class="game-cover" src="${escapeHtml(g.cover)}" alt="${escapeHtml(titleText)}" loading="lazy" />`
+      : `<div class="game-cover-fallback"><span>${escapeHtml(titleText)}</span></div>`;
+    const authorHtml = renderAuthorRow(g, m);
+
+    const card = document.createElement("article");
+    card.className = "game-card";
+    card.innerHTML = `
+      <div class="game-cover-wrap">
+        ${coverHtml}
+        <span class="card-version game-cover-version">v${escapeHtml(g.version)}</span>
+      </div>
+      <div class="game-card-body">
+        <div>
+          <div class="card-top">
+            <div class="card-title">${escapeHtml(titleText)}</div>
+            <span class="card-version card-version-inline">v${escapeHtml(g.version)}</span>
+          </div>
+          <p class="card-summary">${escapeHtml(summaryText)}</p>
+          <p class="card-summary card-controls">${escapeHtml(controlsText)}</p>
+        </div>
+        <div>
+          ${authorHtml}
+          <div class="card-footer">
+            <div class="tag-row">
+              <span class="tag">${g.isExternal ? escapeHtml(m.communityTag) : `${g.minPlayers}-${g.maxPlayers}${escapeHtml(m.playersUnit)}`}</span>
+              ${g.isExternal ? `<button class="btn btn-ghost btn-sm js-remove">${escapeHtml(m.removeBtn)}</button>` : `<span class="tag">${escapeHtml(g.category)}</span>`}
+            </div>
+            <label class="toggle">
+              <input type="checkbox" ${enabled ? "checked" : ""} />
+              <span>${escapeHtml(enabled ? m.enabled : m.disabled)}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+    `;
+    const checkbox = card.querySelector("input[type=checkbox]");
+    checkbox.addEventListener("change", () => handleToggle(g.id, checkbox.checked));
+    bindAuthorLink(card, g.authorUrl);
+    const rmBtn = card.querySelector(".js-remove");
+    if (rmBtn) {
+      rmBtn.addEventListener("click", async () => {
+        if (!state.gameRoot) return;
+        try {
+          state.status = await bridge.removeExternalMod(state.gameRoot, g.id);
+          state.disabledSet = new Set(state.status.disabledMods || []);
+          renderGames();
+          showBanner("info", m.removeSuccess);
+        } catch (e) {
+          showBanner("error", translateError(e));
+        }
+      });
+    }
+    grid.appendChild(card);
+  }
+}
+
+async function handleToggle(modId, enabled) {
+  if (enabled) state.disabledSet.delete(modId);
+  else state.disabledSet.add(modId);
+  renderCoreModules();
+  renderGames();
+  if (state.status?.installed && state.gameRoot) {
+    try {
+      state.status = await bridge.toggleModEnabled(state.gameRoot, modId, enabled);
+    } catch (e) {
+      showBanner("error", translateError(e));
+    }
+  }
+}
+
+async function refreshGameStatus() {
+  if (!state.gameRoot) {
+    state.status = null;
+    renderStatus();
+    return;
+  }
+  try {
+    state.status = await bridge.inspectGame(state.gameRoot);
+    state.maxPlayers = state.catalog?.defaultMaxPlayers || 16;
+    if (state.status?.installed) {
+      state.disabledSet = new Set(state.status.disabledMods || []);
+    }
+  } catch (e) {
+    state.status = null;
+    showBanner("error", translateError(e));
+  }
+  renderCoreModules();
+  renderGames();
+  renderStatus();
+}
+
+async function autoDetectGame() {
+  clearBanner();
+  const detected = await bridge.detectGames();
+  if (detected.length > 0) {
+    state.gameRoot = detected[0];
+    localStorage.setItem("mpgm-game-root", state.gameRoot);
+  }
+  await refreshGameStatus();
+}
+
+async function boot() {
+  state.catalog = await bridge.getCatalog();
+  state.maxPlayers = state.catalog.defaultMaxPlayers || 16;
+  $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.1"}`;
+
+  renderStaticText();
+  renderCategoryPills();
+  renderCoreModules();
+  renderGames();
+
+  document.querySelectorAll(".lang-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.lang = btn.dataset.lang;
+      localStorage.setItem("mpgm-lang", state.lang);
+      renderStaticText();
+      renderCategoryPills();
+      renderCoreModules();
+      renderGames();
+      renderStatus();
+    });
+  });
+
+  $("gameSearch").addEventListener("input", (e) => {
+    state.search = e.target.value;
+    renderGames();
+  });
+
+  $("btnDetect").addEventListener("click", autoDetectGame);
+
+  $("authorLink").addEventListener("click", (e) => {
+    e.preventDefault();
+    bridge.openAuthorUrl();
+  });
+
+  $("btnPickFolder").addEventListener("click", async () => {
+    clearBanner();
+    const chosen = await bridge.pickGameFolder();
+    if (chosen) {
+      state.gameRoot = chosen;
+      localStorage.setItem("mpgm-game-root", chosen);
+      await refreshGameStatus();
+    }
+  });
+
+  $("btnInstall").addEventListener("click", async () => {
+    if (!state.gameRoot) return;
+    clearBanner();
+    state.busy = true;
+    renderStatus();
+    try {
+      state.status = await bridge.installGameSuite(
+        state.gameRoot,
+        state.maxPlayers,
+        Array.from(state.disabledSet)
+      );
+      showBanner("success", t().installSuccess);
+    } catch (e) {
+      showBanner("error", translateError(e));
+    } finally {
+      state.busy = false;
+      renderStatus();
+    }
+  });
+
+  $("btnRestore").addEventListener("click", async () => {
+    if (!state.gameRoot) return;
+    clearBanner();
+    state.busy = true;
+    renderStatus();
+    try {
+      state.status = await bridge.restoreGameVanilla(state.gameRoot);
+      state.disabledSet.clear();
+      showBanner("success", t().restoreSuccess);
+    } catch (e) {
+      showBanner("error", translateError(e));
+    } finally {
+      state.busy = false;
+      renderCoreModules();
+      renderGames();
+      renderStatus();
+    }
+  });
+
+  $("btnLaunch").addEventListener("click", async () => {
+    if (!state.gameRoot) return;
+    clearBanner();
+    try {
+      await bridge.launchGame(state.gameRoot);
+      showBanner("info", t().launchSuccess);
+    } catch (e) {
+      showBanner("error", translateError(e));
+    }
+  });
+
+  $("btnImportMod").addEventListener("click", async () => {
+    if (!state.gameRoot) return;
+    clearBanner();
+    const zipPath = await bridge.pickModZip();
+    if (!zipPath) return;
+    try {
+      state.status = await bridge.importExternalMod(state.gameRoot, zipPath);
+      renderGames();
+      showBanner("success", t().importSuccess);
+    } catch (e) {
+      showBanner("error", translateError(e));
+    }
+  });
+
+  $("btnToggleCovers").addEventListener("click", () => {
+    state.showCovers = !state.showCovers;
+    localStorage.setItem("mpgm-show-covers", state.showCovers ? "1" : "0");
+    syncCoverToggleUi();
+  });
+
+  if (state.gameRoot) {
+    await refreshGameStatus();
+    if (!state.status?.validGame) {
+      await autoDetectGame();
+    }
+  } else {
+    await autoDetectGame();
+  }
+}
+
+window.addEventListener("DOMContentLoaded", boot);

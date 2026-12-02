@@ -1,0 +1,12 @@
+{
+  "id": "mpm-core",
+  "name": "MPM Core (核心運行庫)",
+  "version": "0.2.0",
+  "authors": ["MachineParty Mod Team"],
+  "license": "MIT",
+  "entry": "main.gd",
+  "priority": -100,
+  "minLoaderApi": 2,
+  "gameVersions": ["v2.1.2"],
+  "requires": []
+}

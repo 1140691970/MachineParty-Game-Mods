@@ -1,0 +1,953 @@
+extends Node
+
+## MPGM Lobby Bots (内置人机模组)
+## Full bot support for 4 / 8 / 10 / 12 / 16 player lobbies across all 16 official
+## minigames and custom minigames, with lobby-configurable AI difficulty.
+
+const MOD_ID := "mpgm-bots"
+const META_KEY := &"mpgm_bots"
+const REG_RES_DIR := "res://mods_mpgm_bots/"
+const LOBBY := "res://scenes/lobby/scripts/lobby_scene.gd"
+const JUNK_GAME := "res://minigames/junk_platform/scripts/junk_platform.gd"
+const FIRST_ID := 2147483647
+
+const HELPER_SCRIPTS := [
+	"bot_difficulty.gd",
+	"bot_watchdog.gd",
+	"bot_brains_parkour.gd",
+	"bot_brains_coop.gd",
+	"bot_brains_puzzle.gd",
+	"bot_brains_asym.gd",
+]
+
+const PLAYER_SCRIPT_MAP := {
+	"res://minigames/exploding_collar_race/components/player/scripts/exploding_collar_race_player.gd": "exploding_collar",
+	"res://minigames/escalator_pit/components/player/scripts/escalator_pit_player.gd": "escalator_pit",
+	"res://minigames/disco_dodge/components/player/scripts/disco_dodge_player.gd": "disco_dodge",
+	"res://minigames/dvd_roomba/components/player/scripts/dvd_roomba_player.gd": "dvd_roomba",
+	"res://minigames/train_race/components/player/scripts/train_race_player.gd": "train_race",
+	"res://minigames/junk_platform/components/player/scripts/junk_platform_player.gd": "junk_platform",
+	"res://minigames/scavenger_chairs/components/player/scripts/scavanger_chairs_player.gd": "scavenger_chairs",
+	"res://minigames/manufacture_gun/components/player/scripts/manufacture_gun_player.gd": "manufacture_gun",
+	"res://minigames/forklift_certified/components/vehicle/scripts/forklift_certified_vehicle.gd": "forklift_certified",
+	"res://minigames/spine_breaker/components/player/scripts/spine_breaker_player.gd": "spine_breaker",
+	"res://minigames/chisel_gauntlet_multiplayer/components/player/scripts/chisel_gauntlet_player.gd": "chisel_gauntlet",
+	"res://minigames/burn_recycle/components/player/burn_recycle_player.gd": "burn_recycle",
+	"res://minigames/green_pea/components/player/green_pea_player.gd": "green_pea",
+	"res://minigames/smoke_break/components/player/scripts/smoke_break_player.gd": "smoke_break",
+	"res://minigames/duck_hunt/components/duck_player/scripts/duck_player.gd": "duck_hunt_duck",
+	"res://minigames/duck_hunt/components/hunter_player/scripts/hunter_player.gd": "duck_hunt_hunter",
+	"res://minigames/knife_at_the_office/components/player/scripts/knife_at_the_office_player.gd": "knife_office",
+}
+
+const PHYSICS_ENABLED_KINDS := {
+	"exploding_collar": true,
+	"disco_dodge": true,
+	"dvd_roomba": true,
+	"train_race": true,
+	"scavenger_chairs": true,
+	"manufacture_gun": true,
+	"forklift_certified": true,
+	"spine_breaker": true,
+	"duck_hunt_duck": true,
+	"duck_hunt_hunter": true,
+	"knife_office": true,
+}
+
+var _mod_dir: String = ""
+var _registered_scripts: Dictionary = {}
+var _diff_script: GDScript = null
+var _watchdog_script: GDScript = null
+var _parkour_script: GDScript = null
+var _coop_script: GDScript = null
+var _puzzle_script: GDScript = null
+var _asym_script: GDScript = null
+
+var default_preset: String = "normal"
+var config_variance: float = 0.12
+var watchdog_timeout_sec: float = 1.5
+
+var bots: Dictionary[int, int] = {}
+var outfits: Dictionary[int, Array] = {}
+var bot_difficulties: Dictionary[int, String] = {}
+var lobby: Node
+var game: Node
+var panel: Control
+var add_button: Button
+var fill_button: Button
+var clear_button: Button
+var default_diff_button: Button
+var rows_scroll: ScrollContainer
+var rows: VBoxContainer
+var shown_seats: Dictionary[int, Array] = {}
+var match_seats: Array[int] = []
+var locked := false
+var reserved_room := 0
+var tracked_actors: Array[Dictionary] = []
+var junk_override_ready := false
+var original_singleplayer := false
+var owns_singleplayer := false
+
+
+func _mod_init(loader) -> void:
+	_mod_dir = str(loader.dir_of(MOD_ID)) if loader.has_method("dir_of") else ""
+	_register_mod_scripts(loader)
+	_load_config()
+	_publish_meta()
+
+	var has_multiplayer: bool = loader.has_method("has_mod") and bool(loader.has_mod("mpgm-multiplayer"))
+	if has_multiplayer:
+		# mpgm-multiplayer owns the 4-16P override for junk_platform and calls seats_for_round() via engine metadata.
+		junk_override_ready = true
+	elif loader.has_method("override_script_rel"):
+		var result = loader.override_script_rel(MOD_ID, JUNK_GAME, "junk_platform.gd")
+		junk_override_ready = result is GDScript or (result is bool and result)
+	if loader.has_method("on_scene_script"):
+		loader.on_scene_script(LOBBY, _enter_lobby)
+	if loader.has_method("on_node_added"):
+		loader.on_node_added(_node_added)
+	if loader.has_method("note"):
+		loader.note("%s: initialized (junk_override=%s, difficulty=%s)" % [MOD_ID, str(junk_override_ready), default_preset])
+
+
+func _mod_ready(_loader) -> void:
+	_connect_network.call_deferred()
+
+
+func _register_mod_scripts(loader) -> void:
+	if loader == null:
+		return
+	if loader.has_method("register_script"):
+		for rel in HELPER_SCRIPTS:
+			var res_path: String = REG_RES_DIR + rel
+			loader.register_script(MOD_ID, rel, res_path)
+			_registered_scripts[rel] = ResourceLoader.load(res_path)
+	elif loader.has_method("compile") and loader.has_method("dir_of"):
+		var mod_dir: String = str(loader.dir_of(MOD_ID))
+		for rel in HELPER_SCRIPTS:
+			var gd = loader.compile(mod_dir.path_join(rel))
+			if gd != null:
+				gd.take_over_path(REG_RES_DIR + rel)
+				_registered_scripts[rel] = gd
+	_diff_script = _registered_scripts.get("bot_difficulty.gd", null) as GDScript
+	_watchdog_script = _registered_scripts.get("bot_watchdog.gd", null) as GDScript
+	_parkour_script = _registered_scripts.get("bot_brains_parkour.gd", null) as GDScript
+	_coop_script = _registered_scripts.get("bot_brains_coop.gd", null) as GDScript
+	_puzzle_script = _registered_scripts.get("bot_brains_puzzle.gd", null) as GDScript
+	_asym_script = _registered_scripts.get("bot_brains_asym.gd", null) as GDScript
+
+
+func _load_config() -> void:
+	default_preset = "normal"
+	config_variance = 0.12
+	watchdog_timeout_sec = 1.5
+	if _mod_dir.is_empty():
+		return
+	var cfg_path := _mod_dir.path_join("config.json")
+	if not FileAccess.file_exists(cfg_path):
+		_save_config()
+		return
+	var text := FileAccess.get_file_as_string(cfg_path)
+	var parsed = JSON.parse_string(text)
+	if parsed is Dictionary:
+		var d: Dictionary = parsed
+		var raw_preset := str(d.get("default_preset", "normal"))
+		if _diff_script != null:
+			default_preset = str(_diff_script.call("normalize_preset", raw_preset))
+		config_variance = clampf(float(d.get("variance", 0.12)), 0.0, 0.35)
+		watchdog_timeout_sec = clampf(float(d.get("watchdog_timeout_sec", 1.5)), 0.5, 5.0)
+
+
+func _save_config() -> void:
+	if _mod_dir.is_empty():
+		return
+	var cfg_path := _mod_dir.path_join("config.json")
+	var payload := {
+		"default_preset": default_preset,
+		"variance": config_variance,
+		"watchdog_timeout_sec": watchdog_timeout_sec,
+	}
+	var f := FileAccess.open(cfg_path, FileAccess.WRITE)
+	if f != null:
+		f.store_string(JSON.stringify(payload, "  ") + "\n")
+		f.close()
+
+
+func _publish_meta() -> void:
+	Engine.set_meta(META_KEY, {
+		"node": self,
+		"bots": bots,
+		"bot_difficulties": bot_difficulties,
+		"default_preset": default_preset,
+		"is_bot": Callable(self, "is_bot_id"),
+		"get_skill": Callable(self, "get_bot_skill"),
+		"get_profile": Callable(self, "get_bot_profile"),
+	})
+
+
+func is_bot_id(nid: int) -> bool:
+	return bots.has(nid)
+
+
+func get_bot_skill(nid: int) -> float:
+	var preset: String = str(bot_difficulties.get(nid, default_preset))
+	var bot_num: int = int(bots.get(nid, 1))
+	if _diff_script != null:
+		return float(_diff_script.call("skill_for", preset, bot_num, config_variance))
+	return 0.50
+
+
+func get_bot_profile(nid: int) -> Dictionary:
+	var skill := get_bot_skill(nid)
+	if _diff_script != null:
+		return _diff_script.call("build_profile", skill) as Dictionary
+	return {"skill": skill}
+
+
+func _is_connected_server() -> bool:
+	return (
+		multiplayer != null
+		and multiplayer.has_multiplayer_peer()
+		and multiplayer.multiplayer_peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+		and multiplayer.is_server()
+	)
+
+
+func _connect_network() -> void:
+	var network = _network()
+	if network != null and network.has_signal("on_peer_connected") and not network.on_peer_connected.is_connected(_peer_connected):
+		network.on_peer_connected.connect(_peer_connected)
+
+
+func _peer_connected(id: int) -> void:
+	if _is_connected_server() and not bots.is_empty():
+		_sync_roster.rpc_id(id, bots, outfits, bot_difficulties)
+
+
+func _match_script_chain(node: Node) -> String:
+	var scr = node.get_script()
+	while scr is Script:
+		var path: String = str((scr as Script).resource_path)
+		if PLAYER_SCRIPT_MAP.has(path):
+			return str(PLAYER_SCRIPT_MAP[path])
+		scr = (scr as Script).get_base_script()
+	return ""
+
+
+func _node_added(node: Node) -> void:
+	if node.has_signal("player_game_ready") and node.has_method("load_minigame"):
+		node.ready.connect(_game_ready.bind(node), CONNECT_ONE_SHOT)
+	elif is_instance_valid(game) and not bots.is_empty():
+		var kind := _match_script_chain(node)
+		if kind != "":
+			_track_actor(node, kind)
+		if not _is_connected_server():
+			return
+		if node.has_signal("minigame_ready") and node.has_method("player_loaded"):
+			if not node.is_node_ready():
+				node.ready.connect(_schedule_bots_loaded.bind(node), CONNECT_ONE_SHOT)
+			else:
+				call_deferred("_mark_bots_loaded", node)
+
+
+func _schedule_bots_loaded(node: Node) -> void:
+	call_deferred("_mark_bots_loaded", node)
+
+
+func _mark_bots_loaded(node: Node) -> void:
+	if not is_instance_valid(node) or not node.is_inside_tree() or not _is_connected_server():
+		return
+	if bool(node.get("is_all_player_loaded")):
+		return
+	for id in bots:
+		if not node.players_loaded.has(id):
+			node.players_loaded.append(id)
+	var players = get_node_or_null("/root/PlayerManager")
+	if players != null and node.players_loaded.size() >= players.player_presences.size() and not bool(node.get("is_all_player_loaded")):
+		if node.has_method("all_players_loaded"):
+			node.all_players_loaded()
+
+
+func _track_actor(actor: Node, kind: String) -> void:
+	var entry := {"actor": actor, "kind": kind}
+	tracked_actors.append(entry)
+	actor.tree_exiting.connect(func(): tracked_actors.erase(entry), CONNECT_ONE_SHOT)
+
+
+func _enter_lobby(node: Node) -> void:
+	_reset()
+	lobby = node
+	locked = false
+	lobby.ready.connect(_setup_panel, CONNECT_ONE_SHOT)
+	lobby.tree_exiting.connect(_leave_lobby, CONNECT_ONE_SHOT)
+	if Engine.has_meta(&"mpm_core"):
+		var core = Engine.get_meta(&"mpm_core")
+		if core is Dictionary and core.get("event_bus") != null:
+			core["event_bus"].on("mpgm.capacity_changed", Callable(self, "_on_capacity_changed"))
+
+
+func _on_capacity_changed(_payload: Dictionary = {}) -> void:
+	shown_seats.clear()
+	var cap: int = _capacity()
+	while _humans() + bots.size() > cap and not bots.is_empty():
+		var last_id: int = int(bots.keys()[-1])
+		bots.erase(last_id)
+		outfits.erase(last_id)
+		bot_difficulties.erase(last_id)
+	_reserve(bots.size())
+	_draw_rows()
+
+
+func _style_bot_button(btn: Button) -> void:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary and mp.get("apply_industrial_button") is Callable:
+			(mp["apply_industrial_button"] as Callable).call(btn)
+			return
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(0.08, 0.085, 0.095, 0.92)
+	normal.border_color = Color(0.74, 0.76, 0.79, 0.82)
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(2)
+	normal.content_margin_left = 10
+	normal.content_margin_right = 10
+	normal.content_margin_top = 5
+	normal.content_margin_bottom = 5
+	btn.add_theme_stylebox_override("normal", normal)
+
+
+func _lang_code() -> String:
+	if Engine.has_meta(&"mpm_core"):
+		var core = Engine.get_meta(&"mpm_core")
+		if core is Dictionary and core.get("locale") != null:
+			var picked: String = str(core["locale"].pick("en", "cn", "tw"))
+			return picked
+	var loc := TranslationServer.get_locale().to_lower()
+	if loc in ["zht", "zh_tw", "zh_hant"]:
+		return "tw"
+	if loc.begins_with("zh"):
+		return "cn"
+	return "en"
+
+
+func _diff_label(preset: String) -> String:
+	if _diff_script != null:
+		return str(_diff_script.call("label_for", preset, _lang_code()))
+	return preset.capitalize()
+
+
+func _cycle_default_difficulty() -> void:
+	if not _can_edit():
+		return
+	if _diff_script != null:
+		default_preset = str(_diff_script.call("next_preset", default_preset))
+	_save_config()
+	_publish_meta()
+	_refresh_default_diff_button()
+
+
+func _cycle_bot_difficulty(id: int) -> void:
+	if not _can_edit() or not bots.has(id):
+		return
+	var cur := str(bot_difficulties.get(id, default_preset))
+	var nxt := str(_diff_script.call("next_preset", cur)) if _diff_script != null else "normal"
+	bot_difficulties[id] = nxt
+	_changed()
+
+
+func _refresh_default_diff_button() -> void:
+	if not is_instance_valid(default_diff_button):
+		return
+	var prefix := _label("Default AI: ", "默认难度: ", "預設難度: ")
+	default_diff_button.text = prefix + _diff_label(default_preset)
+
+
+func _setup_panel() -> void:
+	if not is_instance_valid(lobby) or not ("lobby_handler" in lobby) or lobby.lobby_handler == null:
+		return
+	var handler = lobby.lobby_handler
+	var mount: Node = null
+	var mount_sep: Control = null
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary and mp.get("lobby_panel_mount") is Control and is_instance_valid(mp["lobby_panel_mount"]):
+			mount = mp["lobby_panel_mount"] as Control
+			if mp.get("lobby_panel_sep") is Control and is_instance_valid(mp["lobby_panel_sep"]):
+				mount_sep = mp["lobby_panel_sep"] as Control
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	vbox.add_theme_constant_override("separation", 6)
+
+	var pc_to_register: PanelContainer = null
+	if mount != null:
+		panel = vbox
+		mount.add_child(vbox)
+		(mount as Control).visible = true
+		if mount_sep != null:
+			mount_sep.visible = true
+	else:
+		var pc := PanelContainer.new()
+		pc.name = "MpgmBotsPanel"
+		pc.set_anchors_preset(Control.PRESET_TOP_LEFT)
+		pc.offset_left = 18.0
+		pc.offset_top = 18.0
+		pc.grow_horizontal = Control.GROW_DIRECTION_END
+		pc.grow_vertical = Control.GROW_DIRECTION_END
+		pc.clip_contents = true
+		var style := StyleBoxFlat.new()
+		style.bg_color = Color(0.05, 0.055, 0.065, 0.90)
+		style.border_color = Color(0.75, 0.78, 0.80, 0.78)
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(2)
+		style.set_content_margin_all(8)
+		pc.add_theme_stylebox_override("panel", style)
+		handler.root.add_child(pc)
+		pc.add_child(vbox)
+		panel = pc
+		pc_to_register = pc
+
+	var btn_row := HBoxContainer.new()
+	btn_row.add_theme_constant_override("separation", 6)
+	vbox.add_child(btn_row)
+
+	add_button = Button.new()
+	add_button.text = _label("+ Add Bot", "+ 添加人机", "+ 加入機器人")
+	add_button.pressed.connect(_add)
+	_style_bot_button(add_button)
+	btn_row.add_child(add_button)
+
+	fill_button = Button.new()
+	fill_button.text = _label("Fill Room", "补满房间", "補滿房間")
+	fill_button.pressed.connect(_fill)
+	_style_bot_button(fill_button)
+	btn_row.add_child(fill_button)
+
+	clear_button = Button.new()
+	clear_button.text = _label("Clear", "清空", "清空")
+	clear_button.pressed.connect(_clear_all)
+	_style_bot_button(clear_button)
+	btn_row.add_child(clear_button)
+
+	default_diff_button = Button.new()
+	default_diff_button.pressed.connect(_cycle_default_difficulty)
+	_style_bot_button(default_diff_button)
+	_refresh_default_diff_button()
+	vbox.add_child(default_diff_button)
+
+	rows_scroll = ScrollContainer.new()
+	rows_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	rows_scroll.vertical_scroll_mode = ScrollContainer.SCROLL_MODE_AUTO
+	rows_scroll.clip_contents = true
+	rows_scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows_scroll.size_flags_vertical = Control.SIZE_SHRINK_BEGIN
+	rows_scroll.custom_minimum_size = Vector2(280.0, 0.0)
+	vbox.add_child(rows_scroll)
+
+	var rows_margin := MarginContainer.new()
+	rows_margin.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows_margin.add_theme_constant_override("margin_right", 6)
+	rows_scroll.add_child(rows_margin)
+
+	rows = VBoxContainer.new()
+	rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	rows.add_theme_constant_override("separation", 4)
+	rows_margin.add_child(rows)
+
+	if handler.has_signal("start_pressed"):
+		handler.start_pressed.connect(_lock_for_game)
+	if handler.has_signal("back_pressed"):
+		handler.back_pressed.connect(_reset)
+
+	_draw_rows()
+	_fit_panel_size()
+	if pc_to_register != null and Engine.has_meta(&"mpm_core"):
+		var core = Engine.get_meta(&"mpm_core")
+		if core is Dictionary and core.get("lobby_ui") != null:
+			core["lobby_ui"].register_panel(pc_to_register)
+
+
+func _leave_lobby() -> void:
+	if Engine.has_meta(&"mpm_core"):
+		var core = Engine.get_meta(&"mpm_core")
+		if core is Dictionary and core.get("event_bus") != null:
+			core["event_bus"].off("mpgm.capacity_changed", Callable(self, "_on_capacity_changed"))
+	if not _is_connected_server() or not locked:
+		_reset()
+
+
+func _lock_for_game() -> void:
+	if _is_connected_server() and not locked:
+		match_seats = _lobby_seats()
+		locked = true
+
+
+func _label(en: String, cn: String, tw: String) -> String:
+	if Engine.has_meta(&"mpm_core"):
+		var core = Engine.get_meta(&"mpm_core")
+		if core is Dictionary and core.get("locale") != null:
+			return str(core["locale"].pick(en, cn, tw))
+	return cn
+
+
+func _network():
+	return get_node_or_null("/root/NetworkManager")
+
+
+func _steam():
+	return Engine.get_singleton("Steam") if Engine.has_singleton("Steam") else null
+
+
+func _can_edit() -> bool:
+	return (
+		is_instance_valid(lobby)
+		and not locked
+		and _is_connected_server()
+		and lobby.lobby_handler.active
+		and not lobby.loading
+		and _network() != null
+		and _network().active_backend != null
+	)
+
+
+func _configured_max_players() -> int:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary and mp.get("get_max_players") is Callable:
+			return int((mp["get_max_players"] as Callable).call())
+	var net = _network()
+	if net != null and "max_player_count" in net:
+		return int(net.max_player_count)
+	return 16
+
+
+func _capacity() -> int:
+	var target: int = _configured_max_players()
+	if is_instance_valid(lobby) and "lobby_handler" in lobby and lobby.lobby_handler != null:
+		var players_arr = lobby.lobby_handler.get("players")
+		if players_arr is Array and not (players_arr as Array).is_empty():
+			return mini(target, (players_arr as Array).size())
+	return target
+
+
+func _humans() -> int:
+	var net = _network()
+	if net == null or net.active_backend == null:
+		return 1
+	var backend = net.active_backend
+	var count: int = backend.connected_players.size()
+	var steam = _steam()
+	if steam != null and int(backend.lobby_id) > 0:
+		count = maxi(count, int(steam.getNumLobbyMembers(backend.lobby_id)))
+	return maxi(1, count)
+
+
+func _reserve(bot_count: int) -> bool:
+	var net = _network()
+	if net == null or net.active_backend == null:
+		return true
+	var backend = net.active_backend
+	var steam = _steam()
+	if steam == null or int(backend.lobby_id) <= 0:
+		return true
+	var total_cap: int = _capacity()
+	var human_limit: int = maxi(_humans(), total_cap - bot_count)
+	reserved_room = int(backend.lobby_id)
+	steam.setLobbyMemberLimit(backend.lobby_id, human_limit)
+	return true
+
+
+func _has_space() -> bool:
+	return _humans() + bots.size() < _capacity()
+
+
+func _random_outfit() -> Array:
+	var used := outfits.values()
+	var choices: Array = []
+	var colors: Array = get_node("/root/Globals").suit_colors
+	var host: Array = _network().active_backend.self_data.customization
+	used.append([host[0], host[1], host[2] if colors.has(host[2]) else "blue"])
+	for hat in ["", "beer_hat", "cap_blade", "tophat", "traffic_cone", "maska_helmet", "drill_sgt_hat", "hard_hat"]:
+		for glasses in ([""] if hat == "maska_helmet" else ["", "sunglasses", "reading_glasses"]):
+			for color in colors:
+				var outfit := [hat, glasses, color]
+				if not used.has(outfit):
+					choices.append(outfit)
+	return choices.pick_random() if not choices.is_empty() else ["", "", "blue"]
+
+
+func _add() -> void:
+	if not _can_edit() or not _has_space():
+		return
+	var number := 1
+	while bots.values().has(number) or _network().active_backend.connected_players.has(FIRST_ID - number):
+		number += 1
+	var bot_id := FIRST_ID - number
+	bots[bot_id] = number
+	outfits[bot_id] = _random_outfit()
+	bot_difficulties[bot_id] = default_preset
+	_reserve(bots.size())
+	_changed()
+
+
+func _fill() -> void:
+	if not _can_edit():
+		return
+	var guard := 0
+	while _has_space() and guard < 16:
+		var before := bots.size()
+		_add()
+		if bots.size() == before:
+			break
+		guard += 1
+
+
+func _clear_all() -> void:
+	if not _can_edit():
+		return
+	for id in bots.keys().duplicate():
+		_remove(int(id))
+
+
+func _remove(id: int) -> void:
+	if _can_edit() and bots.has(id):
+		bots.erase(id)
+		outfits.erase(id)
+		bot_difficulties.erase(id)
+		_reserve(bots.size())
+		_changed()
+
+
+func _changed() -> void:
+	var globals = get_node("/root/Globals")
+	if not bots.is_empty() and not owns_singleplayer:
+		original_singleplayer = globals.allow_singleplayer
+		globals.allow_singleplayer = true
+		owns_singleplayer = true
+	elif bots.is_empty():
+		_restore_singleplayer()
+	if is_instance_valid(lobby) and lobby.has_method("update_player_list"):
+		lobby.update_player_list()
+	if _is_connected_server() and is_inside_tree():
+		_sync_roster.rpc(bots, outfits, bot_difficulties)
+	_publish_meta()
+	_draw_rows()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _sync_roster(roster: Dictionary[int, int], appearances: Dictionary[int, Array], difficulties: Dictionary[int, String] = {}) -> void:
+	bots.assign(roster)
+	outfits.assign(appearances)
+	bot_difficulties.assign(difficulties)
+	_publish_meta()
+	_draw_rows()
+
+
+func _draw_rows() -> void:
+	if not is_instance_valid(rows):
+		return
+	for child in rows.get_children():
+		rows.remove_child(child)
+		child.queue_free()
+	for id in bots:
+		var row := HBoxContainer.new()
+		row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_theme_constant_override("separation", 4)
+		rows.add_child(row)
+
+		var preset := str(bot_difficulties.get(id, default_preset))
+		var diff_text := _diff_label(preset)
+
+		var label := Label.new()
+		label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		label.add_theme_color_override("font_color", Color(0.88, 0.90, 0.92))
+		label.add_theme_font_size_override("font_size", 13)
+		label.text = ("Bot %02d" % bots[id]) if _is_connected_server() else ("Bot %02d · %s" % [bots[id], diff_text])
+		row.add_child(label)
+
+		if _is_connected_server():
+			var diff_btn := Button.new()
+			diff_btn.text = diff_text
+			_style_bot_button(diff_btn)
+			diff_btn.pressed.connect(_cycle_bot_difficulty.bind(id))
+			row.add_child(diff_btn)
+
+			var remove := Button.new()
+			remove.text = _label("Remove", "移除", "移除")
+			_style_bot_button(remove)
+			remove.pressed.connect(_remove.bind(id))
+			row.add_child(remove)
+	if is_instance_valid(rows_scroll):
+		var target_h: float = clampf(float(bots.size()) * 40.0, 0.0, 220.0)
+		rows_scroll.custom_minimum_size = Vector2(280.0, target_h)
+		rows_scroll.visible = bots.size() > 0
+	call_deferred("_fit_panel_size")
+
+
+func _fit_panel_size() -> void:
+	if not is_instance_valid(panel):
+		return
+	if panel is PanelContainer:
+		var pc: PanelContainer = panel as PanelContainer
+		pc.reset_size()
+		pc.size = pc.get_combined_minimum_size()
+
+
+func _game_ready(node: Node) -> void:
+	game = node
+	game.tree_exiting.connect(_reset, CONNECT_ONE_SHOT)
+	if not _is_connected_server() or bots.is_empty():
+		return
+	var players = get_node("/root/PlayerManager")
+	for id in bots:
+		var outfit: Array = outfits[id]
+		var presence = players.add_player(id, outfit.duplicate())
+		_configure_presence(id, players.get_path_to(presence), bots[id], outfit)
+		game.total_score_by_network_id[id] = 0
+		game.game_score_by_network_id[id] = 0
+		game.round_score_by_network_id[id] = 0
+	game.player_game_ready.connect(_send_presences)
+
+
+func _send_presences(peer: int) -> void:
+	if peer == 1 or not _is_connected_server():
+		return
+	var players = get_node("/root/PlayerManager")
+	for id in bots:
+		var p = players.player_presences[id]
+		_configure_presence.rpc_id(peer, id, players.get_path_to(p), bots[id], p.customization)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) -> void:
+	var players = get_node("/root/PlayerManager")
+	var p = players.get_node(path)
+	p.network_id = id
+	p.network_name = "Bot %d" % number
+	p.customization = outfit
+	p.active = true
+	if "device_id" in p:
+		p.device_id = -999
+	if "local" in p:
+		p.local = false
+	if "local_main" in p:
+		p.local_main = false
+	if "local_controller_connected" in p:
+		p.local_controller_connected = false
+	p.set_multiplayer_authority(1)
+	players.player_presences[id] = p
+
+
+func _lobby_seats() -> Array[int]:
+	var seats: Array[int] = []
+	var ids := bots.keys()
+	var next := 0
+	var total: int = _capacity()
+	var seat_map = lobby.get("player_order_by_seat") if is_instance_valid(lobby) else null
+	for seat in range(total):
+		var id: int = -1
+		if seat_map is Dictionary and (seat_map as Dictionary).has(seat):
+			id = int((seat_map as Dictionary)[seat])
+		elif seat_map is Array and seat < (seat_map as Array).size():
+			id = int((seat_map as Array)[seat])
+		if id < 0 and next < ids.size():
+			id = int(ids[next])
+			next += 1
+		seats.append(id)
+	return seats
+
+
+func seats_for_round(presences: Dictionary) -> Array[int]:
+	var seats := match_seats.duplicate()
+	for seat in seats.size():
+		if not presences.has(seats[seat]):
+			seats[seat] = -1
+	for id in presences:
+		if seats.has(id):
+			continue
+		var free := seats.find(-1)
+		if free < 0:
+			seats.append(id)
+		else:
+			seats[free] = id
+	match_seats = seats
+	return seats
+
+
+func _show_lobby_seats() -> void:
+	var handler = lobby.lobby_handler
+	var seats := _lobby_seats()
+	for seat in mini(seats.size(), handler.players.size()):
+		var id := seats[seat]
+		if not bots.has(id):
+			if shown_seats.erase(seat) and id < 0:
+				handler.players[seat].visible = false
+				if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
+					handler.nametags[seat].text = ""
+			continue
+		var appearance := [id, outfits[id]]
+		if shown_seats.get(seat) != appearance or not handler.players[seat].visible:
+			var assigner = handler.customization_assigners[seat] if seat < handler.customization_assigners.size() else null
+			var outfit: Array = outfits[id]
+			if assigner != null:
+				assigner.assign_hat(outfit[0])
+				assigner.assign_glasses(outfit[1])
+				assigner.assign_suit_color(outfit[2])
+			if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
+				handler.nametags[seat].text = "Bot %d" % bots[id]
+			handler.players[seat].visible = true
+			shown_seats[seat] = appearance
+
+
+func _create_brain(kind: String, bot_id: int, actor: Node):
+	var profile := get_bot_profile(bot_id)
+	var bot_num: int = int(bots.get(bot_id, 1))
+	var wd = _watchdog_script.new(watchdog_timeout_sec, maxf(2.0, watchdog_timeout_sec + 0.5)) if _watchdog_script != null else null
+	match kind:
+		"exploding_collar":
+			return _parkour_script.ExplodingCollarBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"escalator_pit":
+			return _parkour_script.EscalatorPitBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"disco_dodge":
+			if actor.has_signal("died"):
+				actor.died.connect(func(_id):
+					if "players_in_shove_proximity" in actor:
+						actor.players_in_shove_proximity.clear()
+				)
+			return _parkour_script.DiscoDodgeBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"dvd_roomba":
+			return _parkour_script.DvdRoombaBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"train_race":
+			return _parkour_script.TrainRaceBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"junk_platform":
+			return _parkour_script.JunkPlatformBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"scavenger_chairs":
+			return _parkour_script.ScavengerChairsBrain.new(profile, wd, bot_num) if _parkour_script != null else null
+		"manufacture_gun":
+			return _coop_script.ManufactureGunBrain.new(profile, wd, bot_num) if _coop_script != null else null
+		"forklift_certified":
+			return _coop_script.ForkliftCertifiedBrain.new(profile, wd, bot_num) if _coop_script != null else null
+		"spine_breaker":
+			return _coop_script.SpineBreakerBrain.new(profile, wd, bot_num) if _coop_script != null else null
+		"chisel_gauntlet":
+			return _puzzle_script.ChiselGauntletBrain.new(profile, wd, bot_num) if _puzzle_script != null else null
+		"burn_recycle":
+			return _puzzle_script.BurnRecycleBrain.new(profile, wd, bot_num) if _puzzle_script != null else null
+		"green_pea":
+			actor.set_process_unhandled_input(false)
+			return _puzzle_script.GreenPeaBrain.new(profile, wd, bot_num) if _puzzle_script != null else null
+		"smoke_break":
+			actor.set_process(false)
+			return _puzzle_script.SmokeBreakBrain.new(profile, wd, bot_num) if _puzzle_script != null else null
+		"duck_hunt_duck":
+			return _asym_script.DuckHuntDuckBrain.new(profile, wd, bot_num) if _asym_script != null else null
+		"duck_hunt_hunter":
+			actor.set_process_input(false)
+			return _asym_script.DuckHuntHunterBrain.new(profile, wd, bot_num) if _asym_script != null else null
+		"knife_office":
+			return _asym_script.KnifeOfficeBrain.new(profile, wd, bot_num) if _asym_script != null else null
+	return null
+
+
+func _process(_delta: float) -> void:
+	if is_instance_valid(lobby) and is_instance_valid(panel):
+		var editable := _can_edit()
+		panel.visible = lobby.lobby_handler.active and not lobby.loading and (editable or not bots.is_empty())
+		if panel.visible and (not bots.is_empty() or not shown_seats.is_empty()):
+			_show_lobby_seats()
+		var space := _has_space()
+		add_button.visible = editable
+		fill_button.visible = editable
+		clear_button.visible = editable
+		if is_instance_valid(default_diff_button):
+			default_diff_button.visible = editable
+		if editable:
+			add_button.disabled = not space
+			fill_button.disabled = not space
+			clear_button.disabled = bots.is_empty()
+			_refresh_default_diff_button()
+	if bots.is_empty() or not is_instance_valid(game) or not _is_connected_server():
+		return
+	var brief = game.intermission_manager.screen_briefing
+	if brief.active and not brief.all_ready:
+		for id in bots:
+			if brief.players_ready.get(id, true) == false:
+				brief.set_ready_rpc.rpc(id, true)
+
+	# Re-apply desired inputs after vanilla _process frames so host keyboard/DynamicInput never zeroes bot movement.
+	for entry in tracked_actors:
+		var actor: Node = entry.get("actor", null)
+		if actor == null or not is_instance_valid(actor):
+			continue
+		if actor.has_meta(&"mpgm_bots_brain"):
+			var brain = actor.get_meta(&"mpgm_bots_brain")
+			if brain != null and brain.has_method("apply_inputs"):
+				brain.apply_inputs(actor)
+
+
+func _physics_process(delta: float) -> void:
+	if bots.is_empty() or not is_instance_valid(game):
+		return
+	var is_srv := _is_connected_server()
+	var mg: Node = game.minigame if ("minigame" in game and is_instance_valid(game.minigame)) else null
+
+	for i in range(tracked_actors.size() - 1, -1, -1):
+		var entry: Dictionary = tracked_actors[i]
+		var actor: Node = entry.get("actor", null)
+		if actor == null or not is_instance_valid(actor):
+			tracked_actors.remove_at(i)
+			continue
+		if not actor.is_inside_tree():
+			continue
+		var presence = actor.get("player_presence") if "player_presence" in actor else null
+		if presence == null or not ("network_id" in presence):
+			continue
+		var nid: int = int(presence.get("network_id"))
+		if not bots.has(nid):
+			continue
+
+		if actor.get_multiplayer_authority() != 1:
+			actor.set_multiplayer_authority(1, true)
+		var kind: String = str(entry.get("kind", ""))
+		if PHYSICS_ENABLED_KINDS.has(kind):
+			actor.set_physics_process(is_srv)
+
+		if not is_srv or mg == null:
+			continue
+
+		if not actor.has_meta(&"mpgm_bots_brain"):
+			var brain = _create_brain(kind, nid, actor)
+			if brain == null:
+				continue
+			actor.set_meta(&"mpgm_bots_brain", brain)
+		var brain = actor.get_meta(&"mpgm_bots_brain")
+		if brain != null:
+			brain.tick(actor, mg, delta)
+
+
+func _restore_singleplayer() -> void:
+	if owns_singleplayer:
+		var g = get_node_or_null("/root/Globals")
+		if g != null:
+			g.allow_singleplayer = original_singleplayer
+		owns_singleplayer = false
+
+
+func _reset() -> void:
+	if reserved_room > 0 and _is_connected_server():
+		var net = _network()
+		var backend = net.active_backend if net != null else null
+		if backend != null and int(backend.lobby_id) == reserved_room and _steam() != null:
+			_steam().setLobbyMemberLimit(backend.lobby_id, _configured_max_players())
+	reserved_room = 0
+	tracked_actors.clear()
+	shown_seats.clear()
+	match_seats.clear()
+	_restore_singleplayer()
+	bots.clear()
+	outfits.clear()
+	bot_difficulties.clear()
+	_publish_meta()
+	game = null
+	lobby = null

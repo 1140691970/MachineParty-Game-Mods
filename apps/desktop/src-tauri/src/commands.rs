@@ -1,0 +1,181 @@
+use crate::{game, suite};
+use std::{fs, path::PathBuf};
+use tauri::{AppHandle, Manager};
+
+fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_config_dir()
+        .map_err(|_| "configDirError".to_string())?;
+    fs::create_dir_all(&dir).map_err(|_| "fileWriteError".to_string())?;
+    Ok(dir)
+}
+
+fn backup_dir(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = config_dir(app)?.join("backups");
+    fs::create_dir_all(&dir).map_err(|_| "fileWriteError".to_string())?;
+    Ok(dir)
+}
+
+#[tauri::command]
+pub fn get_catalog() -> Result<suite::GameCatalog, String> {
+    suite::load_catalog()
+}
+
+#[tauri::command]
+pub fn detect_games() -> Vec<String> {
+    game::steam_installations()
+        .into_iter()
+        .map(|p| p.display().to_string())
+        .collect()
+}
+
+#[tauri::command]
+pub fn pick_game_folder() -> Option<String> {
+    rfd::FileDialog::new()
+        .pick_folder()
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub fn inspect_game(game_root: String) -> Result<suite::SuiteStatus, String> {
+    suite::inspect_status(&PathBuf::from(game_root))
+}
+
+#[tauri::command]
+pub fn install_game_suite(
+    app: AppHandle,
+    game_root: String,
+    max_players: u32,
+    disabled_ids: Vec<String>,
+) -> Result<suite::SuiteStatus, String> {
+    let payload_root = suite::resolve_payload_root().ok_or_else(|| "payloadMissing".to_string())?;
+    let backups = backup_dir(&app)?;
+    suite::install_suite(
+        &PathBuf::from(game_root),
+        &payload_root,
+        &backups,
+        max_players,
+        &disabled_ids,
+    )
+}
+
+#[tauri::command]
+pub fn restore_game_vanilla(
+    app: AppHandle,
+    game_root: String,
+) -> Result<suite::SuiteStatus, String> {
+    let backups = backup_dir(&app)?;
+    suite::restore_vanilla(&PathBuf::from(game_root), &backups)
+}
+
+#[tauri::command]
+pub fn set_room_capacity(
+    game_root: String,
+    max_players: u32,
+) -> Result<suite::SuiteStatus, String> {
+    suite::set_max_players(&PathBuf::from(game_root), max_players)
+}
+
+#[tauri::command]
+pub fn toggle_mod_enabled(
+    game_root: String,
+    mod_id: String,
+    enabled: bool,
+) -> Result<suite::SuiteStatus, String> {
+    suite::toggle_mod(&PathBuf::from(game_root), &mod_id, enabled)
+}
+
+#[tauri::command]
+pub fn pick_mod_zip() -> Option<String> {
+    rfd::FileDialog::new()
+        .add_filter("Mod Package (.zip)", &["zip"])
+        .pick_file()
+        .map(|p| p.display().to_string())
+}
+
+#[tauri::command]
+pub fn import_external_mod(
+    game_root: String,
+    source_path: String,
+) -> Result<suite::SuiteStatus, String> {
+    suite::import_external_mod(&PathBuf::from(game_root), &PathBuf::from(source_path))
+}
+
+#[tauri::command]
+pub fn remove_external_mod(
+    game_root: String,
+    mod_id: String,
+) -> Result<suite::SuiteStatus, String> {
+    suite::remove_external_mod(&PathBuf::from(game_root), &mod_id)
+}
+
+#[tauri::command]
+pub fn launch_game(game_root: String) -> Result<(), String> {
+    let pck_dir = game::resolve_pck_dir(&PathBuf::from(&game_root))
+        .ok_or_else(|| "invalidGame".to_string())?;
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        let steam_uri = format!("steam://rungameid/{}", game::STEAM_APP_ID);
+        let launched = Command::new("cmd")
+            .args(["/C", "start", "", &steam_uri])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .is_ok();
+        if !launched {
+            Command::new(pck_dir.join("Machine Party.exe"))
+                .current_dir(&pck_dir)
+                .spawn()
+                .map_err(|_| "launchFailed".to_string())?;
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("launchFailed".into())
+    }
+}
+
+#[tauri::command]
+pub fn open_author_url() -> Result<(), String> {
+    open_external_url("https://github.com/1140691970".to_string())
+}
+
+#[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    let trimmed = url.trim();
+    let catalog = suite::load_catalog().map_err(|_| "catalogInvalid".to_string())?;
+    let is_allowed = trimmed == "https://github.com/1140691970"
+        || catalog
+            .core_modules
+            .iter()
+            .filter_map(|m| m.author_url.as_deref())
+            .any(|allowed| allowed == trimmed)
+        || catalog
+            .games
+            .iter()
+            .filter_map(|g| g.author_url.as_deref())
+            .any(|allowed| allowed == trimmed);
+    if !is_allowed {
+        return Err("invalidUrl".into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x08000000;
+        Command::new("cmd")
+            .args(["/C", "start", "", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|_| "launchFailed".to_string())?;
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        Err("launchFailed".into())
+    }
+}

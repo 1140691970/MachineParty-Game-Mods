@@ -1,0 +1,5 @@
+{
+  "default_preset": "normal",
+  "variance": 0.12,
+  "watchdog_timeout_sec": 1.5
+}

@@ -1,0 +1,340 @@
+{
+  "schema": 1,
+  "suiteVersion": "0.0.1",
+  "brand": {
+    "en": "MachineParty Game Mods",
+    "zh-CN": "机械狂欢游戏模组中心",
+    "zh-TW": "機械狂歡遊戲模組中心"
+  },
+  "supportedGameVersions": ["v2.1.2"],
+  "defaultMaxPlayers": 16,
+  "maxPlayersPresets": [16],
+  "coreModules": [
+    {
+      "id": "mpm-core",
+      "version": "0.2.0",
+      "required": true,
+      "sourceDir": "core/mpm-core",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/mpm-core",
+      "name": {
+        "zh-CN": "MPM Core 核心运行库",
+        "zh-TW": "MPM Core 核心運行庫",
+        "en": "MPM Core Runtime"
+      },
+      "summary": {
+        "zh-CN": "JamesGZM 开源共享运行库（Hub v3、Team Party 适配、对象池与跨模组事件总线），双向兼容外部小游戏与管理生态。",
+        "zh-TW": "JamesGZM 開源共享運行庫（Hub v3、Team Party 適配、物件池與跨模組事件匯流排），雙向相容外部小遊戲與管理生態。",
+        "en": "Open-source shared runtime by JamesGZM (Hub v3, Team Party support, FX pool, and event bus) for bidirectional mod ecosystem compatibility."
+      }
+    },
+    {
+      "id": "mpgm-multiplayer",
+      "version": "0.0.1",
+      "required": true,
+      "sourceDir": "core/mpgm-multiplayer",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
+      "name": {
+        "zh-CN": "多人联机扩容（16人）",
+        "zh-TW": "多人連線擴容（16人）",
+        "en": "Scalable Multiplayer (16P)"
+      },
+      "summary": {
+        "zh-CN": "自研无第三方依赖的房间人数扩容底座，默认支持 16 人联机，按实际人数自动适配 2–16 人。",
+        "zh-TW": "自研無第三方依賴的房間人數擴容底座，預設支援 16 人連線，依實際人數自動適配 2–16 人。",
+        "en": "Clean-room room capacity module: 16 players by default, adapting automatically to 2–16 live players."
+      }
+    },
+    {
+      "id": "mpgm-bots",
+      "version": "0.0.1",
+      "required": false,
+      "sourceDir": "core/mpgm-bots",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
+      "name": {
+        "zh-CN": "内置房间人机",
+        "zh-TW": "內建房間機器人",
+        "en": "Built-in Lobby Bots"
+      },
+      "summary": {
+        "zh-CN": "在大厅一键添加或补满人机，适配 2–16 人房间，单人也能随时开局测试。",
+        "zh-TW": "在大廳一鍵加入或補滿機器人，支援 2–16 人房間，單人也能隨時開局測試。",
+        "en": "Add or auto-fill ready bots in 2–16P lobbies for instant play or solo testing."
+      }
+    }
+  ],
+  "games": [
+    {
+      "id": "template-sprint",
+      "version": "0.0.1",
+      "category": "race",
+      "sourceDir": "games/template-sprint",
+      "cover": "covers/template-sprint.png",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
+      "minPlayers": 1,
+      "maxPlayers": 16,
+      "tags": ["template", "race", "8p", "12p", "bots"],
+      "name": {
+        "zh-CN": "极速冲刺（模板）",
+        "zh-TW": "極速衝刺（範本）",
+        "en": "Sprint Template"
+      },
+      "summary": {
+        "zh-CN": "极简 3D 竞速模板小游戏，含移动、终点计分与内置人机 AI，方便后续替换。",
+        "zh-TW": "極簡 3D 競速範本小遊戲，含移動、終點計分與內建機器人 AI，方便後續替換。",
+        "en": "Minimal 3D sprint template with movement, finish scoring, and bot AI, ready to swap."
+      },
+      "controls": {
+        "zh-CN": "WASD / 方向键移动冲刺",
+        "zh-TW": "WASD / 方向鍵移動衝刺",
+        "en": "WASD / Arrows to sprint"
+      }
+    },
+    {
+      "id": "template-arena",
+      "version": "0.0.1",
+      "category": "survival",
+      "sourceDir": "games/template-arena",
+      "cover": "covers/template-arena.png",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
+      "minPlayers": 1,
+      "maxPlayers": 16,
+      "tags": ["template", "arena", "8p", "12p", "bots"],
+      "name": {
+        "zh-CN": "能量竞技场（模板）",
+        "zh-TW": "能量競技場（範本）",
+        "en": "Arena Template"
+      },
+      "summary": {
+        "zh-CN": "极简 3D 圆形竞技场模板，场地随人数动态缩放，支持冲刺抢球与人机追逐。",
+        "zh-TW": "極簡 3D 圓形競技場範本，場地隨人數動態縮放，支援衝刺搶球與機器人追逐。",
+        "en": "Minimal 3D circular arena template that scales with player count, with dash & bot AI."
+      },
+      "controls": {
+        "zh-CN": "WASD / 方向键移动，空格冲刺",
+        "zh-TW": "WASD / 方向鍵移動，空白鍵衝刺",
+        "en": "WASD / Arrows to move, Space to dash"
+      }
+    },
+    {
+      "id": "play-dead-gatling",
+      "version": "0.0.1",
+      "category": "race",
+      "sourceDir": "games/play-dead-gatling",
+      "cover": "covers/play-dead-gatling.png",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
+      "minPlayers": 1,
+      "maxPlayers": 16,
+      "tags": ["race", "survival", "8p", "12p", "16p", "bots"],
+      "name": {
+        "zh-CN": "装死躲加特林",
+        "zh-TW": "裝死躲加特林",
+        "en": "Play Dead Gatling"
+      },
+      "summary": {
+        "zh-CN": "80m 废墟逃生关卡，躲避加特林扫射、装死低姿滑铲，支持 8/16 人动态扩容。",
+        "zh-TW": "80m 廢墟逃生關卡，躲避加特林掃射、裝死低姿滑鏟，支援 8/16 人動態擴容。",
+        "en": "80m wreckage escape: dodge gatling fire, play dead and slide under the closing blast door, with 8/16-player dynamic scaling."
+      },
+      "controls": {
+        "zh-CN": "W 前 / S 后 / A 左 / D 右 冲刺，Shift/Ctrl 装死（机械狂欢官方人物模型）",
+        "zh-TW": "W 前 / S 後 / A 左 / D 右 衝刺，Shift/Ctrl 裝死（機械狂歡官方人物模型）",
+        "en": "W forward / S back / A left / D right, Shift/Ctrl to play dead (official Machine Party characters)"
+      }
+    },
+    {
+      "id": "roller-carnival",
+      "version": "0.1.16",
+      "category": "race",
+      "sourceDir": "games/roller-carnival",
+      "cover": "covers/roller-carnival.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "race", "survival", "8p", "12p", "16p"],
+      "name": {
+        "zh-CN": "滚筒嘉年华",
+        "zh-TW": "滾筒嘉年華",
+        "en": "Roller Carnival"
+      },
+      "summary": {
+        "zh-CN": "按实际参赛人数自动开局，跳跃和短蹲躲过越来越密的滚筒。",
+        "zh-TW": "依實際參賽人數自動開局，跳躍和短蹲躲過越來越密的滾筒。",
+        "en": "Jump or briefly duck as rollers arrive faster. Rounds start automatically with the players in your game."
+      },
+      "controls": {
+        "zh-CN": "A/D 左右移动，空格 / W 跳跃，按住 S 下蹲",
+        "zh-TW": "A/D 左右移動，空白鍵 / W 跳躍，按住 S 下蹲",
+        "en": "A/D to move, Space / W to jump, hold S to duck"
+      }
+    },
+    {
+      "id": "bubble-blitz",
+      "version": "0.1.10",
+      "category": "party",
+      "sourceDir": "games/bubble-blitz",
+      "cover": "covers/bubble-blitz.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "party", "arena", "8p", "12p", "16p"],
+      "name": {
+        "zh-CN": "泡泡爆破",
+        "zh-TW": "泡泡爆破",
+        "en": "Bubble Blitz"
+      },
+      "summary": {
+        "zh-CN": "3 滴血结合版泡泡堂小游戏，4 套随机地图与传送带互坑。",
+        "zh-TW": "3 滴血結合版泡泡堂小遊戲，4 套隨機地圖與傳送帶互坑。",
+        "en": "Fast 3-HP hybrid water-bubble arena across 4 randomized maps with conveyor belts."
+      },
+      "controls": {
+        "zh-CN": "WASD 移动，空格放炸弹",
+        "zh-TW": "WASD 移動，空白鍵放炸彈",
+        "en": "WASD to move, Space to plant bomb"
+      }
+    },
+    {
+      "id": "spike-ring",
+      "version": "0.1.8",
+      "category": "survival",
+      "sourceDir": "games/spike-ring",
+      "cover": "covers/spike-ring.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "survival", "arena", "8p", "12p", "16p"],
+      "name": {
+        "zh-CN": "尖刺圆环",
+        "zh-TW": "尖刺圓環",
+        "en": "Spike Ring"
+      },
+      "summary": {
+        "zh-CN": "60 秒重工业环形生存赛：躲墙壁缺口激光、电锯、伸缩地刺与缩圈，抢空投道具互推得分。",
+        "zh-TW": "60 秒重工業環形生存賽：躲牆壁缺口雷射、電鋸、伸縮地刺與縮圈，搶空投道具互推得分。",
+        "en": "60s circular pit survival: dodge gapped wall lasers, saws, floor spikes & a shrinking spike ring while shoving rivals for airdrops."
+      },
+      "controls": {
+        "zh-CN": "WASD / 方向键移动，按住空格推搡",
+        "zh-TW": "WASD / 方向鍵移動，按住空白鍵推搡",
+        "en": "WASD / Arrows to move, hold Space to shove"
+      }
+    },
+    {
+      "id": "core-heist",
+      "version": "0.1.5",
+      "category": "party",
+      "sourceDir": "games/core-heist",
+      "cover": "covers/core-heist.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "team-party", "party", "teams"],
+      "name": {
+        "zh-CN": "能源抢夺战",
+        "zh-TW": "能源搶奪戰",
+        "en": "Core Heist"
+      },
+      "summary": {
+        "zh-CN": "纯组队 75 秒能源抢夺对抗（需安装并开启 Team Party 组队模组）：双人合抬反应炉核心共振加速，潜入敌区偷电池！",
+        "zh-TW": "純組隊 75 秒能源搶奪對抗（須安裝並開啟 Team Party 組隊模組）：雙人合抬反應爐核心共振加速，潛入敵區偷電池！",
+        "en": "Team-only 75s energy heist (requires Team Party mod): dual-team Core resonance speed boost, vault raids & Overdrive steal bonuses!"
+      },
+      "controls": {
+        "zh-CN": "WASD 移动，空格拾取/投掷/推搡（需 Team Party）",
+        "zh-TW": "WASD 移動，空白鍵拾取/投擲/推搡（須 Team Party）",
+        "en": "WASD to move, Space to grab/throw/shove (requires Team Party)"
+      }
+    },
+    {
+      "id": "bomb-cart",
+      "version": "0.1.5",
+      "category": "party",
+      "sourceDir": "games/bomb-cart",
+      "cover": "covers/bomb-cart.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "team-party", "party", "teams"],
+      "name": {
+        "zh-CN": "炸弹推车",
+        "zh-TW": "炸彈推車",
+        "en": "Bomb Cart"
+      },
+      "summary": {
+        "zh-CN": "2–4 队 75 秒自适应轨道攻防（需安装并开启 Team Party 组队模组）：直轨拔河或转盘分轨破门淘汰，抢占蒸汽阀火箭助推！",
+        "zh-TW": "2–4 隊 75 秒自適應軌道攻防（須安裝並開啟 Team Party 組隊模組）：直軌拔河或轉盤分軌破門淘汰，搶佔蒸氣閥火箭助推！",
+        "en": "2-4 team 75s adaptive rail assault (requires Team Party mod): straight rail tug-of-war or Y/Cross turntable door-breach elimination with Steam Valve Rocket Surge!"
+      },
+      "controls": {
+        "zh-CN": "WASD 移动推车，空格推搡/撞车/拍阀（需 Team Party）",
+        "zh-TW": "WASD 移動推車，空白鍵推搡/撞車/拍閥（須 Team Party）",
+        "en": "WASD to move & push cart, Space to shove/ram/valve (requires Team Party)"
+      }
+    },
+    {
+      "id": "voltage-greed",
+      "version": "0.1.3",
+      "category": "survival",
+      "sourceDir": "games/voltage-greed",
+      "cover": "covers/voltage-greed.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "survival", "party", "8p", "12p"],
+      "name": {
+        "zh-CN": "高压绩效",
+        "zh-TW": "高壓績效",
+        "en": "Voltage Greed"
+      },
+      "summary": {
+        "zh-CN": "3 轮近景电椅贪心博弈（2–8+ 人）：按住刷 KPI、松手锁分，硬撑可踹 S +12% 陷害对手！",
+        "zh-TW": "3 輪近景電椅貪心博弈（2–8+ 人）：按住刷 KPI、鬆手鎖分，硬撐可踢 S +12% 陷害對手！",
+        "en": "3-round close-up electric-chair push-your-luck (2-8+P): hold to farm KPI, release to bank, or slam S (+12%) while live!"
+      },
+      "controls": {
+        "zh-CN": "按住空格刷分，松手锁分，S 猛踹 +12% 电压",
+        "zh-TW": "按住空白鍵刷分，鬆手鎖分，S 猛踢 +12% 電壓",
+        "en": "Hold Space to farm KPI, release to bank, S to kick +12% voltage"
+      }
+    },
+    {
+      "id": "bonus-standoff",
+      "version": "0.1.3",
+      "category": "party",
+      "sourceDir": "games/bonus-standoff",
+      "cover": "covers/bonus-standoff.png",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "minPlayers": 2,
+      "maxPlayers": 16,
+      "tags": ["mpm-core", "party", "8p", "12p"],
+      "name": {
+        "zh-CN": "暗枪分红",
+        "zh-TW": "暗槍分紅",
+        "en": "Bonus Standoff"
+      },
+      "summary": {
+        "zh-CN": "5 轮地下金库圆桌对峙（2–8+ 人，纯鼠标交互）：点金条抢钱、点对手开枪、点自己或右键缩盾诱骗！",
+        "zh-TW": "5 輪地下金庫圓桌對峙（2–8+ 人，純滑鼠互動）：點金條搶錢、點對手開槍、點自己或右鍵縮盾誘騙！",
+        "en": "5-round vault round-table showdown (2-8+P, Pure Mouse): Click Gold to Grab, Rival to Shoot, Self or RMB to Duck!"
+      },
+      "controls": {
+        "zh-CN": "纯鼠标：点击金条抢钱、点击对手开枪、点击自己或右键缩盾",
+        "zh-TW": "純滑鼠：點擊金條搶錢、點擊對手開槍、點擊自己或右鍵縮盾",
+        "en": "Mouse only: click gold to grab, rival to shoot, self or RMB to duck"
+      }
+    }
+  ]
+}

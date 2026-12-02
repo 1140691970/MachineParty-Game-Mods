@@ -1,0 +1,106 @@
+// Sole module that touches window.__TAURI__. Includes a browser-preview mock fallback.
+
+const hasTauri = () => Boolean(window.__TAURI__?.core?.invoke);
+
+const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
+
+let mockInstalled = false;
+let mockMaxPlayers = 16;
+let mockDisabled = [];
+
+export async function getCatalog() {
+  if (hasTauri()) return invoke("get_catalog");
+  const resp = await fetch("../../../catalog/games.json");
+  return resp.json();
+}
+
+export async function detectGames() {
+  if (hasTauri()) return invoke("detect_games");
+  return ["C:\\Program Files (x86)\\Steam\\steamapps\\common\\Machine Party"];
+}
+
+export async function pickGameFolder() {
+  if (hasTauri()) return invoke("pick_game_folder");
+  return "C:\\Program Files (x86)\\Steam\\steamapps\\common\\Machine Party";
+}
+
+export async function inspectGame(gameRoot) {
+  if (hasTauri()) return invoke("inspect_game", { gameRoot });
+  return {
+    validGame: Boolean(gameRoot),
+    gameRoot,
+    pckDir: gameRoot,
+    gameRunning: false,
+    installed: mockInstalled,
+    loaderInstalled: mockInstalled,
+    suiteVersion: mockInstalled ? "0.0.1" : null,
+    maxPlayers: mockMaxPlayers,
+    installedMods: mockInstalled
+      ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "template-sprint", "template-arena"]
+      : [],
+    disabledMods: [...mockDisabled],
+  };
+}
+
+export async function installGameSuite(gameRoot, maxPlayers, disabledIds) {
+  if (hasTauri()) {
+    return invoke("install_game_suite", { gameRoot, maxPlayers, disabledIds });
+  }
+  mockInstalled = true;
+  mockMaxPlayers = maxPlayers;
+  mockDisabled = [...disabledIds];
+  return inspectGame(gameRoot);
+}
+
+export async function restoreGameVanilla(gameRoot) {
+  if (hasTauri()) return invoke("restore_game_vanilla", { gameRoot });
+  mockInstalled = false;
+  mockDisabled = [];
+  return inspectGame(gameRoot);
+}
+
+export async function setRoomCapacity(gameRoot, maxPlayers) {
+  if (hasTauri()) return invoke("set_room_capacity", { gameRoot, maxPlayers });
+  mockMaxPlayers = maxPlayers;
+  return inspectGame(gameRoot);
+}
+
+export async function toggleModEnabled(gameRoot, modId, enabled) {
+  if (hasTauri()) return invoke("toggle_mod_enabled", { gameRoot, modId, enabled });
+  if (enabled) mockDisabled = mockDisabled.filter((id) => id !== modId);
+  else if (!mockDisabled.includes(modId)) mockDisabled.push(modId);
+  return inspectGame(gameRoot);
+}
+
+export async function launchGame(gameRoot) {
+  if (hasTauri()) return invoke("launch_game", { gameRoot });
+  return null;
+}
+
+export async function pickModZip() {
+  if (hasTauri()) return invoke("pick_mod_zip");
+  return null;
+}
+
+export async function importExternalMod(gameRoot, sourcePath) {
+  if (hasTauri()) return invoke("import_external_mod", { gameRoot, sourcePath });
+  return inspectGame(gameRoot);
+}
+
+export async function removeExternalMod(gameRoot, modId) {
+  if (hasTauri()) return invoke("remove_external_mod", { gameRoot, modId });
+  return inspectGame(gameRoot);
+}
+
+export async function openAuthorUrl() {
+  if (hasTauri()) return invoke("open_author_url");
+  window.open("https://github.com/1140691970", "_blank", "noopener,noreferrer");
+  return null;
+}
+
+export async function openExternalUrl(url) {
+  if (!url) return null;
+  if (hasTauri()) return invoke("open_external_url", { url });
+  window.open(url, "_blank", "noopener,noreferrer");
+  return null;
+}
