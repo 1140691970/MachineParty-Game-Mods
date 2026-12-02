@@ -1,12 +1,12 @@
 extends Node
 
-## MPGM Multiplayer Capacity (多人联机扩容底座 · 默认 16 人，按实际人数自动适配)
+## MPGM Multiplayer Capacity (多人联机扩容底座 · 默认 12 人，按实际人数自动适配)
 ## Powered by MachineParty-Overtime's proven architecture:
 ## - Clones the real vanilla lobby players (preserving baked Armature offsets)
 ## - Clones the real vanilla rusted chairs from `lobby environment1` with exact row offsets
-## - Smoothly adjusts Lobby Camera3D for the 16-seat lobby while minigames & intermissions adapt to live player count
+## - Smoothly adjusts Lobby Camera3D for the 12-seat lobby while minigames & intermissions adapt to live player count
 ## - Overrides intermission_briefing_screen.gd, intermission_score_screen.gd, and
-##   user_container_order_manager.gd so ALL 2–16 players' names, scores, and ready states
+##   user_container_order_manager.gd so ALL 2–12 players' names, scores, and ready states
 ##   render cleanly on both the loading/briefing screen and the 3D scoreboard!
 
 const MOD_ID := "mpgm-multiplayer"
@@ -74,14 +74,15 @@ const MULTIPLAYER_OVERRIDES := {
 }
 
 const MIN_PLAYERS := 8
-const MAX_SUPPORTED_PLAYERS := 16
-const DEFAULT_MAX_PLAYERS := 16
+const MAX_SUPPORTED_PLAYERS := 12
+const DEFAULT_MAX_PLAYERS := 12
 
 var _loader = null
 var _mod_dir: String = ""
 var _spawn_topup: GDScript = null
+var _net_perf: GDScript = null
 var max_players: int = DEFAULT_MAX_PLAYERS
-var allowed_presets: Array = [16]
+var allowed_presets: Array = [12]
 
 var _lobby: Node = null
 
@@ -120,6 +121,7 @@ func _mod_init(loader) -> void:
 	_mod_dir = str(loader.dir_of(MOD_ID)) if loader.has_method("dir_of") else ""
 	_load_config()
 	_load_spawn_topup()
+	_load_net_perf()
 	_publish_meta(loader)
 	_install_ui_overrides(loader)
 	if loader.has_method("on_scene_script"):
@@ -213,13 +215,43 @@ func _load_spawn_topup() -> void:
 		_spawn_topup = script
 
 
+func _load_net_perf() -> void:
+	if _mod_dir.is_empty():
+		return
+	var p: String = _mod_dir.path_join("net_perf_optimizer.gd")
+	if not FileAccess.file_exists(p):
+		return
+	var src: String = FileAccess.get_file_as_string(p)
+	if src.is_empty():
+		return
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() == OK:
+		_net_perf = script
+
+
+func get_snapshot_interval(base_interval: float = 0.05) -> float:
+	if _net_perf != null:
+		return float(_net_perf.call("get_snapshot_interval", base_interval))
+	return base_interval
+
+
+func get_input_interval(base_interval: float = 0.033) -> float:
+	if _net_perf != null:
+		return float(_net_perf.call("get_input_interval", base_interval))
+	return base_interval
+
+
 func _publish_meta(loader = null) -> void:
 	var api := {
 		"node": self,
 		"max_players": max_players,
 		"spawn_topup": _spawn_topup,
+		"net_perf": _net_perf,
 		"get_max_players": Callable(self, "get_max_players"),
 		"set_max_players": Callable(self, "set_max_players"),
+		"get_snapshot_interval": Callable(self, "get_snapshot_interval"),
+		"get_input_interval": Callable(self, "get_input_interval"),
 		"allowed_presets": allowed_presets,
 		"apply_industrial_button": Callable(self, "apply_industrial_button"),
 	}
@@ -333,11 +365,38 @@ func _connected_players_signature() -> String:
 	return "|".join(parts)
 
 
+func _desired_visual_seats(requested_min: int = 0) -> int:
+	var occupied: int = requested_min
+	var net = _network()
+	if net != null and "active_backend" in net and net.active_backend != null:
+		var backend = net.active_backend
+		if "connected_players" in backend and backend.connected_players is Dictionary:
+			occupied = maxi(occupied, (backend.connected_players as Dictionary).size() + _bot_count())
+	if _lobby != null and is_instance_valid(_lobby):
+		var seat_map = _lobby.get("player_order_by_seat")
+		if seat_map is Dictionary:
+			for k in (seat_map as Dictionary).keys():
+				if int((seat_map as Dictionary)[k]) >= 0:
+					occupied = maxi(occupied, int(k) + 1)
+		elif seat_map is Array:
+			var arr: Array = seat_map as Array
+			for idx in range(arr.size()):
+				if int(arr[idx]) >= 0:
+					occupied = maxi(occupied, idx + 1)
+	# Tiered visual expansion: 1-4P stays 100% vanilla 4-seat (zero extra 3D clones).
+	var tier: int = _base_seat_count
+	if occupied > 8:
+		tier = MAX_SUPPORTED_PLAYERS
+	elif occupied > _base_seat_count:
+		tier = 8
+	return clampi(mini(tier, max_players), _base_seat_count, MAX_SUPPORTED_PLAYERS)
+
+
 func _process(delta: float) -> void:
 	if _lobby == null or not is_instance_valid(_lobby):
 		return
 	_watch_accum += delta
-	if _watch_accum < 0.35:
+	if _watch_accum < 0.50:
 		return
 	_watch_accum = 0.0
 
@@ -346,6 +405,9 @@ func _process(delta: float) -> void:
 	var cur_sig: String = _connected_players_signature()
 	if cur_sig != _last_connected_sig:
 		_last_connected_sig = cur_sig
+		var need_visual: int = _desired_visual_seats()
+		if need_visual > _seats_synced_target:
+			_sync_lobby_3d_seats(false, need_visual)
 		if _lobby.has_method("update_player_list"):
 			_lobby.update_player_list()
 
@@ -365,9 +427,16 @@ func _process(delta: float) -> void:
 
 
 func _on_node_added(node: Node) -> void:
-	if node == null or node.get_script() == null:
+	if node == null:
 		return
-	var script_path: String = str(node.get_script().resource_path)
+	if node is MultiplayerSynchronizer:
+		if _net_perf != null:
+			_net_perf.call("tune_synchronizer", node)
+		return
+	var sc: Script = node.get_script()
+	if sc == null:
+		return
+	var script_path: String = str(sc.resource_path)
 	if script_path.ends_with("multiplayer_menu.gd"):
 		call_deferred("_apply_network_capacity")
 		if _lobby != node and "lobby_handler" in node:
@@ -378,6 +447,8 @@ func _on_node_added(node: Node) -> void:
 		if _spawn_topup != null:
 			_spawn_topup.unlock_spawners_now(node)
 			_spawn_topup.ensure_minigame_spawns.call_deferred(node)
+		if _net_perf != null:
+			_net_perf.call_deferred("tune_minigame_subtree", node)
 
 
 func _on_lobby_entered(lobby: Node) -> void:
@@ -419,20 +490,21 @@ func _on_lobby_entered(lobby: Node) -> void:
 		lobby.ready.connect(_setup_lobby_capacity, CONNECT_ONE_SHOT)
 
 
-func ensure_lobby_seats_ready(lobby: Node = null) -> void:
+func ensure_lobby_seats_ready(lobby: Node = null, requested_min: int = 0) -> void:
 	if _syncing_seats:
 		return
 	if lobby != null and is_instance_valid(lobby) and _lobby != lobby:
 		_on_lobby_entered(lobby)
 	if _lobby == null or not is_instance_valid(_lobby):
 		return
-	var target: int = maxi(_base_seat_count, max_players)
+	var seat_cap: int = maxi(_base_seat_count, max_players)
+	var visual_target: int = _desired_visual_seats(requested_min)
 	if "lobby_handler" in _lobby and _lobby.lobby_handler != null:
 		var handler = _lobby.lobby_handler
 		if "players" in handler and handler.players is Array:
-			if (handler.players as Array).size() < target or _seats_synced_target != target:
-				_sync_lobby_3d_seats(false)
-	_ensure_seat_map_size(target)
+			if (handler.players as Array).size() < visual_target or _seats_synced_target < visual_target:
+				_sync_lobby_3d_seats(false, visual_target)
+	_ensure_seat_map_size(seat_cap)
 
 
 func _setup_lobby_capacity() -> void:
@@ -799,18 +871,7 @@ func _compute_staggered_seats(handler, total_seats: int, wide: float, vp_root: N
 	if safe_max_z < safe_min_z + 3.5:
 		safe_max_z = safe_min_z + 4.8
 
-	print("[MPGM] Lobby world bounds: room=%s safe_x=[%.2f, %.2f] safe_z=[%.2f, %.2f] seats_x=[%.2f, %.2f] seats_z=[%.2f, %.2f] cam=%s" % [
-		str(room_bounds),
-		safe_min_x,
-		safe_max_x,
-		safe_min_z,
-		safe_max_z,
-		v_min_x,
-		v_max_x,
-		v_min_z,
-		v_max_z,
-		str(cam.global_position) if cam != null else "null",
-	])
+	pass
 
 	var room_mid_x: float = (safe_min_x + safe_max_x) * 0.5
 	var span_x: float = maxf(safe_max_x - safe_min_x, 3.0)
@@ -1026,7 +1087,7 @@ func _remap_clone_exports(source: Node, copy: Node, source_root: Node, copy_root
 		_remap_clone_exports(source.get_child(i), copy.get_child(i), source_root, copy_root)
 
 
-func _sync_lobby_3d_seats(refresh_list: bool = true) -> void:
+func _sync_lobby_3d_seats(refresh_list: bool = true, requested_visual: int = 0) -> void:
 	if _syncing_seats:
 		return
 	if _lobby == null or not is_instance_valid(_lobby):
@@ -1058,10 +1119,20 @@ func _sync_lobby_3d_seats(refresh_list: bool = true) -> void:
 				_base_scales.append(Vector3.ONE)
 				_base_global_xforms.append(Transform3D.IDENTITY)
 
-	var target: int = maxi(_base_seat_count, max_players)
+	var seat_cap: int = maxi(_base_seat_count, max_players)
+	var target: int = maxi(_desired_visual_seats(requested_visual), _seats_synced_target)
+	target = clampi(target, _base_seat_count, seat_cap)
 	var players_parent: Node = (handler.players[0] as Node).get_parent()
 	if players_parent == null:
 		_syncing_seats = false
+		return
+
+	if target <= _base_seat_count:
+		_ensure_seat_map_size(seat_cap)
+		_seats_synced_target = target
+		_syncing_seats = false
+		if refresh_list and _lobby.has_method("update_player_list"):
+			_lobby.update_player_list()
 		return
 
 	var wide: float = _apply_room_width(players_parent, target)
@@ -1088,6 +1159,7 @@ func _sync_lobby_3d_seats(refresh_list: bool = true) -> void:
 		players_parent.add_child(dup)
 		dup.position = (_base_positions[tpl_idx] as Vector3) + _row_offset_for(row_idx, target)
 		dup.visible = false
+		dup.process_mode = Node.PROCESS_MODE_DISABLED
 
 		handler.players.append(dup)
 		_extra_players.append(dup)
@@ -1161,7 +1233,7 @@ func _sync_lobby_3d_seats(refresh_list: bool = true) -> void:
 					p3.visible = false
 		_sync_chair_rows(players_parent, target)
 
-	_ensure_seat_map_size(target)
+	_ensure_seat_map_size(seat_cap)
 	_seats_synced_target = target
 	_syncing_seats = false
 

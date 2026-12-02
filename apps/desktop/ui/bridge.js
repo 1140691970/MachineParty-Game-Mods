@@ -5,7 +5,7 @@ const hasTauri = () => Boolean(window.__TAURI__?.core?.invoke);
 const invoke = (cmd, args = {}) => window.__TAURI__.core.invoke(cmd, args);
 
 let mockInstalled = false;
-let mockMaxPlayers = 16;
+let mockMaxPlayers = 12;
 let mockDisabled = [];
 
 export async function getCatalog() {

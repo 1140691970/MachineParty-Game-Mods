@@ -79,9 +79,9 @@ func run_self_tests(stage: Node3D) -> void:
 	if not _assert_true(stage, sl_node != null and is_equal_approx(sl_node.position.x, 2.6), "Stage StartingLine mesh must sync with configured player_spawn_x"):
 		return
 
-	cfg.max_players = 16
+	cfg.max_players = 12
 	stage._start_new_round()
-	if not _assert_true(stage, stage._players.size() == 16, "Must spawn 16 players when max_players=16"):
+	if not _assert_true(stage, stage._players.size() == 12, "Must spawn 12 players when max_players=12"):
 		return
 	for p16 in stage._players:
 		if not _assert_true(stage, is_equal_approx(float(p16["x"]), cfg.player_spawn_x), "All 16 players must spawn on exact same starting line X"):

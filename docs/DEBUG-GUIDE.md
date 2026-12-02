@@ -77,7 +77,7 @@ npm run debug:game '--' play-dead-gatling --players=16 --smoke
 | 按键 | 功能 |
 | :--- | :--- |
 | `F5` | 重新开始当前回合 |
-| `F6` | 切换 `8P` / `16P` 模拟玩家人数 |
+| `F6` | 切换 `8P` / `12P` 模拟玩家人数 |
 | `F8` | 切换鼠标捕获 / 显示光标（第一人称关卡推荐用于切出鼠标） |
 | `F12` | 保存当前画面 PNG 截图到 `dist/debug-screenshots/` |
 

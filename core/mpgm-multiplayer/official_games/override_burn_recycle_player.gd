@@ -1,12 +1,12 @@
 extends "res://minigames/burn_recycle/components/player/burn_recycle_player.gd"
 
-## 4-16P BurnRecyclePlayer override (Overtime architecture + >8P opposite stations):
+## 4-12P BurnRecyclePlayer override (Overtime architecture + >8P opposite stations):
 ## 1. Fixes fixed 4-entry visual_parent_rotations OOB crash for seats >= 4.
 ## 2. Wraps client tally indicator index dynamically to (mpgm_seats - 1).
 ## 3. Bounds-checks belts/presses and skips missing active_press in set_eliminated_rpc cleanly.
 ## 4. Replaces hardcoded 4x4 look_at_seat match with dynamic N-seat angular offset formula.
 ## 5. Compensates belt UV step, resizes item_positions, AND rebuilds items dict cleanly.
-## 6. Applies world offset Vector3 for both 5-8P Overtime outer ring and 9-16P opposite stations.
+## 6. Applies world offset Vector3 for both 5-8P Overtime outer ring and 9-12P opposite stations.
 ## 7. Deducts 1 point on wrong sort via apply_penalty() (clamped at 0) and refreshes score screen.
 
 

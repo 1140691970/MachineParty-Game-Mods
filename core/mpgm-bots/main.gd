@@ -1,7 +1,7 @@
 extends Node
 
 ## MPGM Lobby Bots (内置人机模组)
-## Full bot support for 4 / 8 / 10 / 12 / 16 player lobbies across all 16 official
+## Full bot support for 4 / 8 / 10 / 12 player lobbies across all 16 official
 ## minigames and custom minigames, with lobby-configurable AI difficulty.
 
 const MOD_ID := "mpgm-bots"
@@ -87,6 +87,9 @@ var tracked_actors: Array[Dictionary] = []
 var junk_override_ready := false
 var original_singleplayer := false
 var owns_singleplayer := false
+var _lobby_ui_accum: float = 0.0
+var _brief_ready_accum: float = 0.0
+var _last_default_diff_text: String = "" 
 
 
 func _mod_init(loader) -> void:
@@ -97,7 +100,7 @@ func _mod_init(loader) -> void:
 
 	var has_multiplayer: bool = loader.has_method("has_mod") and bool(loader.has_mod("mpgm-multiplayer"))
 	if has_multiplayer:
-		# mpgm-multiplayer owns the 4-16P override for junk_platform and calls seats_for_round() via engine metadata.
+		# mpgm-multiplayer owns the 4-12P override for junk_platform and calls seats_for_round() via engine metadata.
 		junk_override_ready = true
 	elif loader.has_method("override_script_rel"):
 		var result = loader.override_script_rel(MOD_ID, JUNK_GAME, "junk_platform.gd")
@@ -238,6 +241,8 @@ func _match_script_chain(node: Node) -> String:
 
 
 func _node_added(node: Node) -> void:
+	if node == null or node.get_script() == null:
+		return
 	if node.has_signal("player_game_ready") and node.has_method("load_minigame"):
 		node.ready.connect(_game_ready.bind(node), CONNECT_ONE_SHOT)
 	elif is_instance_valid(game) and not bots.is_empty():
@@ -362,7 +367,10 @@ func _refresh_default_diff_button() -> void:
 	if not is_instance_valid(default_diff_button):
 		return
 	var prefix := _label("Default AI: ", "默认难度: ", "預設難度: ")
-	default_diff_button.text = prefix + _diff_label(default_preset)
+	var wanted: String = prefix + _diff_label(default_preset)
+	if wanted != _last_default_diff_text or default_diff_button.text != wanted:
+		_last_default_diff_text = wanted
+		default_diff_button.text = wanted
 
 
 func _setup_panel() -> void:
@@ -525,16 +533,11 @@ func _configured_max_players() -> int:
 	var net = _network()
 	if net != null and "max_player_count" in net:
 		return int(net.max_player_count)
-	return 16
+	return 12
 
 
 func _capacity() -> int:
-	var target: int = _configured_max_players()
-	if is_instance_valid(lobby) and "lobby_handler" in lobby and lobby.lobby_handler != null:
-		var players_arr = lobby.lobby_handler.get("players")
-		if players_arr is Array and not (players_arr as Array).is_empty():
-			return mini(target, (players_arr as Array).size())
-	return target
+	return _configured_max_players()
 
 
 func _humans() -> int:
@@ -601,7 +604,7 @@ func _fill() -> void:
 	if not _can_edit():
 		return
 	var guard := 0
-	while _has_space() and guard < 16:
+	while _has_space() and guard < 12:
 		var before := bots.size()
 		_add()
 		if bots.size() == before:
@@ -727,10 +730,13 @@ func _game_ready(node: Node) -> void:
 func _send_presences(peer: int) -> void:
 	if peer == 1 or not _is_connected_server():
 		return
-	var players = get_node("/root/PlayerManager")
+	var players = get_node_or_null("/root/PlayerManager")
+	if players == null or not ("player_presences" in players):
+		return
 	for id in bots:
-		var p = players.player_presences[id]
-		_configure_presence.rpc_id(peer, id, players.get_path_to(p), bots[id], p.customization)
+		var p = players.player_presences.get(id, null)
+		if p != null and is_instance_valid(p):
+			_configure_presence.rpc_id(peer, id, players.get_path_to(p), bots[id], p.customization)
 
 
 func _apply_presence_config(players: Node, p: Node, id: int, number: int, outfit: Array) -> void:
@@ -816,11 +822,22 @@ func seats_for_round(presences: Dictionary) -> Array[int]:
 func _show_lobby_seats() -> void:
 	var handler = lobby.lobby_handler
 	var seats := _lobby_seats()
+	var highest_bot_seat: int = 0
+	for s_i in range(seats.size()):
+		if bots.has(seats[s_i]):
+			highest_bot_seat = s_i + 1
+	if highest_bot_seat > handler.players.size() and Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var mp_node = (mp as Dictionary).get("node", null)
+			if mp_node != null and is_instance_valid(mp_node) and mp_node.has_method("ensure_lobby_seats_ready"):
+				mp_node.call("ensure_lobby_seats_ready", lobby, highest_bot_seat)
 	for seat in mini(seats.size(), handler.players.size()):
 		var id := seats[seat]
 		if not bots.has(id):
 			if shown_seats.erase(seat) and id < 0:
 				handler.players[seat].visible = false
+				handler.players[seat].process_mode = Node.PROCESS_MODE_DISABLED
 				if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
 					handler.nametags[seat].text = ""
 			continue
@@ -835,6 +852,7 @@ func _show_lobby_seats() -> void:
 			if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
 				handler.nametags[seat].text = "Bot %d" % bots[id]
 			handler.players[seat].visible = true
+			handler.players[seat].process_mode = Node.PROCESS_MODE_INHERIT
 			shown_seats[seat] = appearance
 
 
@@ -890,28 +908,36 @@ func _create_brain(kind: String, bot_id: int, actor: Node):
 
 func _process(_delta: float) -> void:
 	if is_instance_valid(lobby) and is_instance_valid(panel):
-		var editable := _can_edit()
-		panel.visible = lobby.lobby_handler.active and not lobby.loading and (editable or not bots.is_empty())
-		if panel.visible and (not bots.is_empty() or not shown_seats.is_empty()):
-			_show_lobby_seats()
-		var space := _has_space()
-		add_button.visible = editable
-		fill_button.visible = editable
-		clear_button.visible = editable
-		if is_instance_valid(default_diff_button):
-			default_diff_button.visible = editable
-		if editable:
-			add_button.disabled = not space
-			fill_button.disabled = not space
-			clear_button.disabled = bots.is_empty()
-			_refresh_default_diff_button()
+		_lobby_ui_accum += _delta
+		if _lobby_ui_accum >= 0.25:
+			_lobby_ui_accum = 0.0
+			var editable := _can_edit()
+			panel.visible = lobby.lobby_handler.active and not lobby.loading and (editable or not bots.is_empty())
+			if panel.visible and (not bots.is_empty() or not shown_seats.is_empty()):
+				_show_lobby_seats()
+			var space := _has_space()
+			add_button.visible = editable
+			fill_button.visible = editable
+			clear_button.visible = editable
+			if is_instance_valid(default_diff_button):
+				default_diff_button.visible = editable
+			if editable:
+				add_button.disabled = not space
+				fill_button.disabled = not space
+				clear_button.disabled = bots.is_empty()
+				_refresh_default_diff_button()
 	if bots.is_empty() or not is_instance_valid(game) or not _is_connected_server():
 		return
-	var brief = game.intermission_manager.screen_briefing
-	if brief.active and not brief.all_ready:
-		for id in bots:
-			if brief.players_ready.get(id, true) == false:
-				brief.set_ready_rpc.rpc(id, true)
+	var im = game.get("intermission_manager")
+	if im != null and is_instance_valid(im):
+		var brief = im.get("screen_briefing")
+		if brief != null and is_instance_valid(brief) and brief.active and not brief.all_ready:
+			_brief_ready_accum += _delta
+			if _brief_ready_accum >= 0.25:
+				_brief_ready_accum = 0.0
+				for id in bots:
+					if brief.players_ready.get(id, true) == false:
+						brief.set_ready_rpc.rpc(id, true)
 
 	# Re-apply desired inputs after vanilla _process frames so host keyboard/DynamicInput never zeroes bot movement.
 	for entry in tracked_actors:

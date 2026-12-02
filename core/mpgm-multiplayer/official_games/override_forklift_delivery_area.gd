@@ -1,6 +1,6 @@
 extends "res://minigames/forklift_certified/components/delivery_area/forklift_certified_delivery_area.gd"
 
-## 4-16P DeliveryArea override:
+## 4-12P DeliveryArea override:
 ## - Caches indicator state (mpgm_indicator_state) to avoid speaker_mechanism audio spam.
 ## - Tracks teammate network_ids (mpgm_member_ids) so all teammates see their area spotlight.
 ## - Applies team score multiplier (mpgm_score_mult) consistently to counter_label.

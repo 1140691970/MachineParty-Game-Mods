@@ -1,8 +1,8 @@
 extends "res://minigames/green_pea/scripts/green_pea.gd"
 
-## 4-16P compatibility override for GreenPea (餐桌礼仪 / 吃豆子).
+## 4-12P compatibility override for GreenPea (餐桌礼仪 / 吃豆子).
 ## - <= 8P: Preserves Overtime single-table layout, shelves, single coach, and camera completely unchanged.
-## - 9-16P (V-Shaped Dual-Table Mode): Widens warehouse walls horizontally, removes mid-back side shelves
+## - 9-12P (V-Shaped Dual-Table Mode): Widens warehouse walls horizontally, removes mid-back side shelves
 ##   while preserving back-door flanking shelves and foreground corner shelves/props, places 2 compact
 ##   V-angled 8-seat tables (strictly 16 seats max, ~0.5m front inner gap, -20/+20 deg rear flare),
 ##   deploys synchronized dual vanilla supervisors with parallel per-table execution, raises camera to
@@ -16,7 +16,7 @@ const _EXTRA_Z_SLOTS: Array[float] = [
 	0.80, 1.85,
 ]
 
-# Tunable 9-16P V-shaped dual-table layout & camera constants (only active when playerCount > 8)
+# Tunable 9-12P V-shaped dual-table layout & camera constants (only active when playerCount > 8)
 const V_MAX_DUAL_SEATS: int = 16
 const V_ANGLE_DEG: float = 20.5                 # Left table flares -20.5 deg left toward rear; Right table +20.5 deg right
 const V_FRONT_INNER_GAP: float = 0.54           # ~0.4m-0.6m tight gap between front-inner chair backs
@@ -49,13 +49,13 @@ var _mpgm_v_table_transforms: Array[Transform3D] = []
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -705,7 +705,7 @@ func _apply_dual_player_style(dual_scale: float) -> void:
 
 		if not p3.has_meta(&"_mpgm_dual_styled"):
 			p3.set_meta(&"_mpgm_dual_styled", true)
-			# Keep player root at Vector3.ONE so Skeleton3D/PhysicalBoneSimulator3D never crashes on 10/12/16P Ready.
+			# Keep player root at Vector3.ONE so Skeleton3D/PhysicalBoneSimulator3D never crashes on 10/12/12P Ready.
 			var lbl := p3.get("player_name_label") as Label3D
 			if lbl == null:
 				lbl = p3.find_child("PlayerNameLabel", true, false) as Label3D

@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/device/states/thrown_state.gd"
 
-## MPGM 4-16P Thrown state override:
+## MPGM 4-12P Thrown state override:
 ## Blocks double-attachment when thrown onto an already-occupied player and redirects
 ## immediately to the nearest unattached alive player.
 

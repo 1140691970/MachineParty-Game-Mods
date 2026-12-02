@@ -858,7 +858,9 @@ func _process(delta: float) -> void:
 			_step_simulation(delta)
 		if not _standalone_mode:
 			_sync_accum += delta
-			if _sync_accum >= C.SNAPSHOT_INTERVAL_SEC:
+			var p_cnt: int = _players.size()
+			var snap_iv: float = float(C.SNAPSHOT_INTERVAL_SEC) if p_cnt <= 8 else (0.066 if p_cnt <= 12 else 0.075)
+			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_broadcast_snapshot()
 	else:

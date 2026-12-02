@@ -1,10 +1,10 @@
 extends "res://minigames/knife_at_the_office/scripts/knife_at_the_office.gd"
 
-## 4-16P compatibility override for KnifeAtTheOffice (内部暗手).
+## 4-12P compatibility override for KnifeAtTheOffice (内部暗手).
 ## Fixes:
 ## 1. Runs _unlock_spawners + _disable_unreachable_searchables + _collect_reachable_searchables + _expand_spawns
 ##    BEFORE super._ready() so synchronous single-host / bot-filled load never sees only 4 spawns or wrong totals.
-## 2. Places all 5-16P extra spawns strictly on open corridor floor clear of the central conference table
+## 2. Places all 5-12P extra spawns strictly on open corridor floor clear of the central conference table
 ##    and chair colliders (never spawning inside/on top of the table or furniture).
 ## 3. Adopts MachineParty-Overtime's container-based syringe placement across the 34 reachable
 ##    `KnifeAtTheOfficeSearchable` containers, scaled to `clampi(ceili(N / 4.0), 1, 4)` syringes.
@@ -86,13 +86,13 @@ static func _is_bot_id(nid: int) -> bool:
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _syringes_needed(total_players: int) -> int:

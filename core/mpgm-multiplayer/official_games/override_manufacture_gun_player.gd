@@ -1,9 +1,9 @@
 extends "res://minigames/manufacture_gun/components/player/scripts/manufacture_gun_player.gd"
 
-## 4-16P compatibility override for ManufactureGunPlayer (枪械工厂).
+## 4-12P compatibility override for ManufactureGunPlayer (枪械工厂).
 ## Based on MachineParty-Overtime:
 ## 1. Uses `continue` instead of `return` when an adjacent player's workstation enters
-##    `interacts_in_range`, so tight 5-16P desk layouts never block interacting with your own
+##    `interacts_in_range`, so tight 5-12P desk layouts never block interacting with your own
 ##    workbench or picking up nearby items.
 ## 2. Guards positional audio RPC broadcasts in `gun_reloaded_rpc`, `set_has_gun_rpc`, and
 ##    `kill_rpc` so only the server emits the broadcast once per event.

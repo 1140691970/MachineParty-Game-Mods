@@ -2,7 +2,7 @@
   "name": "machine-party-game-mods",
   "version": "0.0.1",
   "private": true,
-  "description": "Standalone MachineParty Game Mods suite with 16P multiplayer, built-in bots, scalable minigame hub, and desktop installer",
+  "description": "Standalone MachineParty Game Mods suite with 12P multiplayer, built-in bots, scalable minigame hub, and desktop installer",
   "type": "module",
   "scripts": {
     "pack": "node scripts/pack-mods.mjs --all",

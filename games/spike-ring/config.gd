@@ -12,7 +12,7 @@ extends RefCounted
 const ARENA_RADIUS := 10.5                  # 基准场地半径（5–8 人默认值）；实际按人数动态缩放
 const ARENA_RADIUS_SMALL := 8.5             # 2–4 人紧凑竞技场（直径 17m）
 const ARENA_RADIUS_MEDIUM := 10.5           # 5–8 人标准竞技场（直径 21m）
-const ARENA_RADIUS_LARGE := 13.0            # 9–16 人多人混战竞技场（直径 26m）
+const ARENA_RADIUS_LARGE := 13.0            # 9–12 人多人混战竞技场（直径 26m）
 const PLAYER_RADIUS := 0.42                 # 玩家碰撞半径（米）
 const EDGE_LIMIT_RADIUS := 10.08            # = ARENA_RADIUS - PLAYER_RADIUS（基准值）
 const SHRINK_START_SEC := 35.0              # 正式开始 35s 后（最后 25s）启动尖刺缩圈

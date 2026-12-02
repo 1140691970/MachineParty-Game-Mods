@@ -1,6 +1,6 @@
 extends "res://minigames/duck_hunt/scripts/duck_hunt.gd"
 
-## 4-16P compatibility override for DuckHunt (猎鸭).
+## 4-12P compatibility override for DuckHunt (猎鸭).
 ## Fixes:
 ## 1. Runs _unlock_spawners(self) BEFORE super._ready().
 ## 2. Fixes fatal `player_character.setup_rpc` typo -> vanilla `teleport_rpc.rpc(sp.global_position)`

@@ -1,10 +1,10 @@
 extends "res://minigames/burn_recycle/scripts/burn_recycle.gd"
 
-## 4-16P compatibility override for BurnRecycle (人工筛选):
+## 4-12P compatibility override for BurnRecycle (人工筛选):
 ## - <= 4P: 100% vanilla untouched (4 stations, 90 deg step, 18 slots).
 ## - 5-8P: Preserves Overtime 8P verbatim (8 stations at 45 deg, odd seats pushed +2.0m, 9 slots,
 ##         _mp8_hide_scenery() keeping floor tiles & static frames, same camera & elimination logic).
-## - 9-16P: Keeps seats 0..7 on the exact Overtime 8-seat ring and places extra players 8..(N-1)
+## - 9-12P: Keeps seats 0..7 on the exact Overtime 8-seat ring and places extra players 8..(N-1)
 ##          at opposite-facing outer stations across from seats 0..(N-9) so core gameplay,
 ##          cameras, and sightlines stay completely clean with zero overlap.
 
@@ -38,13 +38,13 @@ var _mpgm_elim_round: int = 0
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -330,6 +330,7 @@ func _mpgm_hide_scenery() -> void:
 				var th: float = deg_to_rad(45.0 + 90.0 * float(li))
 				var ol := OmniLight3D.new()
 				ol.name = "MPGMPerimLight%d" % li
+				ol.shadow_enabled = false
 				ol.position = Vector3(sin(th) * 20.0, 10.5, cos(th) * 20.0)
 				ol.omni_range = 32.0
 				ol.light_energy = 1.5

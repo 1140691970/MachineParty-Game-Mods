@@ -1,6 +1,6 @@
 extends "res://minigames/escalator_pit/scripts/escalator_pit.gd"
 
-## 4-16P compatibility override for EscalatorPit.
+## 4-12P compatibility override for EscalatorPit.
 ## - Expands lanes symmetrically in _enter_tree() before StairHandler._ready().
 ## - Keeps vanilla close-up camera height, pitch, and FOV across all player counts.
 ## - For >8P, pans smoothly left-to-right across all lanes during intro, then locks onto
@@ -32,6 +32,8 @@ var _mpgm_wide: float = 1.0
 var _mpgm_center_x: float = 0.0
 var _mpgm_belt_elapsed: float = 0.0
 var _mpgm_belt_running: bool = false
+var _mpgm_belt_sync_accum: float = 0.0
+var _mpgm_last_sent_belt: float = -1.0
 var _mpgm_dead_order: Array[int] = []
 
 var _mpgm_orig_cam_pos: Vector3 = Vector3.ZERO
@@ -60,7 +62,7 @@ func _actual_player_count() -> int:
 		pres = PlayerManager.player_presences.size()
 	if pres <= 0:
 		pres = mini(maxi(player_spawn_positions.size(), 4), 4)
-	return clampi(pres, 1, 16)
+	return clampi(pres, 1, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -520,6 +522,8 @@ func initialize(_round_number: int, _total_rounds: int, _scores: Dictionary = {}
 	_mpgm_spectate_id = -1
 	_mpgm_belt_elapsed = 0.0
 	_mpgm_belt_running = false
+	_mpgm_belt_sync_accum = 0.0
+	_mpgm_last_sent_belt = -1.0
 	super(_round_number, _total_rounds, _scores)
 
 
@@ -578,8 +582,14 @@ func _process(delta: float) -> void:
 	if _mpgm_rings > 0 and multiplayer.is_server():
 		var belt: float = _survival_belt_speed(delta)
 		stair_handler.speed = move_toward(stair_handler.speed, belt * 0.1, 8.0 * delta)
-		for p in player_characters.values():
-			p.set_escalator_speed_rpc.rpc(belt)
+		_mpgm_belt_sync_accum += delta
+		var speed_changed: bool = _mpgm_last_sent_belt < 0.0 or absf(belt - _mpgm_last_sent_belt) >= 0.015
+		if _mpgm_belt_sync_accum >= 0.15 and speed_changed:
+			_mpgm_belt_sync_accum = 0.0
+			_mpgm_last_sent_belt = belt
+			for p in player_characters.values():
+				if is_instance_valid(p):
+					p.set_escalator_speed_rpc.rpc(belt)
 		return
 	super(delta)
 

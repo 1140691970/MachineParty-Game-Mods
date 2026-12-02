@@ -1,6 +1,6 @@
 extends "res://minigames/junk_platform/scripts/junk_handler.gd"
 
-## 4-16P JunkPlatformJunkHandler override:
+## 4-12P JunkPlatformJunkHandler override:
 ## 1. Scales max_junk dynamically with player count (default 40 * ceil(N/4) or N*12) so 16 platforms never starve.
 ## 2. Recycles idle stationary cubes resting on platforms after 25s so new cubes always fall until platforms collapse.
 
@@ -8,11 +8,16 @@ extends "res://minigames/junk_platform/scripts/junk_handler.gd"
 @export var mpgm_stuck_speed_threshold: float = 0.22
 
 var _mpgm_idle_time: Dictionary = {}
+var _mpgm_recycle_accum: float = 0.0
 
 
 func _physics_process(_delta: float) -> void:
 	if multiplayer.is_server():
-		_mpgm_recycle_stuck_junk(_delta)
+		_mpgm_recycle_accum += _delta
+		if _mpgm_recycle_accum >= 0.25:
+			var step: float = _mpgm_recycle_accum
+			_mpgm_recycle_accum = 0.0
+			_mpgm_recycle_stuck_junk(step)
 	super(_delta)
 
 

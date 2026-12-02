@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/device/states/follow_state.gd"
 
-## MPGM 4-16P Follow state override:
+## MPGM 4-12P Follow state override:
 ## Prevents attaching to players who already carry a device, avoids claimed targets,
 ## immediately retargets to the nearest unattached alive player when target is unavailable,
 ## and sidesteps around blocking players.

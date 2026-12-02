@@ -128,9 +128,9 @@ func _register_into_hub(loader) -> void:
 	var spec := {
 		"mod_id": MOD_ID,
 		"category": "race",
-		"tags": ["race", "survival", "8p", "12p", "16p"],
+		"tags": ["race", "survival", "8p", "12p"],
 		"min_players": 1,
-		"max_players": 16,
+		"max_players": 12,
 		"default_rounds": DEFAULT_ROUNDS,
 		"display_name": Callable(self, "_display_name"),
 		"brief_content": Callable(self, "_brief_content"),

@@ -1,6 +1,6 @@
 extends "res://minigames/junk_platform/scripts/junk_platform_compactor.gd"
 
-## 4-16P JunkPlatformCompactor override (Overtime T49 + deterministic crush fallback):
+## 4-12P JunkPlatformCompactor override (Overtime T49 + deterministic crush fallback):
 ## 1. Server-authoritative kill only: clients never trigger stale local Area3D kills.
 ## 2. Duplicate-kill guard (`if not body.active: return`).
 ## 3. Deterministic fallback inside slam() on the server so scaled/repositioned platforms ALWAYS

@@ -430,7 +430,7 @@ func _resolve_roster_entries() -> Array[Dictionary]:
 	if _hosted_in_official_game or not _roster.is_empty():
 		entries.assign(_roster)
 	else:
-		var count: int = clampi(config.max_players, 1, 16)
+		var count: int = clampi(config.max_players, 1, 12)
 		for i in range(count):
 			entries.append({
 				"id": i,

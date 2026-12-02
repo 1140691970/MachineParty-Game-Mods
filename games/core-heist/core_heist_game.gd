@@ -846,7 +846,9 @@ func _process(delta: float) -> void:
 			_step_simulation(dt)
 		if not _standalone_mode and multiplayer.has_multiplayer_peer():
 			_sync_accum += dt
-			if _sync_accum >= float(C.SNAPSHOT_INTERVAL):
+			var p_cnt: int = _players.size()
+			var snap_iv: float = float(C.SNAPSHOT_INTERVAL) if p_cnt <= 8 else (0.066 if p_cnt <= 12 else 0.075)
+			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_rpc_state_snapshot.rpc(_build_snapshot())
 	else:
@@ -863,7 +865,8 @@ func _send_local_input(delta: float) -> void:
 		_pending_client_action = true
 		_rpc_client_action.rpc_id(1)
 	_input_send_accum += delta
-	if _input_send_accum >= INPUT_SEND_INTERVAL or _pending_client_action:
+	var inp_iv: float = INPUT_SEND_INTERVAL if _players.size() <= 8 else (0.045 if _players.size() <= 12 else 0.050)
+	if _input_send_accum >= inp_iv or _pending_client_action:
 		_input_send_accum = 0.0
 		_rpc_client_input.rpc_id(1, inp["move"], false)
 		_pending_client_action = false

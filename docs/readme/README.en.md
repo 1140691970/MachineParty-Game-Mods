@@ -4,7 +4,7 @@
 
 # MachineParty Game Mods
 
-### Standalone open-source 16-player expansion, multi-difficulty lobby bots & scalable minigame suite for Machine Party.
+### Standalone open-source 12-player expansion, multi-difficulty lobby bots & scalable minigame suite for Machine Party.
 
 Automatically detects your local Steam copy of [Machine Party](https://store.steampowered.com/app/4108000/Machine_Party/), installs the suite with verified SHA-256 backups, and cleanly restores the vanilla game at any time.
 
@@ -29,8 +29,8 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 
 - **Clean-room standalone loader**: Ships an embedded Godot `GDPC v3` non-destructive loader (`mpgm_bootstrap.gd` + `pck_loader.rs`) with process checks, file-fingerprint backups, and one-click Steam restore.
 - **Bidirectional `mpm-core` compatibility**: Integrates official MIT-licensed [`JamesGZM/mpm-core`](https://github.com/JamesGZM/mpm-core) (`v0.2.0`) and `sdk/mpm-core/` validation tooling with a SHA-256 package lock (`catalog/mpm-core-lock.json`), enabling seamless cross-compatibility with third-party `mpm-core` minigames.
-- **Default 16-player adaptive capacity (`mpgm-multiplayer`)**: Supports up to **16 players** by default without cluttering lobby UI switches, adapting 8-player scene layouts under MIT from `MachineParty-Overtime` and extending in-game logic for 2–4P, 5–8P, and 9–16P sessions across official minigames.
-- **Multi-difficulty lobby bots (`mpgm-bots`)**: Spawn, auto-fill, or clear ready bots in 2–16P lobbies with four difficulty tiers (`Easy / Normal / Hard / Nightmare`), per-bot difficulty toggling, and anti-stuck watchdogs.
+- **Default 12-player adaptive capacity (`mpgm-multiplayer`)**: Supports up to **12 players** by default without cluttering lobby UI switches, adapting 8-player scene layouts under MIT from `MachineParty-Overtime` and extending in-game logic for 2–4P, 5–8P, and 9–16P sessions across official minigames.
+- **Multi-difficulty lobby bots (`mpgm-bots`)**: Spawn, auto-fill, or clear ready bots in 2–12P lobbies with four difficulty tiers (`Easy / Normal / Hard / Nightmare`), per-bot difficulty toggling, and anti-stuck watchdogs.
 - **Arcade Foundry desktop manager**: Built with Rust + Tauri 2 + native ES modules, featuring trilingual UI (`zh-CN` / `zh-TW` / `en`), minigame cover gallery with show/hide toggle, allowlisted author repository links, external `.zip` mod import/removal, and one-click Steam launch.
 
 ## Repository Structure
@@ -39,9 +39,9 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | --- | --- |
 | `core/mpm-core/` | Official MIT `mpm-core v0.2.0` shared runtime (Hub v3, Team Party support, FX pool, event bus, hook chain) |
 | `sdk/mpm-core/` | `mpm-core` headless test harness & mod linter (`mock_loader.gd`, `mock_game_env.gd`, `lint.mjs`) |
-| `core/mpgm-multiplayer/` | 16P adaptive multiplayer capacity module (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
+| `core/mpgm-multiplayer/` | 12P adaptive multiplayer capacity module (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
 | `core/mpgm-bots/` | Multi-difficulty lobby bot module with per-game AI brains and watchdog recovery |
-| `games/play-dead-gatling/` | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/16P dynamic scaling) |
+| `games/play-dead-gatling/` | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/12P dynamic scaling) |
 | `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below) |
 | `games/template-sprint/`, `games/template-arena/` | Minimal 3D minigame starter templates with bot AI |
 | `apps/desktop/` | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets) |
@@ -55,8 +55,8 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | Module | Version | Author | Notes |
 | --- | --- | --- | --- |
 | `core/mpm-core` | `v0.2.0` | JamesGZM | Official MIT shared runtime (Hub v3, `team_support`, `fx_pool`, `event_bus`, `hook_chain`) |
-| `core/mpgm-multiplayer` | `v0.0.1` | k | 16P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
-| `core/mpgm-bots` | `v0.0.1` | k | 2–16P multi-difficulty lobby bots & auto-fill |
+| `core/mpgm-multiplayer` | `v0.0.1` | k | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
+| `core/mpgm-bots` | `v0.0.1` | k | 2–12P multi-difficulty lobby bots & auto-fill |
 
 ### Minigames (10)
 

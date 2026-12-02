@@ -7,8 +7,8 @@
     "zh-TW": "機械狂歡遊戲模組中心"
   },
   "supportedGameVersions": ["v2.1.2"],
-  "defaultMaxPlayers": 16,
-  "maxPlayersPresets": [16],
+  "defaultMaxPlayers": 12,
+  "maxPlayersPresets": [12],
   "coreModules": [
     {
       "id": "mpm-core",
@@ -36,14 +36,14 @@
       "author": "k",
       "authorUrl": "https://github.com/1140691970",
       "name": {
-        "zh-CN": "多人联机扩容（16人）",
-        "zh-TW": "多人連線擴容（16人）",
-        "en": "Scalable Multiplayer (16P)"
+        "zh-CN": "多人联机扩容（12人）",
+        "zh-TW": "多人連線擴容（12人）",
+        "en": "Scalable Multiplayer (12P)"
       },
       "summary": {
-        "zh-CN": "自研无第三方依赖的房间人数扩容底座，默认支持 16 人联机，按实际人数自动适配 2–16 人。",
-        "zh-TW": "自研無第三方依賴的房間人數擴容底座，預設支援 16 人連線，依實際人數自動適配 2–16 人。",
-        "en": "Clean-room room capacity module: 16 players by default, adapting automatically to 2–16 live players."
+        "zh-CN": "自研无第三方依赖的房间人数扩容底座，默认支持 12 人联机，按实际人数自动适配 2–12 人。",
+        "zh-TW": "自研無第三方依賴的房間人數擴容底座，預設支援 12 人連線，依實際人數自動適配 2–12 人。",
+        "en": "Clean-room room capacity module: 12 players by default, adapting automatically to 2–12 live players."
       }
     },
     {
@@ -59,9 +59,9 @@
         "en": "Built-in Lobby Bots"
       },
       "summary": {
-        "zh-CN": "在大厅一键添加或补满人机，适配 2–16 人房间，单人也能随时开局测试。",
-        "zh-TW": "在大廳一鍵加入或補滿機器人，支援 2–16 人房間，單人也能隨時開局測試。",
-        "en": "Add or auto-fill ready bots in 2–16P lobbies for instant play or solo testing."
+        "zh-CN": "在大厅一键添加或补满人机，适配 2–12 人房间，单人也能随时开局测试。",
+        "zh-TW": "在大廳一鍵加入或補滿機器人，支援 2–12 人房間，單人也能隨時開局測試。",
+        "en": "Add or auto-fill ready bots in 2–12P lobbies for instant play or solo testing."
       }
     }
   ],
@@ -75,7 +75,7 @@
       "author": "k",
       "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["template", "race", "8p", "12p", "bots"],
       "name": {
         "zh-CN": "极速冲刺（模板）",
@@ -102,7 +102,7 @@
       "author": "k",
       "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["template", "arena", "8p", "12p", "bots"],
       "name": {
         "zh-CN": "能量竞技场（模板）",
@@ -129,17 +129,17 @@
       "author": "k",
       "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
-      "maxPlayers": 16,
-      "tags": ["race", "survival", "8p", "12p", "16p", "bots"],
+      "maxPlayers": 12,
+      "tags": ["race", "survival", "8p", "12p", "bots"],
       "name": {
         "zh-CN": "装死躲加特林",
         "zh-TW": "裝死躲加特林",
         "en": "Play Dead Gatling"
       },
       "summary": {
-        "zh-CN": "60 秒第一人称工业工厂障碍冲刺：跳跃躲低栏、滑铲钻高梁、穿缺口防爆墙、左键推人，撞障退回起点重生，支持 8/16 人动态扩容。",
-        "zh-TW": "60 秒第一人稱工業工廠障礙衝刺：跳躍躲低欄、滑鏟鑽高樑、穿缺口防爆牆、左鍵推人，撞障退回起點重生，支援 8/16 人動態擴容。",
-        "en": "60s first-person factory obstacle sprint: jump low bars, slide under high beams, weave through blast wall gaps, shove with LMB (respawns at start on hit), with 8/16-player scaling."
+        "zh-CN": "60 秒第一人称工业工厂障碍冲刺：跳跃躲低栏、滑铲钻高梁、穿缺口防爆墙、左键推人，撞障退回起点重生，支持 8/12 人动态扩容。",
+        "zh-TW": "60 秒第一人稱工業工廠障礙衝刺：跳躍躲低欄、滑鏟鑽高樑、穿缺口防爆牆、左鍵推人，撞障退回起點重生，支援 8/12 人動態擴容。",
+        "en": "60s first-person factory obstacle sprint: jump low bars, slide under high beams, weave through blast wall gaps, shove with LMB (respawns at start on hit), with 8/12-player scaling."
       },
       "controls": {
         "zh-CN": "WASD 移动，Space 跳跃，Shift/Ctrl/C 滑铲，左键/E 推人，F/右键 道具（机械狂欢官方人物模型）",
@@ -156,8 +156,8 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
-      "tags": ["mpm-core", "race", "survival", "8p", "12p", "16p"],
+      "maxPlayers": 12,
+      "tags": ["mpm-core", "race", "survival", "8p", "12p"],
       "name": {
         "zh-CN": "滚筒嘉年华",
         "zh-TW": "滾筒嘉年華",
@@ -183,8 +183,8 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
-      "tags": ["mpm-core", "party", "arena", "8p", "12p", "16p"],
+      "maxPlayers": 12,
+      "tags": ["mpm-core", "party", "arena", "8p", "12p"],
       "name": {
         "zh-CN": "泡泡爆破",
         "zh-TW": "泡泡爆破",
@@ -210,8 +210,8 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
-      "tags": ["mpm-core", "survival", "arena", "8p", "12p", "16p"],
+      "maxPlayers": 12,
+      "tags": ["mpm-core", "survival", "arena", "8p", "12p"],
       "name": {
         "zh-CN": "尖刺圆环",
         "zh-TW": "尖刺圓環",
@@ -237,7 +237,7 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["mpm-core", "team-party", "party", "teams"],
       "name": {
         "zh-CN": "能源抢夺战",
@@ -264,7 +264,7 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["mpm-core", "team-party", "party", "teams"],
       "name": {
         "zh-CN": "炸弹推车",
@@ -291,7 +291,7 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["mpm-core", "survival", "party", "8p", "12p"],
       "name": {
         "zh-CN": "高压绩效",
@@ -318,7 +318,7 @@
       "author": "JamesGZM",
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
-      "maxPlayers": 16,
+      "maxPlayers": 12,
       "tags": ["mpm-core", "party", "8p", "12p"],
       "name": {
         "zh-CN": "暗枪分红",

@@ -1,8 +1,8 @@
 extends "res://minigames/smoke_break/scripts/smoke_break.gd"
 
-## 4-16P compatibility override for SmokeBreak (吸烟小憩).
+## 4-12P compatibility override for SmokeBreak (吸烟小憩).
 ## - <= 8P: Preserves Overtime/baked 8-seat coordinates, crates, single trolley, and camera completely unchanged.
-## - 9-16P:
+## - 9-12P:
 ##   1. V-angle two-tier seating preserving the 8P Overtime V-shape (Left 4 + Right 4 per tier) and generous spacing.
 ##   2. Calibrated wide FOV (34° idle, 31° peak inhale, 32° trolley) so smoking zoom never clips the timer.
 ##   3. Dual independent killing trolleys (Left L->R & Right R->L) with off-screen entry/retreat & exact aim angles.
@@ -55,13 +55,13 @@ var _mpgm_setup_done: bool = false
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 16
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
-			cfg = int(meta.get("max_players", 16))
-	return clampi(cfg, 4, 16)
+			cfg = int(meta.get("max_players", 12))
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -275,7 +275,7 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 	if timer_light != null:
 		timer_light.position.y += 2.65
 
-	# Frame full V-corner 16P gallery & wall countdown cleanly with comfortable inhale headroom.
+	# Frame full V-corner 12P gallery & wall countdown cleanly with comfortable inhale headroom.
 	var cam_parent := get_node_or_null("CameraParent") as Node3D
 	if cam_parent != null:
 		cam_parent.global_position -= _BLEACHER_FWD * 4.80
@@ -498,6 +498,7 @@ func _spawn_cloned_fan(
 	if fan_light_src != null and lp != null:
 		var l_clone := fan_light_src.duplicate() as OmniLight3D
 		l_clone.name = "light_%s" % pivot_name.to_lower()
+		l_clone.shadow_enabled = false
 		lp.add_child(l_clone)
 		l_clone.global_position = pivot.to_global(fan_light_src.position - origin)
 		l_clone.light_energy = fan_light_src.light_energy

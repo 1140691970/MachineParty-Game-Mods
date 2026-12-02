@@ -1,15 +1,14 @@
 extends "res://minigames/intermission_new/components/intermission_briefing_screen.gd"
 
 ## MPGM Override for intermission_briefing_screen.gd
-## Pre-allocates up to 16 briefing/loading player slots and lays out active players (2-16P)
+## Pre-allocates up to 12 briefing/loading player slots and lays out active players (2-12P)
 ## cleanly above the Ready button without shrinking nickname labels or overlapping columns:
 ##   - 1-4P:   1 column, full vanilla size, spacious line spacing.
 ##   - 5-6P:   2 columns (3 rows/col), large readable scale.
 ##   - 7-8P:   2 columns (4 rows/col), balanced scale & spacing.
 ##   - 9-12P:  2 columns (5-6 rows/col), compact readable scale.
-##   - 13-16P: 2 columns (7-8 rows/col), proportional fit inside safe bounds.
 
-const MAX_BRIEFING_SLOTS := 16
+const MAX_BRIEFING_SLOTS := 12
 const INVITE_H_RATIO := 0.78
 const _ROW_VISUAL_HEIGHT := 15.2
 const _MIN_BOTTOM_MARGIN := 4.0
@@ -32,6 +31,7 @@ var _mpgm_orig_inv_x0 := 0.0
 var _mpgm_orig_act_x0 := 0.0
 var _mpgm_layout_sig := ""
 var _mpgm_expected_pos: Dictionary = {}
+var _mpgm_layout_accum: float = 0.0
 
 
 static func _get_target_capacity() -> int:
@@ -46,7 +46,10 @@ func _ready() -> void:
 
 func _physics_process(_delta: float) -> void:
 	super(_delta)
-	_mpgm_apply_briefing_layout(false)
+	_mpgm_layout_accum += _delta
+	if _mpgm_layout_accum >= 0.15:
+		_mpgm_layout_accum = 0.0
+		_mpgm_apply_briefing_layout(false)
 
 
 func show_score_nodes():

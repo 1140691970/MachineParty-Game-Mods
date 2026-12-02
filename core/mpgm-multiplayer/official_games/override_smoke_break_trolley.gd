@@ -1,6 +1,6 @@
 extends "res://minigames/smoke_break/scripts/smoke_break_trolley.gd"
 
-## Dynamic 4-16P SmokeBreak trolley helper.
+## Dynamic 4-12P SmokeBreak trolley helper.
 ## - <= 8P: Preserves vanilla single-trolley elimination and Overtime blood decal/smoke behavior.
 ## - > 8P: Orchestrates dual independent trolleys (Trolley A sweeps Left->Right on left half;
 ##         Trolley B sweeps Right->Left on right half) with strict disjoint seat partitioning,

@@ -1,6 +1,6 @@
 extends "res://minigames/forklift_certified/scripts/forklift_certified.gd"
 
-## 4-16P compatibility override for ForkliftCertified (叉车认证).
+## 4-12P compatibility override for ForkliftCertified (叉车认证).
 ## - Dynamically expands warehouse arena and adds DropAreas 5..8 at >8 / >10 / >12 / >14 players.
 ## - Scales Poisson crate counts, crate spawn extent, and active-team score multipliers.
 ## - Paces eliminations across rounds (up to 3 teams/round at 8 teams, 2/round at 5..7, 1/round at <=4)

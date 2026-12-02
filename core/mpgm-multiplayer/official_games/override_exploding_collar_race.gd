@@ -1,6 +1,6 @@
 extends "res://minigames/exploding_collar_race/scripts/exploding_collar_race.gd"
 
-## 1-16P compatibility override for ExplodingCollarRace.
+## 1-12P compatibility override for ExplodingCollarRace.
 ## Row layout requested:
 ##   1-4  -> 1 single row
 ##   5-8  -> 2 staggered rows
@@ -155,7 +155,7 @@ func _spread_x_row(count: int, half_x: float, z: float, x_offset: float) -> Arra
 func spawn_players():
 	var want: int = maxi(int(PlayerManager.player_presences.size()), player_spawn_positions.size())
 	if player_spawn_positions.size() < want:
-		_setup_staggered_spawns(clampi(want, 1, 16))
+		_setup_staggered_spawns(clampi(want, 1, 12))
 	super()
 
 

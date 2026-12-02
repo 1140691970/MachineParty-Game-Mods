@@ -1,8 +1,8 @@
 extends "res://minigames/smoke_break/components/player/scripts/smoke_break_player.gd"
 
-## 4-16P SmokeBreakPlayer override:
+## 4-12P SmokeBreakPlayer override:
 ## Stores per-seat fallback death/finish animation names for seats >= 4 and scales/offsets
-## player nametags in 9-16P two-tier V-angle mode so all 16 names remain crisp and clear.
+## player nametags in 9-12P two-tier V-angle mode so all 16 names remain crisp and clear.
 
 var mpgm_death_anim: String = ""
 var mpgm_finish_anim: String = ""

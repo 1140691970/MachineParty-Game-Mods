@@ -1,17 +1,17 @@
 extends "res://minigames/knife_at_the_office/components/countdown_handler/countdown_handler.gd"
 
-## Dynamic 4-16P alive indicator extension for KnifeAtTheOffice CountdownHandler.
+## Dynamic 4-12P alive indicator extension for KnifeAtTheOffice CountdownHandler.
 
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 4, 16)
+		return clampi(pres, 4, 12)
 	var cfg: int = 16
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
-			cfg = int(meta.get("max_players", 16))
-	return clampi(cfg, 4, 16)
+			cfg = int(meta.get("max_players", 12))
+	return clampi(cfg, 4, 12)
 
 
 func _ready() -> void:

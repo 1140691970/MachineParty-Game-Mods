@@ -1,13 +1,15 @@
 extends "res://modules/multiplayer_lobby/components/lobby_handler/lobby_handler.gd"
 
 ## MPGM Override for lobby_handler.gd
-## Keeps seat indices strictly aligned with `_player_list` (even if peer info arrives
-## slightly after `player_list_updated_rpc`), ensures 3D seats are expanded before
-## rendering, clears unused nametags, and prevents index overflow across 2-16 players.
+## Keeps seat indices strictly aligned with `_player_list`, expands 3D seats on demand,
+## diff-caches per-seat character customization (avoiding redundant hat/glasses/suit
+## rebuilds on every lobby refresh), and disables processing on hidden empty slots.
+
+var _mpgm_seat_appearance_sig: Dictionary = {}
 
 
-func _mpgm_ensure_seats_for_list(list_size: int) -> void:
-	if list_size <= players.size():
+func _mpgm_ensure_seats_for_list(needed_slots: int) -> void:
+	if needed_slots <= players.size():
 		return
 	if not Engine.has_meta(&"mpgm_multiplayer"):
 		return
@@ -21,37 +23,45 @@ func _mpgm_ensure_seats_for_list(list_size: int) -> void:
 	while owner_lobby != null and not ("lobby_handler" in owner_lobby):
 		owner_lobby = owner_lobby.get_parent()
 	if owner_lobby != null and mp_node.has_method("ensure_lobby_seats_ready"):
-		mp_node.call("ensure_lobby_seats_ready", owner_lobby)
+		mp_node.call("ensure_lobby_seats_ready", owner_lobby, needed_slots)
+
+
+func _mpgm_set_slot_active(slot: Node, active_flag: bool) -> void:
+	if slot == null or not is_instance_valid(slot):
+		return
+	if slot is Node3D:
+		(slot as Node3D).visible = active_flag
+	slot.process_mode = Node.PROCESS_MODE_INHERIT if active_flag else Node.PROCESS_MODE_DISABLED
 
 
 func update_player_list(_player_list: Array):
-	clear_player_list()
-
-	for p in players:
-		if p != null and is_instance_valid(p):
-			p.visible = false
-	for nt in nametags:
-		if nt != null and is_instance_valid(nt) and "text" in nt:
-			nt.text = ""
-
-	if not NetworkManager.active_backend:
+	if NetworkManager == null or not NetworkManager.active_backend:
+		clear_player_list()
+		_mpgm_seat_appearance_sig.clear()
 		return
 
-	_mpgm_ensure_seats_for_list(_player_list.size())
+	var highest_occupied: int = 0
+	var cp: Dictionary = NetworkManager.active_backend.connected_players as Dictionary
+	for seat_idx in range(_player_list.size()):
+		var nid: int = int(_player_list[seat_idx])
+		if nid >= 0 and cp.has(nid):
+			var info = cp[nid]
+			if not (info is Dictionary and bool((info as Dictionary).get("debug", false))):
+				highest_occupied = seat_idx + 1
+
+	_mpgm_ensure_seats_for_list(maxi(4, highest_occupied))
 
 	if is_instance_valid(debug_player_label):
 		debug_player_label.text = ""
 	var debug_player_text: PackedStringArray = PackedStringArray()
+	var active_seats: Dictionary = {}
 
 	for seat_idx in range(_player_list.size()):
 		var network_id: int = int(_player_list[seat_idx])
-		if network_id < 0:
+		if network_id < 0 or not cp.has(network_id):
 			continue
 
-		if not NetworkManager.active_backend.connected_players.has(network_id):
-			continue
-
-		var player_info = NetworkManager.active_backend.connected_players[network_id]
+		var player_info = cp[network_id]
 		if player_info is Dictionary and bool((player_info as Dictionary).get("debug", false)):
 			debug_player_text.append(str((player_info as Dictionary).get("name", "error")))
 			continue
@@ -59,28 +69,48 @@ func update_player_list(_player_list: Array):
 		if seat_idx >= players.size():
 			continue
 
-		if seat_idx < customization_assigners.size() and is_instance_valid(customization_assigners[seat_idx]):
-			var customization_data = player_info.get("customization", null) if player_info is Dictionary else player_info.customization
-			if customization_data is Array and (customization_data as Array).size() >= 3:
-				customization_assigners[seat_idx].assign_hat(str(customization_data[0]))
-				customization_assigners[seat_idx].assign_glasses(str(customization_data[1]))
-				customization_assigners[seat_idx].assign_suit_color(str(customization_data[2]))
+		active_seats[seat_idx] = true
+		var customization_data = player_info.get("customization", null) if player_info is Dictionary else player_info.customization
+		var hat_str: String = ""
+		var glasses_str: String = ""
+		var suit_str: String = ""
+		var has_cust: bool = customization_data is Array and (customization_data as Array).size() >= 3
+		if has_cust:
+			hat_str = str(customization_data[0])
+			glasses_str = str(customization_data[1])
+			suit_str = str(customization_data[2])
+
+		var appearance_sig: String = "%d|%s|%s|%s" % [network_id, hat_str, glasses_str, suit_str]
+		if has_cust and str(_mpgm_seat_appearance_sig.get(seat_idx, "")) != appearance_sig:
+			if seat_idx < customization_assigners.size() and is_instance_valid(customization_assigners[seat_idx]):
+				customization_assigners[seat_idx].assign_hat(hat_str)
+				customization_assigners[seat_idx].assign_glasses(glasses_str)
+				customization_assigners[seat_idx].assign_suit_color(suit_str)
+				_mpgm_seat_appearance_sig[seat_idx] = appearance_sig
 
 		var player_name: String = str(player_info.get("name", "")) if player_info is Dictionary else str(player_info.name)
 		player_name = player_name.left(14)
 		if player_name.length() == 14:
 			player_name += "-"
 		if seat_idx < nametags.size() and is_instance_valid(nametags[seat_idx]):
-			nametags[seat_idx].text = player_name
+			if nametags[seat_idx].text != player_name:
+				nametags[seat_idx].text = player_name
 
-		if is_instance_valid(players[seat_idx]):
-			players[seat_idx].visible = true
+		_mpgm_set_slot_active(players[seat_idx], true)
+
+	for seat_idx in range(players.size()):
+		if not active_seats.has(seat_idx):
+			_mpgm_set_slot_active(players[seat_idx], false)
+			_mpgm_seat_appearance_sig.erase(seat_idx)
+			if seat_idx < nametags.size() and is_instance_valid(nametags[seat_idx]) and "text" in nametags[seat_idx]:
+				if nametags[seat_idx].text != "":
+					nametags[seat_idx].text = ""
 
 	if is_instance_valid(debug_player_label):
 		debug_player_label.text = ", ".join(debug_player_text)
 
-	if multiplayer and multiplayer.is_server():
-		start_button.disabled = NetworkManager.active_backend.connected_players.size() <= 1
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		start_button.disabled = cp.size() <= 1
 
 		if allow_single_player:
 			start_button.disabled = false

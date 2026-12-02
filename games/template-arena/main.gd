@@ -29,9 +29,9 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"极简模板小游戏：在圆形场地中用 [WASD / 方向键] 移动抢夺能量球，按 [空格] 冲刺，倒计时结束分数最高者获胜！支持 2–16 人。",
-		"極簡範本小遊戲：在圓形場地中用 [WASD / 方向鍵] 移動搶奪能量球，按 [空白鍵] 衝刺，倒數結束分數最高者獲勝！支援 2–16 人。",
-		"Minimal template minigame: Move with [WASD / Arrows] and press [Space] to dash and collect energy orbs! Scales for 2-16 players."
+		"极简模板小游戏：在圆形场地中用 [WASD / 方向键] 移动抢夺能量球，按 [空格] 冲刺，倒计时结束分数最高者获胜！支持 2–12 人。",
+		"極簡範本小遊戲：在圓形場地中用 [WASD / 方向鍵] 移動搶奪能量球，按 [空白鍵] 衝刺，倒數結束分數最高者獲勝！支援 2–12 人。",
+		"Minimal template minigame: Move with [WASD / Arrows] and press [Space] to dash and collect energy orbs! Scales for 2-12 players."
 	)
 
 
@@ -116,7 +116,7 @@ func _register_into_hub(loader) -> void:
 		"category": "survival",
 		"tags": ["template", "arena", "8p", "12p"],
 		"min_players": 1,
-		"max_players": 16,
+		"max_players": 12,
 		"default_rounds": DEFAULT_ROUNDS,
 		"display_name": Callable(self, "_display_name"),
 		"brief_content": Callable(self, "_brief_content"),

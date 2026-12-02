@@ -9,7 +9,7 @@ extends Node3D
 ##   - [鼠标左键 / E] 近身推人
 ##   - [F/鼠标右键] 释放恶搞道具（延迟尖叫鸡 / 重油喷壶 / 马桶搋子钩 / 隐形弹射垫）
 ##
-## 8–16 人动态扩容：<=8 人走 StandardMode，>8 人走 ExpandedMode。
+## 8–12 人动态扩容：<=8 人走 StandardMode，>8 人走 ExpandedMode。
 
 signal round_finished(scores: Dictionary)
 
@@ -141,7 +141,7 @@ func _mode_for(count: int) -> int:
 func _layout_for(mode: int) -> Dictionary:
 	if mode == MODE_EXPANDED:
 		return {
-			"mode_name": "16人高压扩容",
+			"mode_name": "12人高压扩容",
 			"lane_half_width": 7.2,     # 总宽 14.4m（原 24m，人显得大很多）
 			"cover_total": 16,
 			"barrel_total": 8,
@@ -1406,7 +1406,8 @@ func _physics_process(delta: float) -> void:
 			_meta[_local_pid]["dir"] = move_v
 		_input_send_accum += delta
 		var has_action: bool = _pending_jump or _pending_slide or _pending_shove or _pending_gadget
-		if has_action or _input_send_accum >= 0.033:
+		var inp_iv: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
+		if has_action or _input_send_accum >= inp_iv:
 			_input_send_accum = 0.0
 			var flags: int = (1 if _pending_jump else 0) | (2 if _pending_slide else 0) | (4 if _pending_shove else 0) | (8 if _pending_gadget else 0)
 			_pending_jump = false

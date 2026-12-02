@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/device/states/break_spine_state.gd"
 
-## MPGM 4-16P BreakSpine state override:
+## MPGM 4-12P BreakSpine state override:
 ## Prevents deadlock when target already died, handles server-authoritative device
 ## retirement for balanced 1v1 endgame, and suppresses reset for retired devices.
 

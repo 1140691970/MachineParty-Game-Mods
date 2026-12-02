@@ -1090,7 +1090,7 @@ static func update_starting_line(scene_props: Dictionary, cfg) -> void:
 	var right_limit: float = cfg.player_spawn_x + 0.6
 	var lane_len: float = maxf(1.0, right_limit - left_limit)
 	var lane_center_x: float = (left_limit + right_limit) * 0.5
-	var lane_count: int = clampi(cfg.max_players, 1, 16)
+	var lane_count: int = clampi(cfg.max_players, 1, 12)
 	var z_half: float = 3.75 if lane_count > 8 else 3.15
 	for li in range(lane_tracks.size()):
 		var lane = lane_tracks[li]

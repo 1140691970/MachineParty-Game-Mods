@@ -19,5 +19,5 @@
 ## 2. 小游戏开发约定
 
 - **懒加载**：在 `main.gd` 中只向 `mpm-core` 注册元数据与 `scene_factory: Callable`，不要在 `_mod_init` 阶段编译重型场景或网格。
-- **动态人数**：永远从 `PlayerManager.player_presences.keys()` 读取实际参赛者列表，不写死 4 人或 8 人，确保在 8 / 10 / 12 / 16 人局及人机局中都能正常运行。
+- **动态人数**：永远从 `PlayerManager.player_presences.keys()` 读取实际参赛者列表，不写死 4 人或 8 人，确保在 8 / 10 / 12 人局及人机局中都能正常运行。
 - **标准信号**：游戏节点需声明并发射 `host_loaded`、`minigame_loaded`、`minigame_ready`、`player_scored`、`player_scores_finalized`、`minigame_finished` 信号以及 `cleanup_rpc()`。

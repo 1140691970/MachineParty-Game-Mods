@@ -2,7 +2,7 @@ extends "res://minigames/junk_platform/scripts/junk_platform.gd"
 
 ## Safe spawn adapter for Junk Platform with built-in bots and 8/10/12+ player capacity.
 ## Derived from `mods/lobby-bots/junk_platform.gd` in `JamesGZM/machine-party-mod-manager` (GPL-3.0-only).
-## Modified on 2026-12-02 for MachineParty Game Mods (`mpgm-bots`, 2-16P capacity), licensed under GPL-3.0-only.
+## Modified on 2026-12-02 for MachineParty Game Mods (`mpgm-bots`, 2-12P capacity), licensed under GPL-3.0-only.
 
 func spawn_players():
 	var bot_mod = get_node_or_null("/root/ModLoader/mpgm-bots")

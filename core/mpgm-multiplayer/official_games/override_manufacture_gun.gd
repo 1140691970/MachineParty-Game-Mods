@@ -1,14 +1,14 @@
 extends "res://minigames/manufacture_gun/scripts/manufacture_gun.gd"
 
-## 4-16P compatibility override for ManufactureGun (枪械工厂).
+## 4-12P compatibility override for ManufactureGun (枪械工厂).
 ## - <= 8P: Preserves Overtime MP8_LAYOUT_RING desks at 100% original scale (1.0).
-## - 9-16P: Shrinks workstations/empty desks cleanly (0.80 for 9-12P, 0.72 for 13-16P)
+## - 9-12P: Shrinks workstations/empty desks cleanly (0.80 for 9-12P, 0.72 for 13-12P)
 ##   and uses non-overlapping wall/lane slots clear of desk center, desk left, desk trolley,
 ##   desk window, recipe board, and pallets.
 
 var mpgm_owns_spawns: bool = true
 
-# First 4 slots (indices 0..3) are the proven 5-8P ring; slots 4..11 add 9-16P clean bays.
+# First 4 slots (indices 0..3) are the proven 5-8P ring; slots 4..11 add 9-12P clean bays.
 const _EXTRA_STATIONS: Array = [
 	[Vector3(-3.50, 0.0, -10.50), 90.0],   # 4 (5-8P) South wall west
 	[Vector3(-4.00, 0.0, 10.10), 270.0],   # 5 (5-8P) North wall west
@@ -32,13 +32,13 @@ var _mpgm_workstations_expanded: bool = false
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _desk_scale_for(want: int) -> float:

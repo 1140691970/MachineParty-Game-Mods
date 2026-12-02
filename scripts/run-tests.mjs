@@ -27,8 +27,8 @@ console.log("Running MachineParty Game Mods contract tests...");
 test("catalog/games.json schema & required core modules", () => {
   const catalog = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "catalog", "games.json"), "utf8"));
   assert.equal(catalog.schema, 1);
-  assert.equal(catalog.defaultMaxPlayers, 16);
-  assert.ok(catalog.maxPlayersPresets.includes(16));
+  assert.equal(catalog.defaultMaxPlayers, 12);
+  assert.ok(catalog.maxPlayersPresets.includes(12));
 
   const coreIds = catalog.coreModules.map((m) => m.id);
   assert.ok(coreIds.includes("mpm-core"));

@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/scripts/spine_breaker.gd"
 
-## 4-16P compatibility override for SpineBreaker.
+## 4-12P compatibility override for SpineBreaker.
 ## Supports 1-3 coordinated devices (<=5 -> 1, 6-10 -> 2, 11-16 -> 3),
 ## strict per-player attachment exclusivity, nearest-free-target retargeting,
 ## T51 await-race protection, stepped device retirement to 1v1 endgame,

@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/device/states/attached_state.gd"
 
-## MPGM 4-16P Attached state override:
+## MPGM 4-12P Attached state override:
 ## Guards against same-frame double-attachment, binds victim to this device via RPC,
 ## and guarantees activation_timer is armed or triggers BreakSpine immediately.
 

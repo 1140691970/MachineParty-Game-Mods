@@ -23,7 +23,7 @@ function printUsage(catalog) {
   console.log(`Usage: npm run debug:game -- [game-id] [options]
 
 Options:
-  --players=<1..16>       Simulated player count (default: 8)
+  --players=<1..12>       Simulated player count (default: 8)
   --resolution=<WxH>      Window resolution, e.g. 1280x720 (default: 1280x720)
   --godot=<path>          Path to Godot 4.5+ binary (or set GODOT_BIN)
   --pck=<path>            Path to Machine Party.pck (or set MP_PCK_PATH)
@@ -35,7 +35,7 @@ Options:
 
 Hotkeys inside the Debug window:
   F5   Restart round
-  F6   Toggle 8P / 16P roster
+  F6   Toggle 8P / 12P roster
   F8   Toggle mouse capture / visible
   F12  Save PNG screenshot to dist/debug-screenshots/
 
@@ -105,8 +105,8 @@ function parseArgs(argv) {
   if (!opts.gameId) {
     opts.gameId = DEFAULT_GAME_ID;
   }
-  if (!Number.isFinite(opts.players) || opts.players < 1 || opts.players > 16) {
-    throw new Error(`--players must be an integer between 1 and 16 (got ${opts.players})`);
+  if (!Number.isFinite(opts.players) || opts.players < 1 || opts.players > 12) {
+    throw new Error(`--players must be an integer between 1 and 12 (got ${opts.players})`);
   }
   if (!/^\d+x\d+$/.test(opts.resolution)) {
     throw new Error(`--resolution must match <width>x<height> (got ${opts.resolution})`);
@@ -210,7 +210,7 @@ func _ready() -> void:
 	_game_id = OS.get_environment("MPGM_DEBUG_GAME_ID")
 	_game_gd_path = OS.get_environment("MPGM_DEBUG_GAME_GD")
 	_pck_path = OS.get_environment("MPGM_DEBUG_PCK_PATH")
-	_player_count = clampi(int(OS.get_environment("MPGM_DEBUG_PLAYERS")), 1, 16)
+	_player_count = clampi(int(OS.get_environment("MPGM_DEBUG_PLAYERS")), 1, 12)
 	_smoke = OS.get_environment("MPGM_DEBUG_SMOKE") == "1"
 	_smoke_seconds = maxf(0.1, float(OS.get_environment("MPGM_DEBUG_SMOKE_SECONDS")))
 	_screenshot_out = OS.get_environment("MPGM_DEBUG_SCREENSHOT")
@@ -326,7 +326,7 @@ func _update_overlay_text() -> void:
 	if _hud_label == null:
 		return
 	var rigs := _count_verified_rigs()
-	_hud_label.text = "[DEBUG] %s | %dP | GLB Rigs: %d/%d | FPS: %d | F5 Restart  F6 8P/16P  F8 Mouse  F12 Shot" % [
+	_hud_label.text = "[DEBUG] %s | %dP | GLB Rigs: %d/%d | FPS: %d | F5 Restart  F6 8P/12P  F8 Mouse  F12 Shot" % [
 		_game_id,
 		_player_count,
 		rigs,
@@ -361,7 +361,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if key.keycode == KEY_F5:
 		_spawn_stage()
 	elif key.keycode == KEY_F6:
-		_player_count = 16 if _player_count != 16 else 8
+		_player_count = 12 if _player_count != 12 else 8
 		_spawn_stage()
 	elif key.keycode == KEY_F8:
 		var next_mode := Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED

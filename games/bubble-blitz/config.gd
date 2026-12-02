@@ -123,7 +123,7 @@ static func compute_spawn_cells(width: int, height: int, player_count: int) -> A
 		Vector2i(1, height / 2),
 		Vector2i(width - 2, height / 2),
 	]
-	# Additional symmetric perimeter spawns for 9-16 players.
+	# Additional symmetric perimeter spawns for 9-12 players.
 	var qx1: int = max(3, width / 4)
 	var qx2: int = min(width - 4, width - 1 - qx1)
 	var qy1: int = max(3, height / 4)

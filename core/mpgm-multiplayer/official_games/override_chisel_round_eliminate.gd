@@ -1,6 +1,6 @@
 extends "res://minigames/chisel_gauntlet_multiplayer/states/round_eliminate.gd"
 
-## MPGM 4-16P RoundEliminate override:
+## MPGM 4-12P RoundEliminate override:
 ## - <= 8P: Preserves vanilla single-shotgun sequential sweep.
 ## - > 8P: Runs two independent shotguns concurrently on disjoint seat halves
 ##   (Gun A: clockwise 0 .. mid - 1, Gun B: counter-clockwise N - 1 .. mid),

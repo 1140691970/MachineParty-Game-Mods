@@ -4,7 +4,7 @@
 
 # MachineParty Game Mods · 机械狂欢游戏模组中心
 
-### 面向《Machine Party》的独立开源 16 人联机扩容、多难度内置人机与可扩展小游戏套件。
+### 面向《Machine Party》的独立开源 12 人联机扩容、多难度内置人机与可扩展小游戏套件。
 
 自动识别本机 Steam [《Machine Party》](https://store.steampowered.com/app/4108000/Machine_Party/) 副本，支持一键安装模组套件、无损校验还原纯净版，并提供面向海量自研及社区小游戏的按需懒加载架构。
 
@@ -29,13 +29,13 @@
 
 ## 核心特性
 
-| 16 人联机动态适配 | 内置安全加载与无损还原 | 面向海量小游戏的懒加载中心 |
+| 12 人联机动态适配 | 内置安全加载与无损还原 | 面向海量小游戏的懒加载中心 |
 | --- | --- | --- |
-| 默认支持最高 **16 人联机**，局内根据实际到场人数自动适配（4 人局走原版 4 人、5–8 人走 8 人、9–16 人动态扩容）。 | 修改前自动检测游戏进程关闭与文件指纹，创建可完整还原的本地备份；支持“一键还原纯净版”。 | 基于 `mpm-core` Hub v3 与按需懒加载注册机制，支持持续扩展海量自研与第三方社区小游戏。 |
+| 默认支持最高 **12 人联机**，局内根据实际到场人数自动适配（4 人局走原版 4 人、5–8 人走 8 人、9–12 人动态扩容）。 | 修改前自动检测游戏进程关闭与文件指纹，创建可完整还原的本地备份；支持“一键还原纯净版”。 | 基于 `mpm-core` Hub v3 与按需懒加载注册机制，支持持续扩展海量自研与第三方社区小游戏。 |
 
 - **完全独立运行**：内置洁净自研 Godot `GDPC v3` 无损补丁加载器（`apps/desktop/src-tauri/assets/mpgm_bootstrap.gd` + `src/pck_loader.rs`，支持 MPML API v2 与 `minLoaderApi` / `requireVersions` 校验），不分发任何游戏原版文件。
 - **双向生态兼容**：底层全面接入官方 MIT 开源 [`JamesGZM/mpm-core`](https://github.com/JamesGZM/mpm-core) (`v0.2.0`) 与无头校验工具链（`sdk/mpm-core/`），并通过 SHA-256 锁定构建校验。本仓库产出小游戏可直接被外部基于 `mpm-core` 的项目引用，外部第三方 `mpm-core` 小游戏也可无缝导入运行。
-- **多难度内置人机 (`mpgm-bots`)**：与 16 人联机上限实时联动，覆盖全官方小游戏及新小游戏，提供 **简单 / 普通 / 困难 / 噩梦** 四档难度、单 Bot 难度切换及防卡死 Watchdog，房主可在大厅一键“+ 添加人机 / 补满房间 / 清空”。
+- **多难度内置人机 (`mpgm-bots`)**：与 12 人联机上限实时联动，覆盖全官方小游戏及新小游戏，提供 **简单 / 普通 / 困难 / 噩梦** 四档难度、单 Bot 难度切换及防卡死 Watchdog，房主可在大厅一键“+ 添加人机 / 补满房间 / 清空”。
 - **Arcade Foundry 桌面管理端**：基于 Rust + Tauri 2 + 原生 ES 模块，内置简体中文 / 繁體中文 / English 三语界面，支持小游戏封面预览与一键显示/隐藏切换、作者署名与白名单仓库跳转、外部 `.zip` 模组导入/移除以及一键启动 Steam《Machine Party》。
 
 ## 目录结构
@@ -44,9 +44,9 @@
 | --- | --- |
 | `core/mpm-core/` | 官方 MIT 开源 `mpm-core v0.2.0` 共享运行库（Hub v3、Team Party 适配、对象池、事件总线、Hook 链） |
 | `sdk/mpm-core/` | `mpm-core` 开发与无头验证工具链（`mock_loader.gd`、`mock_game_env.gd`、`lint.mjs`、MIT `LICENSE`） |
-| `core/mpgm-multiplayer/` | 16 人联机扩容底座（默认 16 人，按实际人数自动适配 2–16 人与原版小游戏场景） |
+| `core/mpgm-multiplayer/` | 12 人联机扩容底座（默认 12 人，按实际人数自动适配 2–12 人与原版小游戏场景） |
 | `core/mpgm-bots/` | 内置房间人机模组（多难度 AI 行为树与防卡死 Watchdog，单机/联机随时开局） |
-| `games/play-dead-gatling/` | 原创 80m 废墟逃生小游戏（装死躲加特林，含官方 GLB 人物模型与 8/16 人动态扩容） |
+| `games/play-dead-gatling/` | 原创 80m 废墟逃生小游戏（装死躲加特林，含官方 GLB 人物模型与 8/12 人动态扩容） |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
 | `games/template-sprint/`、`games/template-arena/` | 极简 3D 小游戏开发模板（含人机 AI 与场地缩放示范） |
 | `apps/desktop/` | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库） |
@@ -62,8 +62,8 @@
 | 模块 | 版本 | 作者 | 说明 |
 | --- | --- | --- | --- |
 | `core/mpm-core` | `v0.2.0` | JamesGZM | 官方 MIT 共享运行库（Hub v3、`team_support`、`fx_pool`、`event_bus`、`hook_chain`） |
-| `core/mpgm-multiplayer` | `v0.0.1` | k | 16 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
-| `core/mpgm-bots` | `v0.0.1` | k | 2–16 人大厅内置多难度人机与自动补满 |
+| `core/mpgm-multiplayer` | `v0.0.1` | k | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
+| `core/mpgm-bots` | `v0.0.1` | k | 2–12 人大厅内置多难度人机与自动补满 |
 
 ### 内置小游戏（10 款）
 
@@ -135,6 +135,6 @@ MachineParty Game Mods 为非官方社区开源项目，与《Machine Party》�
 ## 致谢
 
 - **特别感谢 [JamesGZM（machine-party-mod-manager）](https://github.com/JamesGZM/machine-party-mod-manager)**（GPL-3.0-only）：本项目主要参考了其创建与注册自定义小游戏的方法（`mpm-core` Hub / 懒加载小游戏架构约定）、使用了其内置房间人机实现思路（`lobby-bots`），并借鉴了其开源治理规范与玩家文件指纹/无损备份还原设计，同时按 `GPL-3.0-only` 协议完整引入了其 7 款社区小游戏模组。
-- **特别感谢 [DarkJadeStone（MachineParty-Overtime）](https://github.com/DarkJadeStone/MachineParty-Overtime)**（MIT License）：本项目将联机上限从 8 人进一步拓展至 **16 人** 的核心灵感源自 `MachineParty-Overtime` 作者的开创性工作。
+- **特别感谢 [DarkJadeStone（MachineParty-Overtime）](https://github.com/DarkJadeStone/MachineParty-Overtime)**（MIT License）：本项目将联机上限从 8 人进一步拓展至 **12 人** 的核心灵感源自 `MachineParty-Overtime` 作者的开创性工作。
 - **感谢 [Krunk-theduck（MPML）](https://github.com/Krunk-theduck/MachinePartyModLoader)**：确立了《Machine Party》社区模组包加载入口规范。
 - 感谢 [Tauri](https://tauri.app/) 与 `apps/desktop/src-tauri/Cargo.lock` 中列出的开源 Rust 生态组件。

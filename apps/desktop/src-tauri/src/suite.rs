@@ -207,12 +207,12 @@ fn read_manifest(mods_dir: &Path) -> Option<InstalledManifest> {
 }
 
 fn write_multiplayer_config(mods_dir: &Path, max_players: u32) -> Result<(), String> {
-    let clamped = max_players.clamp(8, 16);
+    let clamped = max_players.clamp(8, 12);
     let mp_dir = mods_dir.join("mpgm-multiplayer");
     fs::create_dir_all(&mp_dir).map_err(|_| "fileWriteError".to_string())?;
     let cfg = serde_json::json!({
         "max_players": clamped,
-        "allowed_presets": [16]
+        "allowed_presets": [12]
     });
     let bytes = serde_json::to_vec_pretty(&cfg).map_err(|_| "fileWriteError".to_string())?;
     fs::write(mp_dir.join("config.json"), bytes).map_err(|_| "fileWriteError".to_string())
@@ -353,7 +353,7 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
             installed: false,
             loader_installed: false,
             suite_version: None,
-            max_players: 16,
+            max_players: 12,
             installed_mods: vec![],
             disabled_mods: vec![],
             external_mods: vec![],
@@ -400,7 +400,7 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
         .and_then(|v| v.get("max_players").and_then(|n| n.as_u64()))
         .map(|n| n as u32)
         .or_else(|| manifest.as_ref().map(|m| m.max_players))
-        .unwrap_or(16);
+        .unwrap_or(12);
 
     Ok(SuiteStatus {
         valid_game: true,
@@ -465,7 +465,7 @@ pub fn install_suite(
         managed_mods.push(g.id.clone());
     }
 
-    let clamped_players = max_players.clamp(8, 16);
+    let clamped_players = max_players.clamp(8, 12);
     write_multiplayer_config(&mods_dir, clamped_players)?;
 
     let required: BTreeSet<&str> = catalog
@@ -694,10 +694,10 @@ mod tests {
             pck_loader::file_fingerprint(&game_dir.path().join("Machine Party.pck")).unwrap();
 
         let payload_root = resolve_payload_root().expect("repo payload root");
-        let status = install_suite(game_dir.path(), &payload_root, backup_dir.path(), 16, &[])
+        let status = install_suite(game_dir.path(), &payload_root, backup_dir.path(), 12, &[])
             .expect("install suite");
         assert!(status.installed);
-        assert_eq!(status.max_players, 16);
+        assert_eq!(status.max_players, 12);
 
         // Import an external community mod from folder and verify it appears in external_mods.
         let ext_src = tempfile::tempdir().unwrap();
@@ -718,8 +718,8 @@ mod tests {
         assert!(status.external_mods.is_empty());
 
         // Switch capacity to 12 players and disable one template game.
-        let status = set_max_players(game_dir.path(), 12).unwrap();
-        assert_eq!(status.max_players, 12);
+        let status = set_max_players(game_dir.path(), 10).unwrap();
+        assert_eq!(status.max_players, 10);
         let status = toggle_mod(game_dir.path(), "template-arena", false).unwrap();
         assert_eq!(status.disabled_mods, vec!["template-arena".to_string()]);
 
@@ -773,7 +773,7 @@ mod tests {
         let _ = fs::remove_file(game_dir.path().join("overtime_restore.dat"));
         let _ = fs::remove_dir_all(game_dir.path().join("mods"));
         let payload_root = resolve_payload_root().expect("repo payload root");
-        install_suite(game_dir.path(), &payload_root, backup_dir.path(), 16, &[]).unwrap();
+        install_suite(game_dir.path(), &payload_root, backup_dir.path(), 12, &[]).unwrap();
 
         let mut pck_bytes = fs::read(game_dir.path().join("Machine Party.pck")).unwrap();
         pck_bytes.extend_from_slice(b"EXT_TAMPER");

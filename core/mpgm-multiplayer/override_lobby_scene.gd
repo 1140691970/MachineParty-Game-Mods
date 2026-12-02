@@ -1,21 +1,22 @@
 extends "res://scenes/lobby/scripts/lobby_scene.gd"
 
 ## MPGM Override for lobby_scene.gd
-## Expands `player_order_by_seat` to the configured 2-16P capacity (default 16),
-## preserves all 16 seats in `start_host()`, `player_joined_lobby_rpc()`, and
-## `player_list_updated_rpc()`, ensures 3D lobby seats exist before rendering,
-## and refreshes the seat view whenever peer info finishes arriving.
+## Expands `player_order_by_seat` to the configured 2-12P capacity (default 12),
+## preserves all 12 seats in `start_host()`, `player_joined_lobby_rpc()`, and
+## `player_list_updated_rpc()`, prunes disconnected peers so seats never leak,
+## fixes the autoload `on_server_created` signal leak crash, and ensures 3D lobby
+## seats expand on demand before rendering.
 
 
 func _mpgm_target_seats() -> int:
-	var cap: int = 16
+	var cap: int = 12
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary and meta.has("max_players"):
 			cap = int(meta["max_players"])
 	if NetworkManager != null and "max_player_count" in NetworkManager:
 		cap = maxi(cap, int(NetworkManager.max_player_count))
-	return clampi(cap, 4, 16)
+	return clampi(cap, 4, 12)
 
 
 func _mpgm_build_seat_map(host_id: int = -1) -> Dictionary[int, int]:
@@ -30,7 +31,7 @@ func _mpgm_normalize_seat_map(raw_map: Dictionary) -> Dictionary[int, int]:
 	var target: int = _mpgm_target_seats()
 	for k in raw_map.keys():
 		var ik: int = int(k)
-		if ik >= target and ik < 16:
+		if ik >= target and ik < 12:
 			target = ik + 1
 	var normalized: Dictionary[int, int] = {}
 	for i in range(target):
@@ -50,6 +51,23 @@ func _mpgm_ensure_seat_map() -> void:
 	player_order_by_seat = rebuilt
 
 
+func _mpgm_prune_disconnected_seats(keep_id: int = -1) -> bool:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return false
+	var alive: Dictionary = {1: true}
+	if keep_id > 0:
+		alive[keep_id] = true
+	for peer_id in multiplayer.get_peers():
+		alive[int(peer_id)] = true
+	var changed: bool = false
+	for i in range(player_order_by_seat.size()):
+		var occupant: int = int(player_order_by_seat.get(i, -1))
+		if occupant > 0 and occupant < 2147480000 and not alive.has(occupant):
+			player_order_by_seat[i] = -1
+			changed = true
+	return changed
+
+
 func _mpgm_ensure_seats_ready() -> void:
 	if not Engine.has_meta(&"mpgm_multiplayer"):
 		return
@@ -66,11 +84,23 @@ func _ready() -> void:
 	super()
 
 
+func _exit_tree() -> void:
+	if NetworkManager != null:
+		if NetworkManager.has_signal("on_peer_connected") and NetworkManager.on_peer_connected.is_connected(_mpgm_on_peer_connected):
+			NetworkManager.on_peer_connected.disconnect(_mpgm_on_peer_connected)
+		if NetworkManager.has_signal("on_peer_disconnected") and NetworkManager.on_peer_disconnected.is_connected(_mpgm_on_peer_disconnected):
+			NetworkManager.on_peer_disconnected.disconnect(_mpgm_on_peer_disconnected)
+		if NetworkManager.has_signal("on_server_created") and NetworkManager.on_server_created.is_connected(_mpgm_on_host_server_created):
+			NetworkManager.on_server_created.disconnect(_mpgm_on_host_server_created)
+
+
 func setup_network_signals():
 	super()
-	if NetworkManager != null and NetworkManager.has_signal("on_peer_connected"):
-		if not NetworkManager.on_peer_connected.is_connected(_mpgm_on_peer_connected):
+	if NetworkManager != null:
+		if NetworkManager.has_signal("on_peer_connected") and not NetworkManager.on_peer_connected.is_connected(_mpgm_on_peer_connected):
 			NetworkManager.on_peer_connected.connect(_mpgm_on_peer_connected)
+		if NetworkManager.has_signal("on_peer_disconnected") and not NetworkManager.on_peer_disconnected.is_connected(_mpgm_on_peer_disconnected):
+			NetworkManager.on_peer_disconnected.connect(_mpgm_on_peer_disconnected)
 
 
 func _mpgm_on_peer_connected(_network_id: int) -> void:
@@ -78,21 +108,44 @@ func _mpgm_on_peer_connected(_network_id: int) -> void:
 		update_player_list()
 
 
+func _mpgm_on_peer_disconnected(network_id: int) -> void:
+	if not is_inside_tree():
+		return
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		var changed: bool = false
+		for i in range(player_order_by_seat.size()):
+			if int(player_order_by_seat.get(i, -1)) == network_id:
+				player_order_by_seat[i] = -1
+				changed = true
+		if changed:
+			player_list_updated_rpc.rpc(player_order_by_seat)
+			return
+	update_player_list()
+
+
+func _mpgm_on_host_server_created() -> void:
+	if not is_inside_tree():
+		return
+	player_order_by_seat = _mpgm_build_seat_map(1)
+	if multiplayer != null and multiplayer.has_multiplayer_peer():
+		player_list_updated_rpc.rpc(player_order_by_seat)
+	fade_loading_screen()
+
+
 func start_host():
 	hide_scene_roots()
 
-	NetworkManager.on_server_created.connect(func():
-		player_order_by_seat = _mpgm_build_seat_map(1)
-		player_list_updated_rpc.rpc(player_order_by_seat)
-		fade_loading_screen()
-	)
+	if NetworkManager != null and NetworkManager.has_signal("on_server_created"):
+		if NetworkManager.on_server_created.is_connected(_mpgm_on_host_server_created):
+			NetworkManager.on_server_created.disconnect(_mpgm_on_host_server_created)
+		NetworkManager.on_server_created.connect(_mpgm_on_host_server_created, CONNECT_ONE_SHOT)
 
 	NetworkManager.active_backend_type = NetworkManager.NetworkBackendType.Steam
 	NetworkManager.start_host("steam host")
 
 
 func update_player_list():
-	if not NetworkManager.active_backend:
+	if not is_inside_tree() or NetworkManager == null or not NetworkManager.active_backend:
 		return
 
 	_mpgm_ensure_seat_map()
@@ -102,12 +155,17 @@ func update_player_list():
 	var target: int = player_order_by_seat.size()
 	for i in range(target):
 		ordered.append(int(player_order_by_seat.get(i, -1)))
-	lobby_handler.update_player_list(ordered)
+	if lobby_handler != null and is_instance_valid(lobby_handler):
+		lobby_handler.update_player_list(ordered)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func player_joined_lobby_rpc(_network_id: int):
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
 	_mpgm_ensure_seat_map()
+	_mpgm_prune_disconnected_seats(_network_id)
+
 	var already_seated: bool = false
 	for i in range(player_order_by_seat.size()):
 		if int(player_order_by_seat.get(i, -1)) == _network_id:
@@ -124,11 +182,13 @@ func player_joined_lobby_rpc(_network_id: int):
 
 @rpc("any_peer", "call_local", "reliable")
 func player_list_updated_rpc(_player_order: Dictionary):
+	if not is_inside_tree():
+		return
 	player_order_by_seat = _mpgm_normalize_seat_map(_player_order)
 	update_player_list()
 
-	if not lobby_handler.active:
+	if lobby_handler != null and is_instance_valid(lobby_handler) and not lobby_handler.active:
 		lobby_handler.set_active(true)
 
-	if not multiplayer.is_server():
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		fade_loading_screen()

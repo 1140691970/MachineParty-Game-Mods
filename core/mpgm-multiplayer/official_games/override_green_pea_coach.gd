@@ -1,6 +1,6 @@
 extends "res://minigames/green_pea/components/coach_handler/green_pea_coach.gd"
 
-## Dynamic 4-16P support for GreenPeaCoach (matches Overtime architecture without mutating AnimationLibrary):
+## Dynamic 4-12P support for GreenPeaCoach (matches Overtime architecture without mutating AnimationLibrary):
 ## - Maps extra seats 4..15 to vanilla coach_shoot_position_0..3 via _mpgm_anim_index().
 ## - Keeps decals_by_seat_index padded before calling vanilla gun_shot_visuals().
 ## - Keeps AnimTree toggle intact so both independent coaches play vanilla read/look & shoot animations.

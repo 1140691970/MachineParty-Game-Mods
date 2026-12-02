@@ -51,7 +51,7 @@ var _registries: Dictionary = {}
 var _scene_hooks: Dictionary = {}
 var _node_added_hooks: Array = []
 var _pending_autoloads: Dictionary = {}
-var _log_lines: PackedStringArray = PackedStringArray()
+var _log_initialized: bool = false
 
 
 func _init() -> void:
@@ -399,10 +399,18 @@ func _handle_node_added(node: Node) -> void:
 func note(text: String) -> void:
 	var line := "[MPGM] " + str(text)
 	print(line)
-	_log_lines.append(line)
-	var f := FileAccess.open(LOG_PATH, FileAccess.WRITE)
+	var f: FileAccess = null
+	if not _log_initialized:
+		_log_initialized = true
+		f = FileAccess.open(LOG_PATH, FileAccess.WRITE)
+	else:
+		f = FileAccess.open(LOG_PATH, FileAccess.READ_WRITE)
+		if f != null:
+			f.seek_end()
+		else:
+			f = FileAccess.open(LOG_PATH, FileAccess.WRITE)
 	if f != null:
-		f.store_string("\n".join(_log_lines) + "\n")
+		f.store_line(line)
 		f.close()
 
 

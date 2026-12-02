@@ -1,10 +1,10 @@
 extends "res://minigames/disco_dodge/scrips/disco_dodge.gd"
 
-## Full 4-16P compatibility override for DiscoDodge (立足之本).
+## Full 4-12P compatibility override for DiscoDodge (立足之本).
 ## Fixes:
 ## 1. Clears MultiplayerSpawner.spawn_limit (vanilla disco_dodge.scn hardcodes
 ##    PlayerSpawner.spawn_limit = 5, which blocked players 6-16 from spawning until 5 died).
-## 2. Expands PlayerSpawnPositions across distinct tile centers of the 8x6 (4m) grid for 5-16P
+## 2. Expands PlayerSpawnPositions across distinct tile centers of the 8x6 (4m) grid for 5-12P
 ##    so all 16 players spawn simultaneously without overlapping.
 ## 3. Ensures server ends the round immediately if all players are eliminated (0 active left)
 ##    or once <= 1 survivor remains.
@@ -90,7 +90,7 @@ func _actual_participant_count() -> int:
 		pres = PlayerManager.player_presences.size()
 	if pres <= 0:
 		pres = _configured_max_players()
-	return clampi(pres, 1, 16)
+	return clampi(pres, 1, 12)
 
 
 func _setup_spawns() -> void:
@@ -104,7 +104,7 @@ func _setup_spawns() -> void:
 		return
 
 	var have: int = player_spawn_positions_node.get_child_count()
-	var want: int = clampi(actual, 5, 16)
+	var want: int = clampi(actual, 5, 12)
 	if have >= want:
 		_mpgm_spawns_done = true
 		return

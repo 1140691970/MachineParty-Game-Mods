@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/device/spine_breaker_device.gd"
 
-## MPGM 4-16P SpineBreakerDevice override:
+## MPGM 4-12P SpineBreakerDevice override:
 ## Tracks per-device index, tint, speed baseline, retirement state,
 ## binds attached players to this exact device, and provides a server fuse watchdog.
 

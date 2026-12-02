@@ -7,7 +7,7 @@ const state = {
   gameRoot: localStorage.getItem("mpgm-game-root") || "",
   status: null,
   lastRepairError: null,
-  maxPlayers: 16,
+  maxPlayers: 12,
   disabledSet: new Set(),
   search: "",
   category: "all",
@@ -260,7 +260,7 @@ function renderGames() {
     version: ext.version,
     category: "party",
     minPlayers: 1,
-    maxPlayers: state.maxPlayers || 16,
+    maxPlayers: state.maxPlayers || 12,
     tags: ["community", ext.id],
     name: { "zh-CN": ext.name, "zh-TW": ext.name, en: ext.name },
     summary: { "zh-CN": m.communityTag, "zh-TW": m.communityTag, en: m.communityTag },
@@ -371,7 +371,7 @@ async function refreshGameStatus() {
   }
   try {
     state.status = await bridge.inspectGame(state.gameRoot);
-    state.maxPlayers = state.catalog?.defaultMaxPlayers || 16;
+    state.maxPlayers = state.catalog?.defaultMaxPlayers || 12;
     if (state.status?.installed) {
       state.disabledSet = new Set(state.status.disabledMods || []);
     }
@@ -407,7 +407,7 @@ async function handleSteamRepair() {
 
 async function boot() {
   state.catalog = await bridge.getCatalog();
-  state.maxPlayers = state.catalog.defaultMaxPlayers || 16;
+  state.maxPlayers = state.catalog.defaultMaxPlayers || 12;
   $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.1"}`;
 
   renderStaticText();

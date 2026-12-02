@@ -1,9 +1,9 @@
 extends RefCounted
-## Generic spawn-container & spawn-array top-up helper for up to 16 players.
+## Generic spawn-container & spawn-array top-up helper for up to 12 players.
 ## Skips any minigame that sets `mpgm_owns_spawns = true` or `mp8_owns_spawns = true`.
 
 const MIN_TARGET := 4
-const MAX_TARGET := 16
+const MAX_TARGET := 12
 
 
 static func target_count() -> int:

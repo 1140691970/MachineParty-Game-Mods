@@ -1,8 +1,8 @@
 extends "res://minigames/chisel_gauntlet_multiplayer/scripts/chisel_gauntlet.gd"
 
-## 4-16P compatibility override for ChiselGauntlet (凿刻考验).
+## 4-12P compatibility override for ChiselGauntlet (凿刻考验).
 ## - <= 8P: Preserves Overtime 4-8P layout (R_8, 45 deg ring copy, single shotgun, zero pit/wall scaling).
-## - 9-16P:
+## - 9-12P:
 ##   1. Expands the ring radius to fit 100%-scale consoles seamlessly edge-to-edge
 ##      (R_N = _DESK_FRONT_DIST + _DESK_HALF_W / tan(PI / N)), trims per-quadrant
 ##      side ribbon extensions, expands pit/walls/pallets/signs, and adds 360 deg ring lighting.
@@ -47,13 +47,13 @@ var _mpgm_shotgun_b_vis: Node3D = null
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:

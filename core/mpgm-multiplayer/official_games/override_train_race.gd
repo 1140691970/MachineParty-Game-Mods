@@ -1,6 +1,6 @@
 extends "res://minigames/train_race/scripts/train_race.gd"
 
-## 4-16P compatibility override for TrainRace (隧道险境).
+## 4-12P compatibility override for TrainRace (隧道险境).
 ## Fixes:
 ## 1. Runs _unlock_spawners + _setup_extra_nooks + _expand_spawns BEFORE super._ready() so
 ##    synchronous initialization sees all markers and all nooks.
@@ -24,13 +24,13 @@ var _mpgm_nooks_done: bool = false
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:

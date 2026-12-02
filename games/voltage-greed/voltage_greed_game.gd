@@ -932,7 +932,9 @@ func _process(delta: float) -> void:
 		step_simulation(dt)
 		if not _standalone_mode and multiplayer.has_multiplayer_peer():
 			_sync_accum += dt
-			if _sync_accum >= float(C.SNAPSHOT_INTERVAL):
+			var p_cnt: int = _players.size()
+			var snap_iv: float = float(C.SNAPSHOT_INTERVAL) if p_cnt <= 8 else (0.066 if p_cnt <= 12 else 0.075)
+			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_rpc_state_snapshot.rpc(_build_snapshot())
 	else:

@@ -1,15 +1,15 @@
 extends "res://minigames/junk_platform/scripts/junk_platform.gd"
 
-## 4-16P compatibility override for JunkPlatform (残骸平台), coordinating with mpgm-bots,
+## 4-12P compatibility override for JunkPlatform (残骸平台), coordinating with mpgm-bots,
 ## override_junk_handler.gd, and override_junk_compactor.gd.
 ## Fixes:
 ## 1. Uses actual PlayerManager.player_presences.size() so <=4P/<=8P games keep their intended layout.
-## 2. Scales junk_handler.max_junk (want * 12) & platform_radius so 9-16P platforms reliably fill & collapse.
+## 2. Scales junk_handler.max_junk (want * 12) & platform_radius so 9-12P platforms reliably fill & collapse.
 ## 3. Hides foreground compactor cylinders facing the camera (layers = 0) so camera view is never blocked.
 ## 4. Adds server void-fall watchdog (y < -6.0) so fallen players cannot hang the round.
 ## 5. Rotates each player's camera_base to rad_to_deg(atan2(spawn.x, spawn.z)) (without rotating
 ##    visuals_base or flipping platform visuals/colliders) so every player sees themselves at
-##    bottom-center with matching WASD movement direction and clear camera framing across 2-16P.
+##    bottom-center with matching WASD movement direction and clear camera framing across 2-12P.
 
 var mpgm_owns_spawns: bool = true
 
@@ -22,13 +22,13 @@ var _mpgm_compactors: Array[Node3D] = []
 func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
-		return clampi(pres, 2, 16)
+		return clampi(pres, 2, 12)
 	var cfg: int = 8
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
 			cfg = int(meta.get("max_players", 8))
-	return clampi(cfg, 4, 16)
+	return clampi(cfg, 4, 12)
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -146,7 +146,11 @@ func _expand_platforms() -> void:
 	_update_compactor_visibility_layers(0.0)
 
 	if junk_handler != null:
-		junk_handler.max_junk = maxi(40, want * 12)
+		# Cap active synced RigidBody3D cubes at 96 (combined with faster idle recycling)
+		# so 12P never floods physics or MultiplayerSynchronizer bandwidth.
+		junk_handler.max_junk = clampi(want * 8, 40, 96)
+		if "mpgm_stuck_recycle_time" in junk_handler and want > 8:
+			junk_handler.mpgm_stuck_recycle_time = 12.0
 		junk_handler.platform_radius = 5.0 * plat_scale
 
 	var extra_r: float = maxf(0.0, radius - 18.385)

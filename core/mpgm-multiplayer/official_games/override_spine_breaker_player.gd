@@ -1,6 +1,6 @@
 extends "res://minigames/spine_breaker/components/player/scripts/spine_breaker_player.gd"
 
-## MPGM 4-16P SpineBreakerPlayer override:
+## MPGM 4-12P SpineBreakerPlayer override:
 ## Binds to the exact attached device (2/3-device safe), bypasses other players/devices
 ## on throw wall_raycast, and routes break_spine/throw RPCs to the bound device.
 

@@ -1,12 +1,12 @@
 extends "res://minigames/intermission_new/components/intermission_score_screen.gd"
 
 ## MPGM Override for intermission_score_screen.gd
-## Pre-allocates up to 16 3D scoreboard slots and lays them out dynamically by actual match player count:
+## Pre-allocates up to 12 3D scoreboard slots and lays them out dynamically by actual match player count:
 ##   - <= 4P: Preserves vanilla 1-column positions and full scale.
-##   - 5–8P / 9–10P / 11–12P / 13–16P: Crisp 2-column layout with proportional scaling,
+##   - 5–8P / 9–10P / 11–12P: Crisp 2-column layout with proportional scaling,
 ##     re-resolving all duplicated Label3D references so every player displays cleanly!
 
-const MAX_SCORE_SLOTS := 16
+const MAX_SCORE_SLOTS := 12
 
 var mpgm_rank_y_positions: Array[float] = [0.84, 0.325, -0.19, -0.705]
 var mpgm_rank_x_positions: Array[float] = []
@@ -117,9 +117,7 @@ func _mpgm_layout_bucket_for(active_count: int) -> int:
 		return 8
 	if active_count <= 10:
 		return 10
-	if active_count <= 12:
-		return 12
-	return 16
+	return 12
 
 
 func _mpgm_apply_layout(active_count: int) -> void:
@@ -240,6 +238,8 @@ func reset_user_containers(
 	_total_score_by_network_id: Dictionary[int, int],
 	_game_score_by_network_id: Dictionary[int, int]
 ):
+	if user_container_array.size() < MAX_SCORE_SLOTS:
+		_mpgm_extend_scoreboard()
 	_mpgm_apply_layout(_mpgm_active_player_count(_total_score_by_network_id.size()))
 	for i in range(user_container_array.size()):
 		var user_container = user_container_array[i]

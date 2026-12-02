@@ -1,6 +1,6 @@
 extends "res://minigames/smoke_break/components/player/scripts/smoke_break_player_anim_handler.gd"
 
-## 4-16P SmokeBreakPlayer_Anim override:
+## 4-12P SmokeBreakPlayer_Anim override:
 ## 1. Synchronizes inhale / exhale / trolley FOV bounds with manager.mpgm_base_fov in >8P mode so
 ##    puffing or trolley zoom never crops the raised wall countdown timer.
 ## 2. Resolves fallback death and finish animations from player metadata when seat >= 4.

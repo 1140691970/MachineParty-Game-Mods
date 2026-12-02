@@ -1,7 +1,7 @@
 extends "res://minigames/chisel_gauntlet_multiplayer/components/player/scripts/chisel_gauntlet_player.gd"
 
-## 4-16P ChiselGauntletPlayer override:
-## 1. Supports zz_mpgm_set_radial_offset_rpc(delta_r) for 9-16P ring expansion at 100% scale.
+## 4-12P ChiselGauntletPlayer override:
+## 1. Supports zz_mpgm_set_radial_offset_rpc(delta_r) for 9-12P ring expansion at 100% scale.
 ## 2. Smoothly aims non-90-deg seats toward the nearest jumbotron screen during Memorize phase.
 ## 3. Hides other players' third-person visuals ONLY on the local client's own view during Memorize
 ##    so bots/remote peers never toggle the local player's visuals_third_person back ON (which

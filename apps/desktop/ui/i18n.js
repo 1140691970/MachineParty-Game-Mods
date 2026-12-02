@@ -2,7 +2,7 @@ export const MESSAGES = {
   "zh-CN": {
     brandSub: "机械狂欢游戏模组中心",
     heroTitle: "机械狂欢游戏模组中心",
-    heroDesc: "完全独立的游戏模组套件：内置16人联机扩容、房间人机与面向海量小游戏的懒加载中心。",
+    heroDesc: "完全独立的游戏模组套件：内置12人联机扩容、房间人机与面向海量小游戏的懒加载中心。",
     pathLabel: "游戏路径",
     noGameFound: "未检测到 Steam 游戏目录，请点击“手动选择”",
     detect: "自动检测",
@@ -81,7 +81,7 @@ export const MESSAGES = {
   "zh-TW": {
     brandSub: "機械狂歡遊戲模組中心",
     heroTitle: "機械狂歡遊戲模組中心",
-    heroDesc: "完全獨立的遊戲模組套件：內建16人連線擴容、房間機器人與面向海量小遊戲的懶載入中心。",
+    heroDesc: "完全獨立的遊戲模組套件：內建12人連線擴容、房間機器人與面向海量小遊戲的懶載入中心。",
     pathLabel: "遊戲路徑",
     noGameFound: "未偵測到 Steam 遊戲目錄，請點擊「手動選擇」",
     detect: "自動偵測",
@@ -160,7 +160,7 @@ export const MESSAGES = {
   en: {
     brandSub: "MachineParty Game Mods Hub",
     heroTitle: "MachineParty Game Mods",
-    heroDesc: "Standalone game mod suite with built-in 16P multiplayer capacity, lobby bots, and a lazy-loading hub built for 1,000+ games.",
+    heroDesc: "Standalone game mod suite with built-in 12P multiplayer capacity, lobby bots, and a lazy-loading hub built for 1,000+ games.",
     pathLabel: "Game Path",
     noGameFound: "Steam copy not found — click Browse to select manually",
     detect: "Auto Detect",

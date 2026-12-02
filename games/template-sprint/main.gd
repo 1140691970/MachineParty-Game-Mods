@@ -29,9 +29,9 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"极简模板小游戏：使用 [WASD / 方向键] 向前冲刺，率先冲过终点线获得高分！支持 2–16 人与内置人机。",
-		"極簡範本小遊戲：使用 [WASD / 方向鍵] 向前衝刺，率先衝過終點線獲得高分！支援 2–16 人與內建機器人。",
-		"Minimal template minigame: Move with [WASD / Arrows] to reach the finish line first! Scales for 2-16 players and bots."
+		"极简模板小游戏：使用 [WASD / 方向键] 向前冲刺，率先冲过终点线获得高分！支持 2–12 人与内置人机。",
+		"極簡範本小遊戲：使用 [WASD / 方向鍵] 向前衝刺，率先衝過終點線獲得高分！支援 2–12 人與內建機器人。",
+		"Minimal template minigame: Move with [WASD / Arrows] to reach the finish line first! Scales for 2-12 players and bots."
 	)
 
 
@@ -111,7 +111,7 @@ func _register_into_hub(loader) -> void:
 		"category": "race",
 		"tags": ["template", "race", "8p", "12p"],
 		"min_players": 1,
-		"max_players": 16,
+		"max_players": 12,
 		"default_rounds": DEFAULT_ROUNDS,
 		"display_name": Callable(self, "_display_name"),
 		"brief_content": Callable(self, "_brief_content"),
