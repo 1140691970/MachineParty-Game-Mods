@@ -543,7 +543,12 @@ func check_game_end(from_disconnect: bool = false):
 	for network_id in active_players.keys():
 		player_scores[network_id] = dead_players.size() + 1
 	player_scores_finalized.emit(player_scores)
-	await get_tree().create_timer(2.0).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(2.0).timeout
+	if not is_inside_tree():
+		return
 	set_minigame_sfx_linear_volume_rpc.rpc(0.0)
 	state_machine.transition_to_rpc.rpc(&"Finished")
 

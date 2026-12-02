@@ -423,10 +423,13 @@ func _schedule_target_retry(d) -> void:
 	var id: int = d.get_instance_id()
 	if _mpgm_retrying.has(id):
 		return
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
 	_mpgm_retrying[id] = true
-	await get_tree().create_timer(1.0).timeout
+	await tree.create_timer(1.0).timeout
 	_mpgm_retrying.erase(id)
-	if finished or active_players.size() <= 1 or not is_instance_valid(d):
+	if not is_inside_tree() or finished or active_players.size() <= 1 or not is_instance_valid(d):
 		return
 	if "mpgm_retired" in d and d.mpgm_retired:
 		return
@@ -472,9 +475,12 @@ func _on_device_requested_target_dev(d = null) -> void:
 		return
 	if multiplayer.is_server():
 		target_dev.laugh_rpc.rpc()
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
 	var wait := _wait_for_device(target_dev)
-	await get_tree().create_timer(wait).timeout
-	if finished or active_players.size() <= 1 or not is_instance_valid(target_dev):
+	await tree.create_timer(wait).timeout
+	if not is_inside_tree() or finished or active_players.size() <= 1 or not is_instance_valid(target_dev):
 		return
 	if "mpgm_retired" in target_dev and target_dev.mpgm_retired:
 		return
@@ -518,8 +524,11 @@ func mpgm_claim_retire(victim = null) -> bool:
 
 func player_disconnected(_network_id: int):
 	remove_player_rpc.rpc(_network_id)
-	await get_tree().create_timer(1.0).timeout
-	if not is_all_player_loaded:
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0).timeout
+	if not is_inside_tree() or not is_all_player_loaded:
 		return
 	check_game_end()
 
@@ -538,7 +547,12 @@ func check_game_end():
 		player_scores[network_id] = dead_players.size()
 		break
 	player_scores_finalized.emit(player_scores)
-	await get_tree().create_timer(2.0).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(2.0).timeout
+	if not is_inside_tree():
+		return
 	set_minigame_sfx_linear_volume_rpc.rpc(0.0)
 	state_machine.transition_to_rpc.rpc(&"Finished")
 

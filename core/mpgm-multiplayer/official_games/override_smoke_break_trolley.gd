@@ -248,13 +248,18 @@ func _mpgm_sweep_lane(
 			if not is_inside_tree() or _mpgm_elim_gen != gen:
 				break
 
+		var tree: SceneTree = get_tree()
+		if tree == null or not is_inside_tree():
+			break
 		if elim_set.has(seat) and not sync_state["shot"].has(seat):
 			sync_state["shot"][seat] = true
 			var target_p = seat_to_player.get(seat, null)
 			_mpgm_fire_at_player(is_b, seat, target_p)
-			await get_tree().create_timer(0.55, false).timeout
+			await tree.create_timer(0.55, false).timeout
 		else:
-			await get_tree().create_timer(0.20, false).timeout
+			await tree.create_timer(0.20, false).timeout
+		if not is_inside_tree() or _mpgm_elim_gen != gen:
+			break
 
 	sync_state["done"] += 1
 	if sync_state["done"] >= 2:

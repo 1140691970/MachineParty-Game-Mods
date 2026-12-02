@@ -30,8 +30,11 @@ func _mpgm_visual_rotation(seat: int) -> float:
 
 
 func setup_clientside_visuals(_seat_counter: int):
-	await get_tree().create_timer(1.0, false).timeout
-	if not is_instance_valid(game_instance):
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0, false).timeout
+	if not is_inside_tree() or not is_instance_valid(game_instance):
 		return
 	var n: int = _mpgm_seats()
 	game_instance.clientside_visuals_parent.rotation_degrees = Vector3(

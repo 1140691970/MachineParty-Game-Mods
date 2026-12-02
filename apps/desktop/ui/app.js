@@ -212,7 +212,7 @@ function renderCoreModules() {
     `;
     const checkbox = card.querySelector("input[type=checkbox]");
     if (checkbox) {
-      checkbox.addEventListener("change", () => handleToggle(mod.id, checkbox.checked));
+      checkbox.addEventListener("change", () => handleToggle(mod.id, checkbox.checked, checkbox));
     }
     bindAuthorLink(card, mod.authorUrl);
     grid.appendChild(card);
@@ -293,7 +293,7 @@ function renderGames() {
     const summaryText = pickLoc(g.summary, state.lang);
     const controlsText = g.isExternal ? g.id : m.controlsPrefix + pickLoc(g.controls, state.lang);
     const coverHtml = g.cover
-      ? `<img class="game-cover" src="${escapeHtml(g.cover)}" alt="${escapeHtml(titleText)}" loading="lazy" />`
+      ? `<img class="game-cover" src="${escapeHtml(g.cover)}" alt="${escapeHtml(titleText)}" loading="lazy" decoding="async" />`
       : `<div class="game-cover-fallback"><span>${escapeHtml(titleText)}</span></div>`;
     const authorHtml = renderAuthorRow(g, m);
 
@@ -329,7 +329,7 @@ function renderGames() {
       </div>
     `;
     const checkbox = card.querySelector("input[type=checkbox]");
-    checkbox.addEventListener("change", () => handleToggle(g.id, checkbox.checked));
+    checkbox.addEventListener("change", () => handleToggle(g.id, checkbox.checked, checkbox));
     bindAuthorLink(card, g.authorUrl);
     const rmBtn = card.querySelector(".js-remove");
     if (rmBtn) {
@@ -349,11 +349,19 @@ function renderGames() {
   }
 }
 
-async function handleToggle(modId, enabled) {
+async function handleToggle(modId, enabled, checkboxEl = null) {
   if (enabled) state.disabledSet.delete(modId);
   else state.disabledSet.add(modId);
-  renderCoreModules();
-  renderGames();
+  if (checkboxEl) {
+    const labelSpan = checkboxEl.nextElementSibling;
+    if (labelSpan) {
+      const m = t();
+      labelSpan.textContent = enabled ? m.enabled : m.disabled;
+    }
+  } else {
+    renderCoreModules();
+    renderGames();
+  }
   if (state.status?.installed && state.gameRoot) {
     try {
       state.status = await bridge.toggleModEnabled(state.gameRoot, modId, enabled);
@@ -396,12 +404,36 @@ async function autoDetectGame() {
 }
 
 async function handleSteamRepair() {
+  if (state.busy) return;
   clearBanner();
+  state.busy = true;
+  renderStatus();
   try {
-    await bridge.repairGameViaSteam(state.gameRoot || "");
-    showBanner("info", t().steamRepairLaunched);
+    const res = await bridge.repairGameViaSteam(state.gameRoot || "");
+    if (res && res.status) {
+      state.status = res.status;
+      if (state.status.installed) {
+        state.disabledSet = new Set(state.status.disabledMods || []);
+      } else {
+        state.disabledSet.clear();
+      }
+    }
+    const stillNeedsRepair = Boolean(
+      state.status?.needsSteamRepair || state.status?.otherModsDetected
+    );
+    if (!res?.steamLaunched && !stillNeedsRepair) {
+      state.lastRepairError = null;
+      showBanner("success", t().repairCleanedSuccess);
+    } else {
+      showBanner("info", t().steamRepairLaunched);
+    }
   } catch (e) {
     showBanner("error", translateError(e));
+  } finally {
+    state.busy = false;
+    renderCoreModules();
+    renderGames();
+    renderStatus();
   }
 }
 
@@ -427,9 +459,14 @@ async function boot() {
     });
   });
 
+  let searchTimer = null;
   $("gameSearch").addEventListener("input", (e) => {
     state.search = e.target.value;
-    renderGames();
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => {
+      searchTimer = null;
+      renderGames();
+    }, 120);
   });
 
   $("btnDetect").addEventListener("click", autoDetectGame);

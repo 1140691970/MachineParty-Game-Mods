@@ -104,8 +104,80 @@ class BaseSpatialBrain:
 
 
 class ExplodingCollarBrain extends BaseSpatialBrain:
+	const MODE_SWEEP := 0   # 扫雷后再走：短停探测周围警报再绕行推进
+	const MODE_FOLLOW := 1  # 跟着真人走：沿前方真人走过的安全路线跟进
+	const MODE_BLIND := 2   # 瞎走：凭感觉乱冲，容易踩雷
+
 	var _finish_pos: Vector3 = Vector3.ZERO
 	var _has_finish: bool = false
+	var _mode: int = MODE_SWEEP
+	var _mode_timer: float = 0.0
+	var _sweep_pause_t: float = 0.0
+	var _sweep_walk_dist: float = 0.0
+	var _last_pos: Vector3 = Vector3.ZERO
+	var _has_last_pos: bool = false
+	var _blind_bias: float = 0.0
+	var _blind_bias_t: float = 0.0
+	var _known_mines: Array[Dictionary] = [] # [{pos: Vector3, ttl: float}]
+
+	func _pick_mode(has_human_ahead: bool) -> int:
+		var skill: float = float(profile.get("skill", 0.5))
+		# Difficulty-tiered human-like strategy weights:
+		# Easy (~0.20):     ~55% blind, ~30% follow human, ~15% sweep
+		# Normal (~0.50):   ~20% blind, ~35% follow human, ~45% sweep
+		# Hard (~0.80):     ~5%  blind, ~30% follow human, ~65% sweep
+		# Nightmare (~0.96): 0%  blind, ~20% follow human, ~80% sweep
+		var blind_p: float = clampf(lerpf(0.65, -0.05, skill * 1.15), 0.0, 0.65)
+		var follow_p: float = lerpf(0.32, 0.20, skill) if has_human_ahead else 0.0
+		var r: float = randf()
+		if r < blind_p:
+			return MODE_BLIND
+		if r < blind_p + follow_p:
+			return MODE_FOLLOW
+		return MODE_SWEEP
+
+	func _find_human_leader(actor: Node3D, game: Node, fwd: Vector3) -> Node3D:
+		var players_dict = game.get("active_players")
+		if not (players_dict is Dictionary):
+			return null
+		var pos := actor.global_position
+		var best: Node3D = null
+		var best_score: float = INF
+		for pid_key in (players_dict as Dictionary).keys():
+			var pid: int = int(pid_key)
+			if pid >= 2147480000:
+				continue
+			var other = (players_dict as Dictionary)[pid_key]
+			if other == actor or not (other is Node3D) or not is_instance_valid(other):
+				continue
+			if "active" in other and not bool(other.get("active")):
+				continue
+			var opos := (other as Node3D).global_position
+			var rel := _xz(opos - pos)
+			var ahead: float = rel.dot(fwd)
+			if ahead < 0.8 or ahead > 14.0:
+				continue
+			var lateral: float = absf(rel.cross(fwd).y)
+			var sc: float = ahead + lateral * 1.25
+			if sc < best_score:
+				best_score = sc
+				best = other as Node3D
+		return best
+
+	func _remember_mine(mpos: Vector3) -> void:
+		for entry in _known_mines:
+			if (entry["pos"] as Vector3).distance_squared_to(mpos) < 0.36:
+				entry["ttl"] = 10.0
+				return
+		_known_mines.append({"pos": mpos, "ttl": 10.0})
+
+	func _decay_known_mines(delta: float) -> void:
+		for i in range(_known_mines.size() - 1, -1, -1):
+			var ttl: float = float(_known_mines[i]["ttl"]) - delta
+			if ttl <= 0.0:
+				_known_mines.remove_at(i)
+			else:
+				_known_mines[i]["ttl"] = ttl
 
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -127,38 +199,108 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 				_finish_pos = pos + Vector3(0.0, 0.0, 80.0)
 				_has_finish = true
 
+		if _has_last_pos:
+			_sweep_walk_dist += _xz(pos - _last_pos).length()
+		_last_pos = pos
+		_has_last_pos = true
+
+		_decay_known_mines(delta)
+
 		var fwd := _safe_dir(_finish_pos - pos)
 		if fwd == Vector3.ZERO:
 			fwd = Vector3(0.0, 0.0, 1.0)
+		var right := Vector3(-fwd.z, 0.0, fwd.x)
+		var skill: float = float(profile.get("skill", 0.5))
 
-		var steer := fwd * 1.35
-		var awareness: float = float(profile.get("awareness_radius", 10.0))
-		var look_r: float = clampf(awareness * 0.45, 2.5, 7.5)
+		var leader: Node3D = _find_human_leader(actor, game, fwd)
 
-		# Avoid active/pinging mines within look_r
+		_mode_timer -= delta
+		if _mode_timer <= 0.0:
+			_mode = _pick_mode(leader != null)
+			_mode_timer = randf_range(3.5, 6.8)
+			_sweep_walk_dist = 0.0
+			_sweep_pause_t = 0.0
+		elif _mode == MODE_FOLLOW and leader == null:
+			_mode = MODE_SWEEP if skill >= 0.4 else MODE_BLIND
+			_mode_timer = randf_range(2.5, 4.5)
+
+		# Harvester urgency: if harvester is close behind, never pause to sweep
+		var harvester_urgent := false
+		var harv = game.get("harvester")
+		if harv is Node3D and is_instance_valid(harv):
+			var hd := _xz(pos - (harv as Node3D).global_position).length()
+			if hd < 8.5:
+				harvester_urgent = true
+				_sweep_pause_t = 0.0
+
+		# Scan mines ONLY for actively pinging/triggered mines (no omniscient wallhack).
+		# In MODE_SWEEP during a probe pause, bots can also sense a mine right in front of them
+		# (simulating carefully listening to the collar beep before stepping).
 		var mines_parent = game.get("mines_node_parent")
+		var active_avoid_r: float = lerpf(2.2, 4.6, skill)
+		var probe_sense_r: float = lerpf(1.8, 3.8, skill) if (_mode == MODE_SWEEP and _sweep_pause_t > 0.0) else 0.0
 		if mines_parent is Node and is_instance_valid(mines_parent):
 			for m in (mines_parent as Node).get_children():
 				if not (m is Node3D) or not is_instance_valid(m):
 					continue
 				var mpos := (m as Node3D).global_position
-				var diff := _xz(pos - mpos)
-				var d := diff.length()
-				if d > look_r:
+				var d := _xz(pos - mpos).length()
+				if d > maxf(active_avoid_r, probe_sense_r):
 					continue
 				var pinging: bool = ("pinging" in m and bool(m.get("pinging"))) or ("in_explosion_area" in m and bool(m.get("in_explosion_area")))
-				var danger_w: float = 3.2 if pinging else 1.4
-				if d < 0.05:
-					steer += Vector3(1.0 if (_bot_num % 2 == 0) else -1.0, 0.0, 0.5) * danger_w
-				else:
-					steer += (diff / d) * (danger_w * (1.0 - d / look_r))
+				if pinging and _mode != MODE_BLIND:
+					_remember_mine(mpos)
+				elif pinging and _mode == MODE_BLIND and randf() < skill * 0.25:
+					_remember_mine(mpos)
+				elif probe_sense_r > 0.0 and d <= probe_sense_r and randf() < lerpf(0.45, 0.92, skill):
+					_remember_mine(mpos)
 
-		# Urgency boost if harvester is close behind
-		var harv = game.get("harvester")
-		if harv is Node3D and is_instance_valid(harv):
-			var hd := _xz(pos - (harv as Node3D).global_position).length()
-			if hd < 9.0:
-				steer += fwd * 1.2
+		# MODE_SWEEP: walk a short stride, then pause briefly to sweep/listen before advancing
+		if _mode == MODE_SWEEP and not harvester_urgent:
+			if _sweep_pause_t > 0.0:
+				_sweep_pause_t -= delta
+				_desired_move = Vector3.ZERO
+				apply_inputs(actor)
+				return
+			var stride_limit: float = lerpf(2.8, 1.75, skill)
+			if _sweep_walk_dist >= stride_limit:
+				_sweep_walk_dist = 0.0
+				_sweep_pause_t = randf_range(lerpf(0.20, 0.42, skill), lerpf(0.35, 0.72, skill))
+				_desired_move = Vector3.ZERO
+				apply_inputs(actor)
+				return
+
+		var steer := fwd * 1.35
+
+		if _mode == MODE_FOLLOW and leader != null:
+			var target_pt := leader.global_position - fwd * 1.8
+			var to_leader := _xz(target_pt - pos)
+			if to_leader.length() > 0.6:
+				steer = _safe_dir(to_leader) * 1.55
+			else:
+				steer = fwd * 0.85
+		elif _mode == MODE_BLIND:
+			_blind_bias_t -= delta
+			if _blind_bias_t <= 0.0:
+				_blind_bias = randf_range(-0.75, 0.75)
+				_blind_bias_t = randf_range(0.7, 1.8)
+			steer = (fwd * 1.35 + right * _blind_bias)
+
+		# Avoid only KNOWN (pinged / swept) mines — never unrevealed mines!
+		var avoid_scale: float = 0.35 if _mode == MODE_BLIND else lerpf(1.4, 3.2, skill)
+		for entry in _known_mines:
+			var mpos: Vector3 = entry["pos"] as Vector3
+			var diff := _xz(pos - mpos)
+			var d := diff.length()
+			if d > active_avoid_r:
+				continue
+			if d < 0.05:
+				steer += right * (1.0 if (_bot_num % 2 == 0) else -1.0) * avoid_scale
+			else:
+				steer += (diff / d) * (avoid_scale * (1.0 - d / active_avoid_r))
+
+		if harvester_urgent:
+			steer += fwd * 1.4
 
 		# Soft player separation to reduce clump-stalling
 		var players_dict = game.get("active_players")
@@ -168,12 +310,8 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 					continue
 				var sep := _xz(pos - (other as Node3D).global_position)
 				var sd := sep.length()
-				if sd > 0.01 and sd < 1.1:
-					steer += (sep / sd) * 0.65
-
-		# Low skill adds minor weave imperfection
-		if randf() < float(profile.get("mistake_rate", 0.1)) * delta * 3.0:
-			steer = steer.rotated(Vector3.UP, randf_range(-0.4, 0.4))
+				if sd > 0.01 and sd < 1.05:
+					steer += (sep / sd) * 0.6
 
 		var move_dir := _safe_dir(steer)
 		move_dir = _apply_watchdog(actor, move_dir, delta, false)
@@ -404,6 +542,8 @@ class DiscoDodgeBrain extends BaseSpatialBrain:
 
 
 class DvdRoombaBrain extends BaseSpatialBrain:
+	var _hesitate_t: float = 0.0
+
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
 			return
@@ -419,9 +559,18 @@ class DvdRoombaBrain extends BaseSpatialBrain:
 			_apply_watchdog(actor, Vector3.ZERO, delta, true)
 			return
 
+		var sk: float = float(profile.get("skill", 0.55))
+		var mr: float = float(profile.get("mistake_rate", 0.12))
+		if _hesitate_t > 0.0:
+			_hesitate_t -= delta
+		elif mr > 0.03 and randf() < mr * delta * 0.9:
+			_hesitate_t = lerpf(0.32, 0.10, sk)
+
 		var pos := actor.global_position
 		var lookahead: float = float(profile.get("lookahead_sec", 0.6))
 		var awareness: float = float(profile.get("awareness_radius", 10.0))
+		var danger_r: float = lerpf(2.9, 4.0, sk)
+		var dodge_gain: float = lerpf(1.75, 2.75, sk) * (0.45 if _hesitate_t > 0.0 else 1.0)
 		var steer := Vector3.ZERO
 		var threat_max := 0.0
 
@@ -448,8 +597,7 @@ class DvdRoombaBrain extends BaseSpatialBrain:
 					closest_pt = rpos + rdir * t_proj
 				var away := _xz(pos - closest_pt)
 				var perp_dist := away.length()
-				var danger_r := 3.6
-				if perp_dist < danger_r or dist < 3.2:
+				if perp_dist < danger_r or dist < lerpf(2.6, 3.4, sk):
 					var w: float = (danger_r - minf(perp_dist, dist)) / danger_r + 0.35
 					threat_max = maxf(threat_max, w)
 					var escape := _safe_dir(away)
@@ -457,7 +605,7 @@ class DvdRoombaBrain extends BaseSpatialBrain:
 						escape = Vector3(-rdir.z, 0.0, rdir.x)
 					elif escape == Vector3.ZERO:
 						escape = Vector3(1.0, 0.0, 0.0)
-					steer += escape * (w * 2.4)
+					steer += escape * (w * dodge_gain)
 
 		# Stay away from arena walls/corners (soft centering force)
 		var center_pull := _xz(Vector3.ZERO - pos)
@@ -497,6 +645,9 @@ class TrainRaceBrain extends BaseSpatialBrain:
 		var pos := actor.global_position
 		var best: Node3D = null
 		var best_score := INF
+		var sk: float = float(profile.get("skill", 0.55))
+		var mr: float = float(profile.get("mistake_rate", 0.12))
+		var occ_weight: float = lerpf(1.8, 7.5, sk)
 		for nk in (nooks as Array):
 			if not (nk is Node3D) or not is_instance_valid(nk):
 				continue
@@ -504,8 +655,8 @@ class TrainRaceBrain extends BaseSpatialBrain:
 				continue
 			var npos := (nk as Node3D).global_position
 			var d := _xz(pos - npos).length()
-			var occ_pen := 6.0 if ("player_in_nook" in nk and bool(nk.get("player_in_nook"))) else 0.0
-			var sc := d + occ_pen
+			var occ_pen := occ_weight if ("player_in_nook" in nk and bool(nk.get("player_in_nook"))) else 0.0
+			var sc := d + occ_pen + randf() * mr * 3.0
 			if sc < best_score:
 				best_score = sc
 				best = nk as Node3D
@@ -534,7 +685,7 @@ class TrainRaceBrain extends BaseSpatialBrain:
 		var need_shelter: bool = nooks_open or train_active
 
 		if need_shelter and not _prev_shelter_open:
-			_shelter_react_cd = float(profile.get("reaction_delay", 0.25))
+			_shelter_react_cd = float(profile.get("reaction_delay", 0.25)) * randf_range(0.85, 1.25)
 			_target_nook = null
 		_prev_shelter_open = need_shelter
 		if _shelter_react_cd > 0.0:

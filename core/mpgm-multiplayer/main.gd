@@ -28,6 +28,7 @@ const MULTIPLAYER_OVERRIDES := {
 	"res://minigames/shared/states/round_state.gd": "official_games/override_round_state.gd",
 	"res://minigames/shared/states/player_marker_state.gd": "official_games/override_player_marker_state.gd",
 	"res://minigames/exploding_collar_race/scripts/exploding_collar_race.gd": "official_games/override_exploding_collar_race.gd",
+	"res://minigames/exploding_collar_race/components/player/scripts/exploding_collar_race_player.gd": "official_games/override_exploding_collar_race_player.gd",
 	"res://minigames/disco_dodge/scrips/disco_dodge.gd": "official_games/override_disco_dodge.gd",
 	"res://minigames/disco_dodge/components/player/scripts/disco_dodge_player.gd": "official_games/override_disco_dodge_player.gd",
 	"res://minigames/dvd_roomba/scripts/dvd_roomba.gd": "official_games/override_dvd_roomba.gd",

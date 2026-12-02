@@ -29,7 +29,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 
 - **Clean-room standalone loader**: Ships an embedded Godot `GDPC v3` non-destructive loader (`mpgm_bootstrap.gd` + `pck_loader.rs`) with process checks, file-fingerprint backups, and one-click Steam restore.
 - **Bidirectional `mpm-core` compatibility**: Integrates official MIT-licensed [`JamesGZM/mpm-core`](https://github.com/JamesGZM/mpm-core) (`v0.2.0`) and `sdk/mpm-core/` validation tooling with a SHA-256 package lock (`catalog/mpm-core-lock.json`), enabling seamless cross-compatibility with third-party `mpm-core` minigames.
-- **Default 12-player adaptive capacity (`mpgm-multiplayer`)**: Supports up to **12 players** by default without cluttering lobby UI switches, adapting 8-player scene layouts under MIT from `MachineParty-Overtime` and extending in-game logic for 2–4P, 5–8P, and 9–16P sessions across official minigames.
+- **Default 12-player adaptive capacity (`mpgm-multiplayer`)**: Supports up to **12 players** by default without cluttering lobby UI switches, adapting 8-player scene layouts under MIT from `MachineParty-Overtime` and extending in-game logic for 2–4P, 5–8P, and 9–12P sessions across official minigames.
 - **Multi-difficulty lobby bots (`mpgm-bots`)**: Spawn, auto-fill, or clear ready bots in 2–12P lobbies with four difficulty tiers (`Easy / Normal / Hard / Nightmare`), per-bot difficulty toggling, and anti-stuck watchdogs.
 - **Arcade Foundry desktop manager**: Built with Rust + Tauri 2 + native ES modules, featuring trilingual UI (`zh-CN` / `zh-TW` / `en`), minigame cover gallery with show/hide toggle, allowlisted author repository links, external `.zip` mod import/removal, and one-click Steam launch.
 

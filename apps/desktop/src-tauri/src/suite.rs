@@ -119,6 +119,15 @@ pub struct SuiteStatus {
     pub repair_reason: Option<String>,
 }
 
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RepairResult {
+    pub status: SuiteStatus,
+    pub removed_items: Vec<String>,
+    pub restored_from_backup: bool,
+    pub steam_launched: bool,
+}
+
 pub fn load_catalog() -> Result<GameCatalog, String> {
     serde_json::from_str(EMBEDDED_CATALOG).map_err(|_| "catalogInvalid".to_string())
 }
@@ -674,6 +683,129 @@ pub fn remove_external_mod(game_root: &Path, mod_id: &str) -> Result<SuiteStatus
     state.imported.retain(|id| id != mod_id);
     let _ = write_state(&mods_dir, &state);
     inspect_status(game_root)
+}
+
+fn clean_other_mod_dirs(
+    mods_dir: &Path,
+    catalog: &GameCatalog,
+    state: &ModStateFile,
+) -> Result<Vec<String>, String> {
+    if !mods_dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut allowed: BTreeSet<&str> = BTreeSet::new();
+    for c in &catalog.core_modules {
+        allowed.insert(c.id.as_str());
+    }
+    for g in &catalog.games {
+        allowed.insert(g.id.as_str());
+    }
+    for imp in &state.imported {
+        allowed.insert(imp.as_str());
+    }
+
+    let mut removed = Vec::new();
+    let entries = fs::read_dir(mods_dir).map_err(|_| "fileReadError".to_string())?;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().to_string();
+        if name.starts_with('.') {
+            continue;
+        }
+        if path.is_dir() {
+            if allowed.contains(name.as_str()) {
+                continue;
+            }
+            let mut is_allowed_by_id = false;
+            let mod_json_path = path.join("mod.json");
+            if let Ok(raw) = fs::read_to_string(&mod_json_path)
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+                && let Some(id) = val.get("id").and_then(|v| v.as_str()).map(str::trim)
+                && allowed.contains(id)
+            {
+                is_allowed_by_id = true;
+            }
+            if is_allowed_by_id {
+                continue;
+            }
+            fs::remove_dir_all(&path).map_err(|_| "fileWriteError".to_string())?;
+            removed.push(format!("mods/{name}"));
+        } else if path.is_file() {
+            let lower = name.to_ascii_lowercase();
+            if lower.ends_with(".pck") || lower.ends_with(".zip") || lower.ends_with(".gd") {
+                fs::remove_file(&path).map_err(|_| "fileWriteError".to_string())?;
+                removed.push(format!("mods/{name}"));
+            }
+        }
+    }
+
+    if fs::read_dir(mods_dir)
+        .map(|mut it| it.next().is_none())
+        .unwrap_or(false)
+    {
+        let _ = fs::remove_dir(mods_dir);
+    }
+    Ok(removed)
+}
+
+/// Cleans all third-party mod sidecars and unmanaged folders in `mods/`, restores from a verified
+/// clean vanilla backup when available, and launches Steam file verification only if `Machine Party.pck`
+/// still requires vanilla restoration.
+pub fn repair_conflicts(
+    game_root: &Path,
+    backup_dir: &Path,
+    allow_steam_launch: bool,
+) -> Result<RepairResult, String> {
+    let pck_dir = game::resolve_pck_dir(game_root).ok_or_else(|| "invalidGame".to_string())?;
+    if game::is_game_running(&pck_dir)? {
+        return Err("gameRunning".into());
+    }
+
+    let catalog = load_catalog()?;
+    let mods_dir = pck_dir.join("mods");
+    let state = read_state(&mods_dir);
+
+    let mut removed_items = pck_loader::remove_external_sidecars(&pck_dir)?;
+    removed_items.extend(clean_other_mod_dirs(&mods_dir, &catalog, &state)?);
+
+    let mut restored_from_backup = false;
+    let pck_info = pck_loader::inspect_pck(&pck_dir);
+    match pck_info.integrity {
+        pck_loader::PckIntegrity::StaleSidecarOnVanilla => {
+            if fs::remove_file(pck_loader::sidecar_path(&pck_dir)).is_ok() {
+                removed_items.push(pck_loader::LOADER_SIDECAR.to_string());
+            }
+        }
+        pck_loader::PckIntegrity::OtherModDetected
+        | pck_loader::PckIntegrity::MismatchOrModified => {
+            if pck_loader::sidecar_path(&pck_dir).is_file()
+                && fs::remove_file(pck_loader::sidecar_path(&pck_dir)).is_ok()
+            {
+                removed_items.push(pck_loader::LOADER_SIDECAR.to_string());
+            }
+            let backup_pck = backup_dir.join("Machine Party.pck.vanilla");
+            if pck_loader::restore_pck_from_clean_backup(&pck_dir, &backup_pck)? {
+                restored_from_backup = true;
+                // Also remove stale managed manifest since PCK is now clean vanilla.
+                let _ = fs::remove_file(mods_dir.join(MANIFEST_FILE));
+            }
+        }
+        pck_loader::PckIntegrity::CleanVanilla | pck_loader::PckIntegrity::MpgmInstalled => {}
+    }
+
+    let status = inspect_status(game_root)?;
+    let mut steam_launched = false;
+    if allow_steam_launch && (status.needs_steam_repair || status.other_mods_detected) {
+        game::open_steam_validate()?;
+        steam_launched = true;
+    }
+
+    Ok(RepairResult {
+        status,
+        removed_items,
+        restored_from_backup,
+        steam_launched,
+    })
 }
 
 #[cfg(test)]

@@ -430,7 +430,8 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 					return
 				_desired_move = Vector3.ZERO
 				apply_inputs(actor)
-				var prog: float = float(actor.get("search_progress")) + delta
+				var sk_s: float = float(profile.get("skill", 0.55))
+				var prog: float = float(actor.get("search_progress")) + delta * lerpf(0.80, 1.12, sk_s)
 				actor.set("search_progress", prog)
 				if prog >= 1.0:
 					var pres = actor.get("player_presence")
@@ -485,6 +486,8 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 		if "searching" in actor and bool(actor.get("searching")) and actor.has_method("stop_searching"):
 			actor.stop_searching()
 
+		var sk_h: float = float(profile.get("skill", 0.55))
+		var mr_h: float = float(profile.get("mistake_rate", 0.12))
 		var move_dir2 := Vector3.ZERO
 		if _is_killer(actor):
 			var prey = _nearest_prey(actor, game)
@@ -492,13 +495,15 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				var to_p := _xz((prey as Node3D).global_position - pos)
 				move_dir2 = _safe_dir(to_p)
 				var on_cd: bool = "knife_on_cooldown" in actor and bool(actor.get("knife_on_cooldown"))
-				if to_p.length() <= 1.85 and not on_cd and _slash_cd <= 0.0:
+				var slash_range: float = lerpf(1.65, 1.95, sk_h)
+				if to_p.length() <= slash_range and not on_cd and _slash_cd <= 0.0:
 					_face_dir(actor, to_p)
-					if actor.has_method("syringe_slash_rpc"):
-						actor.syringe_slash_rpc.rpc()
-					elif actor.has_method("infected_slash_rpc"):
-						actor.infected_slash_rpc.rpc()
-					_slash_cd = maxf(0.45, float(profile.get("action_interval", 0.35)) * 1.5)
+					if randf() >= mr_h * 0.45:
+						if actor.has_method("syringe_slash_rpc"):
+							actor.syringe_slash_rpc.rpc()
+						elif actor.has_method("infected_slash_rpc"):
+							actor.infected_slash_rpc.rpc()
+					_slash_cd = maxf(0.35, float(profile.get("action_interval", 0.35)) * lerpf(2.1, 1.15, sk_h))
 		else:
 			var killer = _nearest_killer(actor, game)
 			var steer := Vector3.ZERO
@@ -506,7 +511,7 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				var away := _xz(pos - (killer as Node3D).global_position)
 				var d := away.length()
 				if d < float(profile.get("awareness_radius", 12.0)):
-					steer += (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)) * 2.0
+					steer += (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)) * lerpf(1.35, 2.35, sk_h)
 			# Keep moving along office corridors
 			var ang2 := float(Time.get_ticks_msec()) * 0.0008 + float(_bot_num) * 1.1
 			steer += Vector3(cos(ang2), 0.0, sin(ang2)) * 0.75

@@ -582,7 +582,12 @@ func zz_mpgm_score_board_rpc(ids: PackedInt32Array, counts: PackedInt32Array) ->
 
 
 func player_disconnected(_network_id: int):
-	await get_tree().create_timer(1.0).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0).timeout
+	if not is_inside_tree():
+		return
 	if multiplayer.is_server() and not is_all_player_loaded:
 		return
 	super(_network_id)

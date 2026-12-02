@@ -23,27 +23,38 @@ pub fn get_catalog() -> Result<suite::GameCatalog, String> {
 }
 
 #[tauri::command]
-pub fn detect_games() -> Vec<String> {
-    game::steam_installations()
-        .into_iter()
-        .map(|p| p.display().to_string())
-        .collect()
+pub async fn detect_games() -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        game::steam_installations()
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
 }
 
 #[tauri::command]
-pub fn pick_game_folder() -> Option<String> {
-    rfd::FileDialog::new()
-        .pick_folder()
-        .map(|p| p.display().to_string())
+pub async fn pick_game_folder() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .pick_folder()
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn inspect_game(game_root: String) -> Result<suite::SuiteStatus, String> {
-    suite::inspect_status(&PathBuf::from(game_root))
+pub async fn inspect_game(game_root: String) -> Result<suite::SuiteStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || suite::inspect_status(&PathBuf::from(game_root)))
+        .await
+        .map_err(|_| "fileReadError".to_string())?
 }
 
 #[tauri::command]
-pub fn install_game_suite(
+pub async fn install_game_suite(
     app: AppHandle,
     game_root: String,
     max_players: u32,
@@ -51,103 +62,148 @@ pub fn install_game_suite(
 ) -> Result<suite::SuiteStatus, String> {
     let payload_root = suite::resolve_payload_root().ok_or_else(|| "payloadMissing".to_string())?;
     let backups = backup_dir(&app)?;
-    suite::install_suite(
-        &PathBuf::from(game_root),
-        &payload_root,
-        &backups,
-        max_players,
-        &disabled_ids,
-    )
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::install_suite(
+            &PathBuf::from(game_root),
+            &payload_root,
+            &backups,
+            max_players,
+            &disabled_ids,
+        )
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn restore_game_vanilla(
+pub async fn restore_game_vanilla(
     app: AppHandle,
     game_root: String,
 ) -> Result<suite::SuiteStatus, String> {
     let backups = backup_dir(&app)?;
-    suite::restore_vanilla(&PathBuf::from(game_root), &backups)
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::restore_vanilla(&PathBuf::from(game_root), &backups)
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn set_room_capacity(
+pub async fn set_room_capacity(
     game_root: String,
     max_players: u32,
 ) -> Result<suite::SuiteStatus, String> {
-    suite::set_max_players(&PathBuf::from(game_root), max_players)
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::set_max_players(&PathBuf::from(game_root), max_players)
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn toggle_mod_enabled(
+pub async fn toggle_mod_enabled(
     game_root: String,
     mod_id: String,
     enabled: bool,
 ) -> Result<suite::SuiteStatus, String> {
-    suite::toggle_mod(&PathBuf::from(game_root), &mod_id, enabled)
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::toggle_mod(&PathBuf::from(game_root), &mod_id, enabled)
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn pick_mod_zip() -> Option<String> {
-    rfd::FileDialog::new()
-        .add_filter("Mod Package (.zip)", &["zip"])
-        .pick_file()
-        .map(|p| p.display().to_string())
+pub async fn pick_mod_zip() -> Option<String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .add_filter("Mod Package (.zip)", &["zip"])
+            .pick_file()
+            .map(|p| p.display().to_string())
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 #[tauri::command]
-pub fn import_external_mod(
+pub async fn import_external_mod(
     game_root: String,
     source_path: String,
 ) -> Result<suite::SuiteStatus, String> {
-    suite::import_external_mod(&PathBuf::from(game_root), &PathBuf::from(source_path))
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::import_external_mod(&PathBuf::from(game_root), &PathBuf::from(source_path))
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn remove_external_mod(
+pub async fn remove_external_mod(
     game_root: String,
     mod_id: String,
 ) -> Result<suite::SuiteStatus, String> {
-    suite::remove_external_mod(&PathBuf::from(game_root), &mod_id)
+    tauri::async_runtime::spawn_blocking(move || {
+        suite::remove_external_mod(&PathBuf::from(game_root), &mod_id)
+    })
+    .await
+    .map_err(|_| "fileWriteError".to_string())?
 }
 
 #[tauri::command]
-pub fn launch_game(game_root: String) -> Result<(), String> {
-    let pck_dir = game::resolve_pck_dir(&PathBuf::from(&game_root))
-        .ok_or_else(|| "invalidGame".to_string())?;
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        const CREATE_NO_WINDOW: u32 = 0x08000000;
-        let steam_uri = format!("steam://rungameid/{}", game::STEAM_APP_ID);
-        let launched = Command::new("cmd")
-            .args(["/C", "start", "", &steam_uri])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-            .is_ok();
-        if !launched {
-            Command::new(pck_dir.join("Machine Party.exe"))
-                .current_dir(&pck_dir)
+pub async fn launch_game(game_root: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let pck_dir = game::resolve_pck_dir(&PathBuf::from(&game_root))
+            .ok_or_else(|| "invalidGame".to_string())?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            use std::process::Command;
+            const CREATE_NO_WINDOW: u32 = 0x08000000;
+            let steam_uri = format!("steam://rungameid/{}", game::STEAM_APP_ID);
+            let launched = Command::new("cmd")
+                .args(["/C", "start", "", &steam_uri])
+                .creation_flags(CREATE_NO_WINDOW)
                 .spawn()
-                .map_err(|_| "launchFailed".to_string())?;
+                .is_ok();
+            if !launched {
+                Command::new(pck_dir.join("Machine Party.exe"))
+                    .current_dir(&pck_dir)
+                    .spawn()
+                    .map_err(|_| "launchFailed".to_string())?;
+            }
+            Ok(())
         }
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    {
-        Err("launchFailed".into())
-    }
+        #[cfg(not(windows))]
+        {
+            let _ = pck_dir;
+            Err("launchFailed".into())
+        }
+    })
+    .await
+    .map_err(|_| "launchFailed".to_string())?
 }
 
 #[tauri::command]
-pub fn repair_game_via_steam(game_root: String) -> Result<(), String> {
-    if !game_root.trim().is_empty()
-        && let Some(pck_dir) = game::resolve_pck_dir(&PathBuf::from(&game_root))
-        && game::is_game_running(&pck_dir)?
-    {
-        return Err("gameRunning".into());
-    }
-    game::open_steam_validate()
+pub async fn repair_game_via_steam(
+    app: AppHandle,
+    game_root: String,
+) -> Result<suite::RepairResult, String> {
+    let backups = backup_dir(&app)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        if game_root.trim().is_empty() {
+            game::open_steam_validate()?;
+            return Ok(suite::RepairResult {
+                status: suite::inspect_status(&PathBuf::from(&game_root))?,
+                removed_items: Vec::new(),
+                restored_from_backup: false,
+                steam_launched: true,
+            });
+        }
+        suite::repair_conflicts(&PathBuf::from(game_root), &backups, true)
+    })
+    .await
+    .map_err(|_| "steamRepairFailed".to_string())?
 }
 
 #[tauri::command]

@@ -308,16 +308,20 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 			_pedal_val = 0.0
 			_steer_val = 0.0
 			return
+		var sk: float = float(profile.get("skill", 0.55))
+		var mr: float = float(profile.get("mistake_rate", 0.12))
+		var pace: float = lerpf(0.68, 1.0, sk)
 		var dir := to_t / dist
 		var dot_f := fwd.dot(dir)
 		var cross_y := fwd.cross(dir).y
+		var wobble: float = sin(float(Time.get_ticks_msec()) * 0.003 + float(_bot_num) * 1.7) * mr * 0.45
 		# If target is sharply behind and close, reverse-turn to avoid circling forever
 		if dot_f < -0.25 and dist < 5.5:
-			_pedal_val = -0.85
-			_steer_val = clampf(-cross_y * 2.0, -1.0, 1.0)
+			_pedal_val = -0.85 * pace
+			_steer_val = clampf(-cross_y * 2.0 + wobble, -1.0, 1.0)
 		else:
-			_pedal_val = 1.0 if dot_f > 0.15 else 0.55
-			_steer_val = clampf(cross_y * 2.2, -1.0, 1.0)
+			_pedal_val = (1.0 if dot_f > 0.15 else 0.55) * pace
+			_steer_val = clampf(cross_y * lerpf(1.7, 2.35, sk) + wobble, -1.0, 1.0)
 
 	func apply_inputs(actor: Node) -> void:
 		if not is_instance_valid(actor):
@@ -352,11 +356,13 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 		var pos := actor.global_position
 		var target_pos := pos
 
+		var sk: float = float(profile.get("skill", 0.55))
+		var fork_base_cd: float = lerpf(0.75, 0.32, sk)
 		if forked != null and is_instance_valid(forked):
 			# Lift fork if lowered, drive to own DropArea, then drop crate
 			if "is_fork_down" in actor and bool(actor.get("is_fork_down")) and _fork_cd <= 0.0 and actor.has_method("toggle_fork"):
 				actor.toggle_fork()
-				_fork_cd = 0.45
+				_fork_cd = fork_base_cd
 			if own_da is Node3D and is_instance_valid(own_da):
 				target_pos = (own_da as Node3D).global_position
 				_steer_toward(actor, target_pos)
@@ -365,7 +371,7 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 						actor.place_item()
 					elif actor.has_method("toggle_fork"):
 						actor.toggle_fork()
-					_fork_cd = 0.55
+					_fork_cd = fork_base_cd + 0.12
 			else:
 				_steer_val = 0.0
 				_pedal_val = 0.3
@@ -373,7 +379,7 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 			# Ensure fork is lowered before scooping
 			if "is_fork_down" in actor and not bool(actor.get("is_fork_down")) and _fork_cd <= 0.0 and actor.has_method("toggle_fork"):
 				actor.toggle_fork()
-				_fork_cd = 0.45
+				_fork_cd = fork_base_cd
 			# Grab crate if in fork range
 			var in_fork: Array = actor.get("in_fork_range") if "in_fork_range" in actor else []
 			if not in_fork.is_empty() and _fork_cd <= 0.0:
@@ -381,7 +387,7 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 					if c != null and is_instance_valid(c):
 						if actor.has_method("attach_crate_rpc"):
 							actor.attach_crate_rpc.rpc(c.get_path())
-							_fork_cd = 0.45
+							_fork_cd = fork_base_cd
 							_target_crate = null
 							break
 			if _target_crate == null or not is_instance_valid(_target_crate):

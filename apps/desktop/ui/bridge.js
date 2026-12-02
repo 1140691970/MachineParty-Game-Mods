@@ -84,7 +84,12 @@ export async function launchGame(gameRoot) {
 
 export async function repairGameViaSteam(gameRoot) {
   if (hasTauri()) return invoke("repair_game_via_steam", { gameRoot });
-  return null;
+  return {
+    status: await inspectGame(gameRoot),
+    removedItems: [],
+    restoredFromBackup: false,
+    steamLaunched: false,
+  };
 }
 
 export async function pickModZip() {

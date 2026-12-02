@@ -32,9 +32,9 @@ func _mpgm_clear_shove_state() -> void:
 @rpc("any_peer", "call_local", "reliable")
 func set_player_presence(_network_id: int):
 	super(_network_id)
-	if not GameManager.local_game and multiplayer.is_server() and _is_bot_id(_network_id):
+	if not GameManager.local_game and _is_bot_id(_network_id):
 		set_multiplayer_authority(1, true)
-		set_physics_process(true)
+		set_physics_process(multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server())
 
 
 @rpc("any_peer", "call_local", "reliable")

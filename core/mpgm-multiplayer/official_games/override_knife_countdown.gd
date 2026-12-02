@@ -45,9 +45,17 @@ func setup_alive_indicator(num_of_alive_players: int):
 
 @rpc("any_peer", "call_local", "reliable")
 func update_alive_indicator_rpc(num_of_alive_players: int):
-	await get_tree().create_timer(0.16, false).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(0.16, false).timeout
+	if not is_inside_tree():
+		return
 	for i in alive_indicator_icons:
-		i.visible = false
+		if is_instance_valid(i):
+			i.visible = false
 	for i in mini(num_of_alive_players, alive_indicator_icons.size()):
-		alive_indicator_icons[i].visible = true
-	anim_alive_indicator_fader.play("show")
+		if is_instance_valid(alive_indicator_icons[i]):
+			alive_indicator_icons[i].visible = true
+	if is_instance_valid(anim_alive_indicator_fader):
+		anim_alive_indicator_fader.play("show")

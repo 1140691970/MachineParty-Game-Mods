@@ -89,7 +89,9 @@ var original_singleplayer := false
 var owns_singleplayer := false
 var _lobby_ui_accum: float = 0.0
 var _brief_ready_accum: float = 0.0
-var _last_default_diff_text: String = "" 
+var _last_default_diff_text: String = ""
+var _bot_pose_sync_accum: float = 0.0
+var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_ratio}
 
 
 func _mod_init(loader) -> void:
@@ -245,11 +247,11 @@ func _node_added(node: Node) -> void:
 		return
 	if node.has_signal("player_game_ready") and node.has_method("load_minigame"):
 		node.ready.connect(_game_ready.bind(node), CONNECT_ONE_SHOT)
-	elif is_instance_valid(game) and not bots.is_empty():
+	elif is_instance_valid(game):
 		var kind := _match_script_chain(node)
-		if kind != "":
+		if kind != "" and (not bots.is_empty() or not _is_connected_server()):
 			_track_actor(node, kind)
-		if not _is_connected_server():
+		if not _is_connected_server() or bots.is_empty():
 			return
 		if node.has_signal("minigame_ready") and node.has_method("player_loaded"):
 			if not node.is_node_ready():
@@ -950,10 +952,141 @@ func _process(_delta: float) -> void:
 				brain.apply_inputs(actor)
 
 
+static func _enforce_bot_authority(actor: Node) -> void:
+	if actor == null or not is_instance_valid(actor):
+		return
+	actor.set_multiplayer_authority(1, true)
+	var stack: Array[Node] = [actor]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is MultiplayerSynchronizer:
+			var sync := cur as MultiplayerSynchronizer
+			if sync.get_multiplayer_authority() != 1:
+				sync.set_multiplayer_authority(1, false)
+			sync.public_visibility = true
+		for ch in cur.get_children():
+			stack.append(ch)
+
+
+static func _is_actor_alive(actor: Node) -> bool:
+	if "is_dead" in actor and bool(actor.get("is_dead")):
+		return false
+	if "dead" in actor and typeof(actor.get("dead")) == TYPE_BOOL and bool(actor.get("dead")):
+		return false
+	if "health" in actor and int(actor.get("health")) <= 0:
+		return false
+	if "active" in actor and not bool(actor.get("active")):
+		return false
+	return true
+
+
+func _broadcast_bot_poses_batch() -> void:
+	if not _is_connected_server() or tracked_actors.is_empty():
+		return
+	var batch: Array = []
+	for entry in tracked_actors:
+		var actor: Node = entry.get("actor", null)
+		if actor == null or not is_instance_valid(actor) or not actor.is_inside_tree():
+			continue
+		if not (actor is Node3D):
+			continue
+		var presence = actor.get("player_presence") if "player_presence" in actor else null
+		if presence == null or not ("network_id" in presence):
+			continue
+		var nid: int = int(presence.get("network_id"))
+		if not (bots.has(nid) or nid >= 2147480000):
+			continue
+		var a3: Node3D = actor as Node3D
+		var vis = actor.get("visuals") if "visuals" in actor else null
+		var yaw: float = (vis as Node3D).rotation.y if (vis is Node3D and is_instance_valid(vis)) else a3.rotation.y
+		var has_vis: bool = vis is Node3D and is_instance_valid(vis)
+		var alive: bool = _is_actor_alive(actor)
+		var ratio: float = -1.0
+		if "path_follow_3d" in actor:
+			var pf = actor.get("path_follow_3d")
+			if pf != null and is_instance_valid(pf) and "progress_ratio" in pf:
+				ratio = float(pf.get("progress_ratio"))
+		batch.append([actor.get_path(), a3.global_position, yaw, has_vis, alive, ratio])
+	if not batch.is_empty():
+		_sync_bot_poses.rpc(batch)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func _sync_bot_poses(batch: Array) -> void:
+	if _is_connected_server() or not is_inside_tree():
+		return
+	var root: Window = get_tree().root if get_tree() != null else null
+	if root == null:
+		return
+	for item in batch:
+		if not (item is Array) or (item as Array).size() < 6:
+			continue
+		var arr: Array = item as Array
+		var node: Node = root.get_node_or_null(arr[0] as NodePath)
+		if node == null or not is_instance_valid(node) or not (node is Node3D):
+			continue
+		if node.get_multiplayer_authority() != 1:
+			_enforce_bot_authority(node)
+		var pos: Vector3 = arr[1] as Vector3
+		var yaw: float = float(arr[2])
+		var has_vis: bool = bool(arr[3])
+		var alive: bool = bool(arr[4])
+		var ratio: float = float(arr[5])
+		var n3: Node3D = node as Node3D
+		if ratio >= 0.0 and "path_follow_3d" in node:
+			var pf = node.get("path_follow_3d")
+			if pf != null and is_instance_valid(pf) and "progress_ratio" in pf:
+				pf.set("progress_ratio", ratio)
+		elif n3.global_position.distance_squared_to(pos) > 9.0:
+			n3.global_position = pos
+		if alive and not n3.visible:
+			n3.visible = true
+		if alive and has_vis and "visuals" in node:
+			var vis = node.get("visuals")
+			if vis is Node3D and is_instance_valid(vis) and not (vis as Node3D).visible:
+				(vis as Node3D).visible = true
+		_remote_bot_targets[node.get_instance_id()] = {
+			"node": n3,
+			"pos": pos,
+			"yaw": yaw,
+			"has_vis": has_vis,
+			"ratio": ratio,
+		}
+
+
+func _step_remote_bot_interpolation(delta: float) -> void:
+	if _remote_bot_targets.is_empty():
+		return
+	var t: float = clampf(delta * 16.0, 0.0, 1.0)
+	for id_key in _remote_bot_targets.keys().duplicate():
+		var row: Dictionary = _remote_bot_targets[id_key] as Dictionary
+		var n3 = row.get("node", null)
+		if n3 == null or not is_instance_valid(n3) or not (n3 as Node).is_inside_tree():
+			_remote_bot_targets.erase(id_key)
+			continue
+		var node3d: Node3D = n3 as Node3D
+		if float(row.get("ratio", -1.0)) < 0.0:
+			var target_pos: Vector3 = row["pos"] as Vector3
+			if node3d.global_position.distance_squared_to(target_pos) > 0.0225:
+				node3d.global_position = node3d.global_position.lerp(target_pos, t)
+			var target_yaw: float = float(row["yaw"])
+			if bool(row.get("has_vis", false)) and "visuals" in node3d:
+				var vis = node3d.get("visuals")
+				if vis is Node3D and is_instance_valid(vis):
+					(vis as Node3D).rotation.y = lerp_angle((vis as Node3D).rotation.y, target_yaw, t)
+			else:
+				node3d.rotation.y = lerp_angle(node3d.rotation.y, target_yaw, t)
+
+
 func _physics_process(delta: float) -> void:
-	if bots.is_empty() or not is_instance_valid(game):
+	if not is_instance_valid(game):
+		_remote_bot_targets.clear()
 		return
 	var is_srv := _is_connected_server()
+	if not is_srv:
+		_step_remote_bot_interpolation(delta)
+	elif bots.is_empty():
+		return
 	var mg: Node = game.minigame if ("minigame" in game and is_instance_valid(game.minigame)) else null
 
 	for i in range(tracked_actors.size() - 1, -1, -1):
@@ -968,11 +1101,13 @@ func _physics_process(delta: float) -> void:
 		if presence == null or not ("network_id" in presence):
 			continue
 		var nid: int = int(presence.get("network_id"))
-		if not bots.has(nid):
+		var is_bot_actor: bool = bots.has(nid) or nid >= 2147480000
+		if not is_bot_actor:
 			continue
 
-		if actor.get_multiplayer_authority() != 1:
-			actor.set_multiplayer_authority(1, true)
+		if actor.get_multiplayer_authority() != 1 or not actor.has_meta(&"_mpgm_bot_auth_synced"):
+			_enforce_bot_authority(actor)
+			actor.set_meta(&"_mpgm_bot_auth_synced", true)
 		var kind: String = str(entry.get("kind", ""))
 		if PHYSICS_ENABLED_KINDS.has(kind):
 			actor.set_physics_process(is_srv)
@@ -988,6 +1123,12 @@ func _physics_process(delta: float) -> void:
 		var brain = actor.get_meta(&"mpgm_bots_brain")
 		if brain != null:
 			brain.tick(actor, mg, delta)
+
+	if is_srv and mg != null and not bots.is_empty():
+		_bot_pose_sync_accum += delta
+		if _bot_pose_sync_accum >= 0.066:
+			_bot_pose_sync_accum = 0.0
+			_broadcast_bot_poses_batch()
 
 
 func _restore_singleplayer() -> void:
@@ -1006,6 +1147,8 @@ func _reset() -> void:
 			_steam().setLobbyMemberLimit(backend.lobby_id, _configured_max_players())
 	reserved_room = 0
 	tracked_actors.clear()
+	_remote_bot_targets.clear()
+	_bot_pose_sync_accum = 0.0
 	shown_seats.clear()
 	match_seats.clear()
 	_restore_singleplayer()

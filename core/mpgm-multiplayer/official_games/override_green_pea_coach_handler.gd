@@ -1,10 +1,11 @@
 extends "res://minigames/green_pea/components/coach_handler/coach_handler.gd"
 
-## Independent per-table GreenPeaCoachHandler extension (>8P only).
-## - <= 8P: mpgm_allowed_seats stays empty; 100% vanilla GreenPeaCoachHandler behavior.
+## Independent per-table GreenPeaCoachHandler extension (>8P only) + execution serialization fix.
+## - <= 8P: mpgm_allowed_seats stays empty; preserves vanilla GreenPeaCoachHandler behavior while
+##   guarding against overlapping concurrent executions.
 ## - > 8P: Each table has its own independent GreenPeaCoachHandler + Timer + GreenPeaCoach.
 ##   Each supervisor runs its own read/look/fakeout patrol rhythm, pauses/resumes only its
-##   own table, and shoots only violators seated at its own table in true parallel.
+##   own table, and shoots violators one by one with full stand-up/shoot animations.
 
 var mpgm_allowed_seats: Dictionary = {} # seat_idx: int -> true
 var mpgm_peer_handler: GreenPeaCoachHandler = null
@@ -43,12 +44,16 @@ func _physics_process(_delta: float) -> void:
 	if multiplayer == null or not multiplayer.is_server():
 		return
 	# Catch players who are already mid-eat right as this coach finishes lowering its newspaper.
+	# Break after the first violator starts execution so two shoot_player() coroutines never overlap.
 	if _mpgm_prev_reading and not reading and not executing and coach != null:
 		for p in coach.players:
-			if p == null or p.is_dead:
+			if executing:
+				break
+			if p == null or not is_instance_valid(p) or p.is_dead:
 				continue
 			if p.get("is_currently_eating") == true and p.player_presence != null:
 				_on_player_acted(int(p.player_presence.network_id), int(p.player_seat_position))
+				break
 	_mpgm_prev_reading = reading
 
 
@@ -92,5 +97,7 @@ func set_players(_players):
 
 func _on_player_acted(_network_id: int, seat_index: int):
 	if not mpgm_allowed_seats.is_empty() and not mpgm_allowed_seats.has(seat_index):
+		return
+	if executing:
 		return
 	super(_network_id, seat_index)

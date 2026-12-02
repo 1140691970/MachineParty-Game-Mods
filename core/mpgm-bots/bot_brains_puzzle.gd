@@ -170,10 +170,12 @@ class BurnRecycleBrain extends BasePuzzleBrain:
 
 
 class GreenPeaBrain extends BasePuzzleBrain:
-	var _action_cd: float = 0.0
+	var _was_safe: bool = false
 	var _safe_delay: float = 0.0
 	var _danger_delay: float = 0.0
-	var _was_safe: bool = false
+	var _greedy_bite: bool = false
+	var _read_elapsed: float = 0.0
+	var _watched_elapsed: float = 0.0
 
 	func _my_supervisor(actor: Node, game: Node):
 		var seat: int = int(actor.get("player_seat_position")) if "player_seat_position" in actor else 0
@@ -190,15 +192,8 @@ class GreenPeaBrain extends BasePuzzleBrain:
 		var reading: bool = "reading" in sup and bool(sup.get("reading"))
 		var executing: bool = "executing" in sup and bool(sup.get("executing"))
 		var active: bool = not ("active" in sup) or bool(sup.get("active"))
-		if not active or executing or not reading:
-			return false
-		# Lookahead: check if supervisor timer is almost out so high-skill bots stop slightly early
-		var tm = sup.get("timer")
-		if tm is Timer and not tm.is_stopped():
-			var lookahead: float = float(profile.get("lookahead_sec", 0.5)) * 0.45
-			if tm.time_left <= lookahead:
-				return false
-		return true
+		# Fair observation only: never peek at sup.timer.time_left so bots can genuinely get caught.
+		return active and not executing and reading
 
 	func tick(actor: Node, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -209,13 +204,36 @@ class GreenPeaBrain extends BasePuzzleBrain:
 		if dead or fin or not active_ok:
 			return
 
+		var skill: float = float(profile.get("skill", 0.5))
+		var eaten: int = int(actor.get("num_of_peas_eaten")) if "num_of_peas_eaten" in actor else 0
+		var on_fork: int = int(actor.get("num_of_peas_on_fork")) if "num_of_peas_on_fork" in actor else 0
+		var on_plate: int = int(actor.get("num_peas_on_plate")) if "num_peas_on_plate" in actor else 0
+
 		var sup = _my_supervisor(actor, game)
 		var is_safe_now := _coach_reading(sup)
+		if is_safe_now:
+			_read_elapsed += delta
+			_watched_elapsed = 0.0
+		else:
+			_watched_elapsed += delta
+			_read_elapsed = 0.0
+
 		if is_safe_now and not _was_safe:
-			_safe_delay = float(profile.get("reaction_delay", 0.25))
+			# Resume sneaking peas after a human-like reaction pause
+			_safe_delay = lerpf(0.42, 0.06, skill) * randf_range(0.75, 1.25)
+			_danger_delay = 0.0
+			_greedy_bite = false
 		elif not is_safe_now and _was_safe:
-			# Low skill has delayed freeze reaction when coach turns around
-			_danger_delay = maxf(0.0, float(profile.get("reaction_delay", 0.25)) - 0.12)
+			# Supervisor just lowered newspaper!
+			# Easy: slow freeze (0.45-0.75s) & high chance (~45%) to greedily finish a bite -> often caught
+			# Normal: moderate freeze (0.20-0.38s) & ~22% greedy bite -> occasionally caught
+			# Hard: fast freeze (0.07-0.16s) & ~8% greedy bite -> mostly safe
+			# Nightmare: sharp freeze (0.03-0.07s) & ~2% greedy bite -> rarely caught
+			_danger_delay = lerpf(0.62, 0.04, skill) * randf_range(0.75, 1.25)
+			var greedy_prob: float = clampf(lerpf(0.52, 0.02, skill), 0.02, 0.55)
+			if on_fork > 0:
+				greedy_prob = minf(0.70, greedy_prob * 1.35)
+			_greedy_bite = randf() < greedy_prob
 		_was_safe = is_safe_now
 
 		if _safe_delay > 0.0:
@@ -223,12 +241,25 @@ class GreenPeaBrain extends BasePuzzleBrain:
 		if _danger_delay > 0.0:
 			_danger_delay -= delta
 
-		var can_eat: bool = (is_safe_now and _safe_delay <= 0.0) or (not is_safe_now and _danger_delay > 0.0 and randf() < float(profile.get("mistake_rate", 0.1)) * 0.4)
+		# High-skill bots naturally slow down slightly if supervisor has been reading for a long stretch (>2.6s)
+		var cautious_slow: float = 1.0
+		if is_safe_now and skill >= 0.65 and _read_elapsed > 2.6:
+			cautious_slow = lerpf(1.25, 1.55, skill)
 
-		var eaten: int = int(actor.get("num_of_peas_eaten")) if "num_of_peas_eaten" in actor else 0
-		var on_fork: int = int(actor.get("num_of_peas_on_fork")) if "num_of_peas_on_fork" in actor else 0
-		var on_plate: int = int(actor.get("num_peas_on_plate")) if "num_peas_on_plate" in actor else 0
-		var forced: bool = watchdog != null and watchdog.tick_stationary(eaten * 100 + on_fork, delta, can_eat)
+		# Low-skill bots may also impatiently twitch their fork while being watched
+		var reckless_twitch := false
+		if not is_safe_now and _watched_elapsed > 0.6 and skill < 0.55:
+			var twitch_rate: float = lerpf(0.28, 0.02, skill / 0.55)
+			if randf() < twitch_rate * delta:
+				reckless_twitch = true
+
+		var can_eat: bool = (
+			(is_safe_now and _safe_delay <= 0.0)
+			or (not is_safe_now and _greedy_bite and _danger_delay > 0.0)
+			or reckless_twitch
+		)
+
+		var forced: bool = watchdog != null and watchdog.tick_stationary(eaten * 100 + on_fork, delta, is_safe_now and _safe_delay <= 0.0)
 
 		if not can_eat and not forced:
 			return
@@ -236,22 +267,66 @@ class GreenPeaBrain extends BasePuzzleBrain:
 			return
 
 		_action_cd -= delta
-		if _action_cd > 0.0 and not forced:
+		if _action_cd > 0.0 and not forced and not reckless_twitch:
 			return
 
-		_action_cd = maxf(0.14, float(profile.get("action_interval", 0.28)) * randf_range(0.85, 1.2))
+		var base_cd: float = lerpf(0.40, 0.14, skill) * cautious_slow
+		_action_cd = maxf(0.12, base_cd * randf_range(0.82, 1.18))
 		if on_fork <= 0 and on_plate > 0:
 			if actor.has_method("try_fork_plate_rpc"):
 				actor.try_fork_plate_rpc.rpc()
+				if not is_safe_now:
+					_greedy_bite = false
 		elif on_fork > 0:
 			if actor.has_method("try_fork_in_mouth_rpc"):
 				actor.try_fork_in_mouth_rpc.rpc()
-
+				if not is_safe_now:
+					_greedy_bite = false
 
 class SmokeBreakBrain extends BasePuzzleBrain:
-	var _want_inhale: bool = true
-	var _phase_cd: float = 0.0
-	var _choke_cooldown: float = 0.0
+	const ST_PAUSE := 0
+	const ST_INHALE := 1
+	const ST_EXHALE := 2
+	const ST_RECOVER := 3
+
+	var _state: int = ST_PAUSE
+	var _pause_timer: float = -1.0
+	var _puff_drag_cap: float = 0.72
+	var _puff_choke_ratio: float = 0.75
+	var _puff_overinhale: bool = false
+	var _was_choking: bool = false
+
+	func _roll_next_puff(skill: float, timer_rush: bool) -> void:
+		# Difficulty-tiered human-like puff depth & over-inhale (choke) probability:
+		# Easy (~0.20):     ~38% chance to pull too hard and choke; looser pacing
+		# Normal (~0.50):   ~18% chance to choke (higher under timer panic)
+		# Hard (~0.80):     ~6%  chance to choke; rides close to optimal edge
+		# Nightmare (~0.96): ~1.5% chance to choke; fast, disciplined rhythm
+		var choke_prob: float = clampf(lerpf(0.44, 0.012, skill), 0.012, 0.45)
+		if timer_rush:
+			choke_prob = minf(0.55, choke_prob * 1.25)
+		_puff_overinhale = randf() < choke_prob
+		if _puff_overinhale:
+			_puff_drag_cap = 1.05
+			_puff_choke_ratio = randf_range(1.06, 1.22)
+		else:
+			var base_drag: float = lerpf(0.58, 0.90, skill)
+			_puff_drag_cap = clampf(base_drag + randf_range(-0.10, 0.07), 0.42, 0.95)
+			var base_ratio: float = lerpf(0.56, 0.90, skill) + (0.06 if timer_rush else 0.0)
+			_puff_choke_ratio = clampf(base_ratio + randf_range(-0.10, 0.06), 0.40, 0.95)
+
+	func _roll_pause(skill: float, timer_rush: bool, after_choke: bool) -> float:
+		if after_choke:
+			return lerpf(1.05, 0.35, skill) * randf_range(0.75, 1.25)
+		var base_min: float = lerpf(0.45, 0.05, skill)
+		var base_max: float = lerpf(1.25, 0.18, skill)
+		var dur: float = randf_range(base_min, base_max)
+		# Occasional casual breather on Easy/Normal
+		if not timer_rush and skill < 0.65 and randf() < lerpf(0.28, 0.05, skill / 0.65):
+			dur += randf_range(0.35, 0.85)
+		if timer_rush:
+			dur *= 0.42
+		return maxf(0.04, dur)
 
 	func tick(actor: Node, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor):
@@ -265,46 +340,72 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 		if "handle_input" in actor and bool(actor.get("handle_input")):
 			actor.set("handle_input", false)
 
+		var skill: float = float(profile.get("skill", 0.5))
 		var drag_prog: float = float(actor.get("drag_progress")) if "drag_progress" in actor else 0.0
 		var choke_t: float = float(actor.get("choke_timer")) if "choke_timer" in actor else 0.0
 		var choke_max: float = float(actor.get("choke_timeout")) if "choke_timeout" in actor else 1.5
 		var cig_left: float = float(actor.get("cigarette_left")) if "cigarette_left" in actor else 1.0
-		var skill: float = float(profile.get("skill", 0.5))
+		var is_choking: bool = (
+			("choking" in actor and bool(actor.get("choking")))
+			or ("is_choking" in actor and bool(actor.get("is_choking")))
+		)
 
-		_choke_cooldown -= delta
-		_phase_cd -= delta
-
-		# Safe drag cap scales with skill; low skill risks over-inhaling slightly
-		var safe_cap: float = lerpf(0.62, 0.88, skill)
-		if randf() < float(profile.get("mistake_rate", 0.1)) * 0.05:
-			safe_cap = 0.98
-
-		# Rush if cigarette nearly done or round timer almost up
 		var timer_rush := false
 		if game != null and "round_play_state" in game:
 			var rps = game.get("round_play_state")
-			if rps != null and "state_time" in rps and float(rps.get("state_time")) > 16.0:
+			if rps != null and "state_time" in rps and float(rps.get("state_time")) > 15.0:
 				timer_rush = true
 
-		if _choke_cooldown > 0.0:
-			_want_inhale = false
-		elif _want_inhale:
-			if (choke_max > 0.0 and choke_t >= choke_max * (0.82 if timer_rush else 0.60)) or drag_prog >= safe_cap:
-				_want_inhale = false
-				_phase_cd = maxf(0.25, float(profile.get("action_interval", 0.35)))
-		else:
-			if drag_prog <= (0.28 if timer_rush else 0.12) and _phase_cd <= 0.0:
-				_want_inhale = true
+		# Initial staggered start pause so bots don't inhale in robotic unison
+		if _pause_timer < 0.0:
+			_state = ST_PAUSE
+			_pause_timer = lerpf(0.85, 0.14, skill) * randf_range(0.55, 1.35)
 
-		if watchdog != null and watchdog.tick_stationary(snappedf(cig_left, 0.02), delta, true):
-			_want_inhale = not _want_inhale
-			_choke_cooldown = 0.0
+		# Detect choking trigger (either explicit flag or choke_timer hitting choke_timeout)
+		var hit_choke: bool = is_choking or (choke_max > 0.0 and choke_t >= choke_max * 0.99 and _state == ST_INHALE)
+		if hit_choke and not _was_choking:
+			_state = ST_RECOVER
+			_pause_timer = _roll_pause(skill, timer_rush, true)
+		_was_choking = is_choking
 
-		actor.set("inhaling", _want_inhale)
-		actor.set("exhaling", not _want_inhale)
-		if _want_inhale and actor.has_method("handle_inhale"):
+		match _state:
+			ST_PAUSE:
+				_pause_timer -= delta
+				if _pause_timer <= 0.0:
+					_roll_next_puff(skill, timer_rush)
+					_state = ST_INHALE
+			ST_INHALE:
+				var reached_choke_cap: bool = choke_max > 0.0 and choke_t >= choke_max * _puff_choke_ratio
+				var reached_drag_cap: bool = (not _puff_overinhale) and drag_prog >= _puff_drag_cap
+				if reached_choke_cap or reached_drag_cap:
+					_state = ST_EXHALE
+			ST_EXHALE:
+				var exhale_floor: float = 0.22 if timer_rush else lerpf(0.05, 0.14, skill)
+				if drag_prog <= exhale_floor:
+					_state = ST_PAUSE
+					_pause_timer = _roll_pause(skill, timer_rush, false)
+			ST_RECOVER:
+				if not is_choking:
+					_pause_timer -= delta
+					if _pause_timer <= 0.0 and drag_prog <= 0.20:
+						_roll_next_puff(skill, timer_rush)
+						_state = ST_INHALE
+
+		if watchdog != null and watchdog.tick_stationary(snappedf(cig_left, 0.02), delta, not is_choking):
+			if _state != ST_INHALE:
+				_roll_next_puff(skill, true)
+				_state = ST_INHALE
+			else:
+				_state = ST_EXHALE
+
+		var want_inhale: bool = (_state == ST_INHALE) and not is_choking
+		var want_exhale: bool = (_state == ST_EXHALE or _state == ST_RECOVER) or (not want_inhale and drag_prog > 0.02)
+
+		actor.set("inhaling", want_inhale)
+		actor.set("exhaling", want_exhale)
+		if want_inhale and actor.has_method("handle_inhale"):
 			actor.call("handle_inhale", delta)
-		elif not _want_inhale and actor.has_method("handle_exhale"):
+		elif want_exhale and actor.has_method("handle_exhale"):
 			actor.call("handle_exhale", delta)
 		if actor.has_method("handle_choking"):
 			actor.call("handle_choking", delta)

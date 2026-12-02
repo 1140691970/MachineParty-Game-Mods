@@ -3,16 +3,21 @@ extends "res://minigames/smoke_break/scripts/smoke_break.gd"
 ## 4-12P compatibility override for SmokeBreak (吸烟小憩).
 ## - <= 8P: Preserves Overtime/baked 8-seat coordinates, crates, single trolley, and camera completely unchanged.
 ## - 9-12P:
-##   1. V-angle two-tier seating preserving the 8P Overtime V-shape (Left 4 + Right 4 per tier) and generous spacing.
-##   2. Calibrated wide FOV (34° idle, 31° peak inhale, 32° trolley) so smoking zoom never clips the timer.
+##   1. V-angle two-tier seating with at most 6 players per row (Left 3 + Right 3 per tier), slightly spaced apart.
+##   2. Calibrated FOV (34.5° idle, 31.5° peak inhale, 32.5° trolley) for clean framing without timer clipping.
 ##   3. Dual independent killing trolleys (Left L->R & Right R->L) with off-screen entry/retreat & exact aim angles.
+##   4. Static mesh caching, non-shadowing extra props/lights, and smoke particle fill-rate tuning for smooth 9-12P play.
 
 var mpgm_owns_spawns: bool = true
 var mpgm_wide_mode: bool = false
-var mpgm_base_fov: float = 35.5
-var mpgm_inhale_fov: float = 32.0
-var mpgm_trolley_fov: float = 33.0
+var mpgm_base_fov: float = 34.5
+var mpgm_inhale_fov: float = 31.5
+var mpgm_trolley_fov: float = 32.5
 var mpgm_seat_count: int = 4
+
+static var _mpgm_cached_fan_parts: Dictionary = {}
+static var _mpgm_cached_ext_mesh: ArrayMesh = null
+static var _mpgm_cached_base_mesh_id: int = 0
 
 const _CRATE_PATH := "smoke break near final3/base mesh/crate1_003"
 const _SEATS_BAKED_8: Array = [
@@ -26,16 +31,15 @@ const _SEATS_BAKED_8: Array = [
 	[Vector2(3.15, 0.41), 22.5, false, null, 0.0],
 ]
 
-# 8P V-angle seats ordered Left -> Right: Left 4 along X-wall, Right 4 along Z-wall.
-const _V_WING_SEATS_8: Array = [
-	[Vector2(3.35, -1.02), 30.0, "left", "death_window", "finish_look_left"],
-	[Vector2(3.15, 0.41), 22.5, "left", "death_window", "finish_look_left"],
-	[Vector2(2.95, 1.69), 15.0, "left", "death_window", "finish_look_left"],
-	[Vector2(2.39, 2.70), 0.0, "left", "death_window", "finish_look_left"],
-	[Vector2(1.55, 3.42), -30.0, "right", "death_fan", "finish_look_right"],
-	[Vector2(0.46, 3.48), -52.5, "right", "death_fan", "finish_look_right"],
-	[Vector2(-0.63, 3.55), -60.0, "right", "death_fan", "finish_look_right"],
-	[Vector2(-2.02, 3.57), -60.0, "right", "death_left", "finish_look_right"],
+# 6-per-row V-angle seats ordered Left -> Right (Left 3 along X-wall, Right 3 along Z-wall),
+# spaced slightly wider apart so 9-12P sits cleanly in 2 rows of up to 6 without crowding.
+const _V_WING_SEATS_6: Array = [
+	[Vector2(3.42, -1.15), 30.0, "left", "death_window", "finish_look_left"],
+	[Vector2(3.04, 0.84), 16.0, "left", "death_window", "finish_look_left"],
+	[Vector2(2.34, 2.72), 0.0, "left", "death_window", "finish_look_left"],
+	[Vector2(1.52, 3.42), -30.0, "right", "death_fan", "finish_look_right"],
+	[Vector2(-0.26, 3.52), -48.0, "right", "death_fan", "finish_look_right"],
+	[Vector2(-2.12, 3.58), -60.0, "right", "death_left", "finish_look_right"],
 ]
 
 # Camera-aligned horizontal basis vectors (CameraParent yaw -2.34 rad)
@@ -56,7 +60,7 @@ func _target_count() -> int:
 	var pres: int = PlayerManager.player_presences.size() if PlayerManager != null and PlayerManager.player_presences != null else 0
 	if pres > 0:
 		return clampi(pres, 2, 12)
-	var cfg: int = 16
+	var cfg: int = 12
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary:
@@ -187,20 +191,20 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 	var upper_shift: Vector3 = -_BLEACHER_FWD * 0.50
 
 	var l_tangent := Vector3(
-		_V_WING_SEATS_8[0][0].x - _V_WING_SEATS_8[3][0].x,
+		_V_WING_SEATS_6[0][0].x - _V_WING_SEATS_6[2][0].x,
 		0.0,
-		_V_WING_SEATS_8[0][0].y - _V_WING_SEATS_8[3][0].y
+		_V_WING_SEATS_6[0][0].y - _V_WING_SEATS_6[2][0].y
 	).normalized()
 	var r_tangent := Vector3(
-		_V_WING_SEATS_8[7][0].x - _V_WING_SEATS_8[4][0].x,
+		_V_WING_SEATS_6[5][0].x - _V_WING_SEATS_6[3][0].x,
 		0.0,
-		_V_WING_SEATS_8[7][0].y - _V_WING_SEATS_8[4][0].y
+		_V_WING_SEATS_6[5][0].y - _V_WING_SEATS_6[3][0].y
 	).normalized()
 
 	var front_specs: Array = []
 	var upper_specs: Array = []
-	for i in range(8):
-		var v: Array = _V_WING_SEATS_8[i] as Array
+	for i in range(6):
+		var v: Array = _V_WING_SEATS_6[i] as Array
 		var v2: Vector2 = v[0] as Vector2
 		var base_p := Vector3(v2.x, base_seat_y, v2.y)
 		var yaw: float = deg_to_rad(float(v[1]))
@@ -209,7 +213,7 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 		var fin_anim: String = String(v[4])
 		var wing_tan: Vector3 = l_tangent if wing == "left" else r_tangent
 		front_specs.append({
-			"pos": base_p + front_shift + wing_tan * 0.28,
+			"pos": base_p + front_shift + wing_tan * 0.34,
 			"yaw": yaw,
 			"floor_y": 0.0,
 			"is_upper": false,
@@ -217,7 +221,7 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 			"death_anim": death_anim,
 			"finish_anim": fin_anim,
 		})
-		var up_p := base_p + upper_shift
+		var up_p := base_p + upper_shift + wing_tan * 0.14
 		up_p.y = base_seat_y + _DECK_HEIGHT
 		upper_specs.append({
 			"pos": up_p,
@@ -231,11 +235,11 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 
 	_build_v_corner_bleacher(upper_specs)
 
-	# Seats 0..7 occupy the front V-row (4 Left + 4 Right); seats 8..15 fill the upper V-row center-outward.
+	# Seats 0..5 occupy the front V-row (3 Left + 3 Right); seats 6..11 fill the upper V-row center-outward.
 	var ordered_specs: Array = []
 	for fs in front_specs:
 		ordered_specs.append(fs)
-	for u_idx in [3, 4, 2, 5, 1, 6, 0, 7]:
+	for u_idx in [2, 3, 1, 4, 0, 5]:
 		ordered_specs.append(upper_specs[u_idx])
 
 	while player_spawn_positions.size() < want:
@@ -278,55 +282,65 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 	# Frame full V-corner 12P gallery & wall countdown cleanly with comfortable inhale headroom.
 	var cam_parent := get_node_or_null("CameraParent") as Node3D
 	if cam_parent != null:
-		cam_parent.global_position -= _BLEACHER_FWD * 4.80
-		cam_parent.global_position += Vector3(0.0, 1.02, 0.0)
+		cam_parent.global_position -= _BLEACHER_FWD * 4.55
+		cam_parent.global_position += Vector3(0.0, 0.98, 0.0)
 	if camera != null and is_instance_valid(camera):
 		camera.fov = mpgm_base_fov
 
-	_setup_env_polish_16p()
+	_setup_env_polish_12p()
 	_setup_dual_trolleys(trolley)
 
 
-func _setup_env_polish_16p() -> void:
+func _setup_env_polish_12p() -> void:
 	if get_node_or_null("MPGMEnvPolish") != null:
 		return
 	var bm := get_node_or_null("smoke break near final3/base mesh") as MeshInstance3D
 	if bm == null or bm.mesh == null or bm.mesh.get_surface_count() < 3:
 		return
 
-	# Extract authentic official fan S0 concrete bevel, outer 20-gon rim, and full S2 metal duct BEFORE mutating bm.mesh.
-	var fan_parts: Dictionary = _extract_official_fan_parts(bm.mesh)
-	var holes: Array[Dictionary] = [
-		{
-			"axis": "z",
-			"plane": 5.012673,
-			"normal": Vector3(0.0, 0.0, -1.0),
-			"cu": -2.90,
-			"cv": 4.95,
-			"half_box": 1.78,
-			"ref_uv": Vector2(0.149859, 0.595911),
-			"ref_u": -3.998913,
-			"ref_v": 5.235159,
-			"duv_du": Vector2(0.0, 0.0541757),
-			"duv_dv": Vector2(-0.054175, 0.0),
-			"flip_u": false,
-		},
-		{
-			"axis": "x",
-			"plane": 5.012673,
-			"normal": Vector3(-1.0, 0.0, 0.0),
-			"cu": -3.80,
-			"cv": 3.74,
-			"half_box": 1.72,
-			"ref_uv": Vector2(0.458076, 0.790295),
-			"ref_u": -1.928713,
-			"ref_v": 5.235159,
-			"duv_du": Vector2(0.0, -0.0541764),
-			"duv_dv": Vector2(-0.0541777, 0.0),
-			"flip_u": true,
-		},
-	]
-	_extend_base_mesh_seamlessly(bm, holes, fan_parts.get("ring_2d", []))
+	var base_id: int = bm.mesh.get_instance_id()
+	var fan_parts: Dictionary = {}
+	if _mpgm_cached_base_mesh_id == base_id and _mpgm_cached_ext_mesh != null and not _mpgm_cached_fan_parts.is_empty():
+		fan_parts = _mpgm_cached_fan_parts
+		bm.mesh = _mpgm_cached_ext_mesh
+	else:
+		# Extract authentic official fan S0 concrete bevel, outer 20-gon rim, and full S2 metal duct BEFORE mutating bm.mesh.
+		fan_parts = _extract_official_fan_parts(bm.mesh)
+		var holes: Array[Dictionary] = [
+			{
+				"axis": "z",
+				"plane": 5.012673,
+				"normal": Vector3(0.0, 0.0, -1.0),
+				"cu": -2.90,
+				"cv": 4.95,
+				"half_box": 1.78,
+				"ref_uv": Vector2(0.149859, 0.595911),
+				"ref_u": -3.998913,
+				"ref_v": 5.235159,
+				"duv_du": Vector2(0.0, 0.0541757),
+				"duv_dv": Vector2(-0.054175, 0.0),
+				"flip_u": false,
+			},
+			{
+				"axis": "x",
+				"plane": 5.012673,
+				"normal": Vector3(-1.0, 0.0, 0.0),
+				"cu": -3.80,
+				"cv": 3.74,
+				"half_box": 1.72,
+				"ref_uv": Vector2(0.458076, 0.790295),
+				"ref_u": -1.928713,
+				"ref_v": 5.235159,
+				"duv_du": Vector2(0.0, -0.0541764),
+				"duv_dv": Vector2(-0.0541777, 0.0),
+				"flip_u": true,
+			},
+		]
+		_extend_base_mesh_seamlessly(bm, holes, fan_parts.get("ring_2d", []))
+		if bm.mesh is ArrayMesh:
+			_mpgm_cached_base_mesh_id = base_id
+			_mpgm_cached_fan_parts = fan_parts
+			_mpgm_cached_ext_mesh = bm.mesh as ArrayMesh
 
 	var concrete_mat := (bm.get_active_material(0).duplicate() if bm.get_active_material(0) != null else StandardMaterial3D.new()) as StandardMaterial3D
 	concrete_mat.uv1_triplanar = true
@@ -366,6 +380,7 @@ func _setup_env_polish_16p() -> void:
 		var l_room2 := lp.get_node_or_null("light_room2") as OmniLight3D
 		if l_room2 != null:
 			l_room2.omni_range = maxf(l_room2.omni_range, 18.0)
+			l_room2.shadow_enabled = false
 
 
 func _extract_official_fan_parts(bm_mesh: Mesh) -> Dictionary:
@@ -989,14 +1004,14 @@ func _build_v_corner_bleacher(upper_specs: Array) -> void:
 	rail_mat.metallic = 0.70
 	rail_mat.roughness = 0.48
 
-	if upper_specs.size() < 8:
+	if upper_specs.size() < 6:
 		return
 
-	# Left wing deck spans Upper L0..L3; Right wing deck spans Upper R0..R3.
+	# Left wing deck spans Upper L0..L2; Right wing deck spans Upper R0..R2.
 	var l_start: Vector3 = upper_specs[0]["pos"] as Vector3
-	var l_end: Vector3 = upper_specs[3]["pos"] as Vector3
-	var r_start: Vector3 = upper_specs[4]["pos"] as Vector3
-	var r_end: Vector3 = upper_specs[7]["pos"] as Vector3
+	var l_end: Vector3 = upper_specs[2]["pos"] as Vector3
+	var r_start: Vector3 = upper_specs[3]["pos"] as Vector3
+	var r_end: Vector3 = upper_specs[5]["pos"] as Vector3
 
 	_add_wing_deck(root_n, l_start, l_end, 0.55, 0.90, 2.65, 0.86, deck_mat, rail_mat)
 	_add_wing_deck(root_n, r_start, r_end, 0.95, 0.55, 2.65, 0.86, deck_mat, rail_mat)
@@ -1060,6 +1075,7 @@ func _add_bleacher_box(parent: Node3D, pos: Vector3, yaw: float, sz: Vector3, ma
 	bm.size = sz
 	bm.material = mat
 	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	parent.add_child(mi)
 	mi.global_position = pos
 	mi.rotation = Vector3(0.0, -yaw, 0.0)
@@ -1101,6 +1117,11 @@ func _spawn_crate(seat_idx: int, seat_pos: Vector3, custom_pos, custom_yaw: floa
 		dup.global_position = seat_pos + _mpgm_crate_offset
 	if crate_scale != Vector3.ONE:
 		dup.scale = crate_scale
+	if mpgm_wide_mode:
+		for ch in dup.find_children("*", "GeometryInstance3D", true, false):
+			(ch as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		if dup is GeometryInstance3D:
+			(dup as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
 
 func _find_trolley() -> Node:
@@ -1130,6 +1151,23 @@ func spawn_players():
 			var anim: String = _mpgm_death_anims[idx] if idx < _mpgm_death_anims.size() else "death_window"
 			var fin: String = _mpgm_finish_anims[idx] if idx < _mpgm_finish_anims.size() else ""
 			var is_up: bool = _mpgm_seat_is_upper[idx] if idx < _mpgm_seat_is_upper.size() else false
+			if use_bleacher:
+				_mpgm_trim_smoke_particles(p)
 			if p.has_method("zz_mpgm_style_seat_rpc"):
 				p.zz_mpgm_style_seat_rpc.rpc(anim, use_bleacher, idx, fin, is_up)
 		idx += 1
+
+
+static func _mpgm_trim_smoke_particles(root: Node) -> void:
+	if root == null or not is_instance_valid(root):
+		return
+	var stack: Array[Node] = [root]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is GPUParticles3D:
+			var gp := cur as GPUParticles3D
+			if not gp.has_meta(&"_mpgm_smoke_trimmed") and gp.amount > 12:
+				gp.set_meta(&"_mpgm_smoke_trimmed", true)
+				gp.amount = maxi(10, int(round(float(gp.amount) * 0.65)))
+		for ch in cur.get_children():
+			stack.append(ch)
