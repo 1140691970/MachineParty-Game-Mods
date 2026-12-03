@@ -1,7 +1,7 @@
 use std::{
     collections::BTreeSet,
     fs::{self, File},
-    io,
+    io::{self, Read},
     path::{Component, Path, PathBuf},
 };
 
@@ -13,6 +13,7 @@ use crate::{game, pck_loader};
 pub const EMBEDDED_CATALOG: &str = include_str!("../../../../catalog/games.json");
 const STATE_FILE: &str = ".mpgm-state.json";
 const MANIFEST_FILE: &str = ".mpgm-manifest.json";
+const MAX_ZIP_EXTRACT_BYTES: u64 = 256 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -544,8 +545,29 @@ pub fn restore_vanilla(game_root: &Path, backup_dir: &Path) -> Result<SuiteStatu
     inspect_status(game_root)
 }
 
+fn is_valid_mod_id(mod_id: &str) -> bool {
+    !mod_id.is_empty()
+        && mod_id
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
+}
+
+fn is_safe_relative_entry(entry_rel: &str) -> bool {
+    if entry_rel.is_empty() {
+        return false;
+    }
+    let p = Path::new(entry_rel);
+    if p.is_absolute() {
+        return false;
+    }
+    p.components().all(|c| matches!(c, Component::Normal(_)))
+}
+
 pub fn set_max_players(game_root: &Path, max_players: u32) -> Result<SuiteStatus, String> {
     let pck_dir = game::resolve_pck_dir(game_root).ok_or_else(|| "invalidGame".to_string())?;
+    if game::is_game_running(&pck_dir)? {
+        return Err("gameRunning".into());
+    }
     let mods_dir = pck_dir.join("mods");
     write_multiplayer_config(&mods_dir, max_players)?;
     inspect_status(game_root)
@@ -553,6 +575,19 @@ pub fn set_max_players(game_root: &Path, max_players: u32) -> Result<SuiteStatus
 
 pub fn toggle_mod(game_root: &Path, mod_id: &str, enabled: bool) -> Result<SuiteStatus, String> {
     let pck_dir = game::resolve_pck_dir(game_root).ok_or_else(|| "invalidGame".to_string())?;
+    if game::is_game_running(&pck_dir)? {
+        return Err("gameRunning".into());
+    }
+    if !enabled {
+        let catalog = load_catalog()?;
+        if catalog
+            .core_modules
+            .iter()
+            .any(|c| c.required && c.id == mod_id)
+        {
+            return Err("cannotOverwriteCore".into());
+        }
+    }
     let mods_dir = pck_dir.join("mods");
     let mut state = read_state(&mods_dir);
     if enabled {
@@ -584,8 +619,9 @@ fn find_mod_root(dir: &Path) -> Option<PathBuf> {
 fn extract_zip_safe(zip_path: &Path, dest: &Path) -> Result<(), String> {
     let file = File::open(zip_path).map_err(|_| "fileReadError".to_string())?;
     let mut archive = ZipArchive::new(file).map_err(|_| "invalidModPackage".to_string())?;
+    let mut total_written: u64 = 0;
     for i in 0..archive.len() {
-        let mut entry = archive
+        let entry = archive
             .by_index(i)
             .map_err(|_| "invalidModPackage".to_string())?;
         let Some(rel_path) = entry.enclosed_name() else {
@@ -604,8 +640,18 @@ fn extract_zip_safe(zip_path: &Path, dest: &Path) -> Result<(), String> {
             if let Some(parent) = out_path.parent() {
                 fs::create_dir_all(parent).map_err(|_| "fileWriteError".to_string())?;
             }
+            let remaining = MAX_ZIP_EXTRACT_BYTES.saturating_sub(total_written);
+            if remaining == 0 {
+                return Err("invalidModPackage".into());
+            }
             let mut out_file = File::create(&out_path).map_err(|_| "fileWriteError".to_string())?;
-            io::copy(&mut entry, &mut out_file).map_err(|_| "fileWriteError".to_string())?;
+            let mut limited = entry.take(remaining + 1);
+            let copied =
+                io::copy(&mut limited, &mut out_file).map_err(|_| "fileWriteError".to_string())?;
+            total_written = total_written.saturating_add(copied);
+            if total_written > MAX_ZIP_EXTRACT_BYTES {
+                return Err("invalidModPackage".into());
+            }
         }
     }
     Ok(())
@@ -636,21 +682,19 @@ pub fn import_external_mod(game_root: &Path, source: &Path) -> Result<SuiteStatu
         .get("id")
         .and_then(|v| v.as_str())
         .map(str::trim)
-        .filter(|s| {
-            !s.is_empty()
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'_')
-        })
+        .filter(|s| is_valid_mod_id(s))
         .ok_or_else(|| "invalidModPackage".to_string())?;
     let entry_rel = val
         .get("entry")
         .and_then(|v| v.as_str())
         .map(str::trim)
+        .filter(|s| is_safe_relative_entry(s))
         .ok_or_else(|| "invalidModPackage".to_string())?;
     if !mod_root.join(entry_rel).is_file() {
         return Err("invalidModPackage".into());
     }
-    if matches!(id, "mpm-core" | "mpgm-multiplayer" | "mpgm-bots") {
+    let catalog = load_catalog()?;
+    if catalog.core_modules.iter().any(|c| c.id == id) || catalog.games.iter().any(|g| g.id == id) {
         return Err("cannotOverwriteCore".into());
     }
 
@@ -670,13 +714,35 @@ pub fn remove_external_mod(game_root: &Path, mod_id: &str) -> Result<SuiteStatus
     if game::is_game_running(&pck_dir)? {
         return Err("gameRunning".into());
     }
-    if matches!(mod_id, "mpm-core" | "mpgm-multiplayer" | "mpgm-bots") {
+    if !is_valid_mod_id(mod_id) {
+        return Err("invalidModPackage".into());
+    }
+    let catalog = load_catalog()?;
+    if catalog.core_modules.iter().any(|c| c.id == mod_id)
+        || catalog.games.iter().any(|g| g.id == mod_id)
+    {
         return Err("cannotOverwriteCore".into());
     }
     let mods_dir = pck_dir.join("mods");
-    let target = mods_dir.join(mod_id);
-    if target.is_dir() {
-        fs::remove_dir_all(&target).map_err(|_| "fileWriteError".to_string())?;
+    let direct_target = mods_dir.join(mod_id);
+    if direct_target.is_dir() {
+        fs::remove_dir_all(&direct_target).map_err(|_| "fileWriteError".to_string())?;
+    } else if mods_dir.is_dir()
+        && let Ok(entries) = fs::read_dir(&mods_dir)
+    {
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if let Ok(raw) = fs::read_to_string(path.join("mod.json"))
+                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
+                && val.get("id").and_then(|v| v.as_str()).map(str::trim) == Some(mod_id)
+            {
+                fs::remove_dir_all(&path).map_err(|_| "fileWriteError".to_string())?;
+                break;
+            }
+        }
     }
     let mut state = read_state(&mods_dir);
     state.disabled.retain(|id| id != mod_id);

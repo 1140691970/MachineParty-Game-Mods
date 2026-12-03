@@ -7,6 +7,7 @@ extends "res://minigames/spine_breaker/scripts/spine_breaker.gd"
 ## per-round device reset, and 25-point navmesh-verified spawn pool.
 
 var mpgm_owns_spawns: bool = true
+var _mpgm_disconnected_ids: Dictionary = {}
 
 const _DEVICE_SCENE := "res://minigames/spine_breaker/components/device/spine_breaker_device.tscn"
 const _DEVICE_FUSE: Array[float] = [20.0, 15.0, 12.0]
@@ -149,6 +150,7 @@ func spawn_players():
 		_fill_spawn_pool()
 
 	player_count = want_count
+	_mpgm_disconnected_ids.clear()
 	var picks: Array = _pick_spaced_spawns(want_count)
 
 	for i in want_count:
@@ -541,11 +543,29 @@ func check_game_end():
 	for d in _mpgm_devices:
 		if is_instance_valid(d):
 			d.deactive_rpc.rpc()
-	for i in dead_players.size():
-		player_scores[dead_players[i]] = i
+	var order: Array[int] = []
+	for did in dead_players:
+		var id: int = int(did)
+		if _mpgm_disconnected_ids.has(id):
+			player_scores[id] = 0
+		elif not order.has(id):
+			order.append(id)
 	for network_id in active_players.keys():
-		player_scores[network_id] = dead_players.size()
+		var aid: int = int(network_id)
+		if not order.has(aid):
+			order.append(aid)
 		break
+	var total_n: int = order.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	for i in total_n:
+		if sb != null:
+			player_scores[order[i]] = int(sb.call("ranked_score_0based", i, total_n))
+		elif total_n <= 4:
+			player_scores[order[i]] = i
+		else:
+			var cap: int = 4 if total_n <= 8 else 5
+			player_scores[order[i]] = cap if i == total_n - 1 else mini(cap - 1, roundi(float(i) / float(maxi(1, total_n - 1)) * float(cap)))
+	set_meta(&"mpgm_scores_balanced", true)
 	player_scores_finalized.emit(player_scores)
 	var tree: SceneTree = get_tree()
 	if tree == null or not is_inside_tree():
@@ -568,5 +588,6 @@ func remove_player_rpc(_network_id: int):
 		player_instance.queue_free()
 		players.erase(_network_id)
 		active_players.erase(_network_id)
+	_mpgm_disconnected_ids[_network_id] = true
 	if not dead_players.has(_network_id):
 		dead_players.append(_network_id)

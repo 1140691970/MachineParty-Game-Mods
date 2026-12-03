@@ -99,8 +99,10 @@ var _pending_jump: bool = false
 var _pending_slide: bool = false
 var _pending_shove: bool = false
 var _pending_gadget: bool = false
+var _prev_action_bits: int = 0
 var _input_send_accum: float = 0.0
 var _sync_send_accum: float = 0.0
+var _mat_cache: Dictionary = {}
 
 # 第一人称相机与 Viewmodel
 var _cam: Camera3D = null
@@ -231,6 +233,8 @@ func _exit_tree() -> void:
 
 func _input(event: InputEvent) -> void:
 	if not _active or _ended:
+		return
+	if is_inside_tree() and get_tree().paused:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm := event as InputEventMouseMotion
@@ -820,10 +824,12 @@ func _build_level() -> void:
 	_scene["ground_d"] = _box(self, Vector3(half_w * 2.0, 0.7, TRACK_DEPTH - ZONE_C_END), Vector3(0.0, -0.35, (ZONE_C_END + TRACK_DEPTH) * 0.5), concrete_mat, "Ground_D")
 
 	# 地面工业标线与断崖警示带
-	_box(self, Vector3(half_w * 2.0, 0.02, 0.25), Vector3(0.0, 0.01, 4.5), hazard_mat)
-	_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_B_END - 0.22), hazard_mat)
-	_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_C_END + 0.22), hazard_mat)
-	_box(self, Vector3(half_w * 2.0, 0.02, 0.32), Vector3(0.0, 0.01, DOOR_Z - 0.35), red_strip_mat)
+	var level_decor: Array = []
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.25), Vector3(0.0, 0.01, 4.5), hazard_mat))
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_B_END - 0.22), hazard_mat))
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_C_END + 0.22), hazard_mat))
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.32), Vector3(0.0, 0.01, DOOR_Z - 0.35), red_strip_mat))
+	_scene["level_decor"] = level_decor
 
 	# 封闭重工业砖墙 + 管线 + 钢桁架龙门架 + 顶棚 + 暖白工矿灯管
 	var structure_nodes: Array = []
@@ -998,14 +1004,16 @@ func _build_door() -> void:
 
 	var frame_mat := _pbr_mat(Color(0.16, 0.16, 0.18), 0.45, 0.85)
 	var dw_half: float = float(_layout["door_width"]) * 0.5
+	var decor_extra: Array = _scene.get("level_decor", []) as Array
 	for s in [-1.0, 1.0]:
-		_box(self, Vector3(0.65, 4.0, 1.0), Vector3(s * (dw_half + 0.32), 2.0, DOOR_Z), frame_mat)
+		decor_extra.append(_box(self, Vector3(0.65, 4.0, 1.0), Vector3(s * (dw_half + 0.32), 2.0, DOOR_Z), frame_mat))
 	var top_light_mat := _pbr_mat(Color(0.20, 0.95, 0.50), 0.2, 0.1, 0, 0.1, 1.0, Color(0.18, 0.92, 0.46), 2.4)
 	_scene["door_beacon"] = _box(self, Vector3(_layout["door_width"], 0.28, 0.4), Vector3(0.0, 3.85, DOOR_Z - 0.3), top_light_mat)
 
 	# 终点安全屋（温暖翠绿灯光 + 防弹玻璃观察窗）
 	var safe_floor_mat := _pbr_mat(Color(0.14, 0.58, 0.36), 0.45, 0.2, 0, 0.1, 1.0, Color(0.12, 0.68, 0.40), 0.65)
-	_box(self, Vector3(half_w * 2.0, 0.05, 2.0), Vector3(0.0, 0.03, 67.0), safe_floor_mat)
+	decor_extra.append(_box(self, Vector3(half_w * 2.0, 0.05, 2.0), Vector3(0.0, 0.03, 67.0), safe_floor_mat))
+	_scene["level_decor"] = decor_extra
 
 	var glass := _pbr_mat(Color(0.55, 0.86, 0.98), 0.10, 0.05, 0, 0.1, 1.0, Color(0.2, 0.65, 0.85), 0.3, 0.26)
 	_scene["safe_glass"] = _box(self, Vector3(half_w * 2.0, 3.2, 0.22), Vector3(0.0, 1.6, 67.8), glass, "SafeRoomGlass")
@@ -1092,6 +1100,7 @@ func start_round(roster: Array) -> void:
 	_pending_slide = false
 	_pending_shove = false
 	_pending_gadget = false
+	_prev_action_bits = 0
 	_input_send_accum = 0.0
 	_sync_send_accum = 0.0
 
@@ -1133,7 +1142,7 @@ func start_round(roster: Array) -> void:
 		var nick: String = str(entry.get("nickname", "P%d" % (i + 1)))
 		var cust_raw = entry.get("customization", [])
 		var cust: Array = cust_raw if cust_raw is Array else []
-		var pt: Dictionary = points[i]
+		var pt: Dictionary = points[i % maxi(1, points.size())]
 		var is_local_player := (pid == local_id)
 
 		# 角色放大至 0.36（约 1.75m 身高），第一人称下周围队友极具视觉冲击力
@@ -1148,7 +1157,8 @@ func start_round(roster: Array) -> void:
 			actor.set_meta("mpm_local_player", true)
 			(built["visual"] as Node3D).visible = false
 			(built["label"] as Label3D).visible = false
-			actor.get_child(0).visible = false
+			if actor.get_child_count() > 0:
+				(actor.get_child(0) as Node3D).visible = false
 			_apply_fp_suit_customization(i, cust)
 
 		var warn_lbl := Label3D.new()
@@ -1171,11 +1181,15 @@ func start_round(roster: Array) -> void:
 			"x": float(pt["x"]),
 			"z": float(pt["z"]),
 			"y": 0.0,
+			"net_x": float(pt["x"]),
+			"net_y": 0.0,
+			"net_z": float(pt["z"]),
 			"vy": 0.0,
 			"grounded": true,
 			"vx": 0.0,
 			"vz": 0.0,
 			"alive": true,
+			"disconnected": false,
 			"escaped": false,
 			"slide_timer": 0.0,
 			"slide_standup": 0.0,
@@ -1204,6 +1218,8 @@ func start_round(roster: Array) -> void:
 
 
 func player_disconnected(network_id: int) -> void:
+	if _meta.has(network_id):
+		_meta[network_id]["disconnected"] = true
 	if _meta.has(network_id) and bool(_meta[network_id]["alive"]):
 		_meta[network_id]["alive"] = false
 		var tag := _meta[network_id]["tag"] as Label3D
@@ -1306,11 +1322,15 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, players
 		var m: Dictionary = _meta[pid]
 		var prev_respawns: int = int(m.get("respawns", 0))
 		var prev_escaped: bool = bool(m.get("escaped", false))
-		m["x"] = float(st[0])
-		m["y"] = float(st[1])
-		m["z"] = float(st[2])
+		m["net_x"] = float(st[0])
+		m["net_y"] = float(st[1])
+		m["net_z"] = float(st[2])
 		m["vx"] = float(st[3])
 		m["vz"] = float(st[4])
+		if Vector3(float(m["x"]) - float(st[0]), float(m["y"]) - float(st[1]), float(m["z"]) - float(st[2])).length_squared() > 6.25:
+			m["x"] = float(st[0])
+			m["y"] = float(st[1])
+			m["z"] = float(st[2])
 		m["yaw"] = float(st[5])
 		m["slide_timer"] = float(st[6])
 		m["invuln"] = float(st[7])
@@ -1392,24 +1412,37 @@ func _physics_process(delta: float) -> void:
 
 	if not _is_server_sim:
 		var loc_in: Dictionary = _read_local_input(delta)
-		if bool(loc_in["jump"]):
+		var action_bits: int = (
+			(1 if bool(loc_in["jump"]) else 0)
+			| (2 if bool(loc_in["slide"]) else 0)
+			| (4 if bool(loc_in["shove"]) else 0)
+			| (8 if bool(loc_in["gadget"]) else 0)
+		)
+		var newly_pressed: int = action_bits & ~_prev_action_bits
+		_prev_action_bits = action_bits
+		if (newly_pressed & 1) != 0:
 			_pending_jump = true
-		if bool(loc_in["slide"]):
+		if (newly_pressed & 2) != 0:
 			_pending_slide = true
-		if bool(loc_in["shove"]):
+		if (newly_pressed & 4) != 0:
 			_pending_shove = true
 			_fp_kick_anim = 1.0
-		if bool(loc_in["gadget"]):
+		if (newly_pressed & 8) != 0:
 			_pending_gadget = true
 		var move_v: Vector2 = loc_in["dir"]
 		if _meta.has(_local_pid):
 			_meta[_local_pid]["dir"] = move_v
 		_input_send_accum += delta
-		var has_action: bool = _pending_jump or _pending_slide or _pending_shove or _pending_gadget
+		var has_new_action: bool = _pending_jump or _pending_slide or _pending_shove or _pending_gadget
 		var inp_iv: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
-		if has_action or _input_send_accum >= inp_iv:
+		if has_new_action or _input_send_accum >= inp_iv:
 			_input_send_accum = 0.0
-			var flags: int = (1 if _pending_jump else 0) | (2 if _pending_slide else 0) | (4 if _pending_shove else 0) | (8 if _pending_gadget else 0)
+			var flags: int = (
+				(1 if (_pending_jump or bool(loc_in["jump"])) else 0)
+				| (2 if (_pending_slide or bool(loc_in["slide"])) else 0)
+				| (4 if (_pending_shove or bool(loc_in["shove"])) else 0)
+				| (8 if (_pending_gadget or bool(loc_in["gadget"])) else 0)
+			)
 			_pending_jump = false
 			_pending_slide = false
 			_pending_shove = false
@@ -1418,6 +1451,15 @@ func _physics_process(delta: float) -> void:
 				_rpc_client_input.rpc_id(1, move_v.x, move_v.y, _fp_yaw, flags)
 		_step_drones(delta)
 		_advance_obstacles(delta)
+		var lerp_t: float = clampf(delta * 18.0, 0.0, 1.0)
+		for pid in _meta:
+			var pm: Dictionary = _meta[pid]
+			var nx: float = float(pm.get("net_x", pm["x"])) + float(pm.get("vx", 0.0)) * delta * 0.35
+			var ny: float = float(pm.get("net_y", pm["y"]))
+			var nz: float = float(pm.get("net_z", pm["z"])) + float(pm.get("vz", 0.0)) * delta * 0.35
+			pm["x"] = lerpf(float(pm["x"]), nx, lerp_t)
+			pm["y"] = lerpf(float(pm["y"]), ny, lerp_t)
+			pm["z"] = lerpf(float(pm["z"]), nz, lerp_t)
 		var local_sliding: bool = _meta.has(_local_pid) and float(_meta[_local_pid].get("slide_timer", 0.0)) > 0.0
 		_update_fp_camera(delta, move_v, local_sliding)
 		for pid in _meta:
@@ -1621,9 +1663,15 @@ func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float, gap_x
 		min_y = 0.0
 		max_y = 0.90
 		half_z = 0.30
-		var bar_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.55, 0.24, 0.14), 0.48, 0.72, Vector3(0.5, 0.5, 0.5))
-		var warn_tube := _pbr_mat(Color(0.95, 0.62, 0.12), 0.32, 0.20, 0, 0.1, 1.0, Color(0.95, 0.50, 0.08), 1.4)
-		var post_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.20, 0.18, 0.17), 0.50, 0.80, Vector3(0.4, 0.4, 0.4))
+		if not _mat_cache.has("obs_bar"):
+			_mat_cache["obs_bar"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.55, 0.24, 0.14), 0.48, 0.72, Vector3(0.5, 0.5, 0.5))
+		if not _mat_cache.has("obs_warn"):
+			_mat_cache["obs_warn"] = _pbr_mat(Color(0.95, 0.62, 0.12), 0.32, 0.20, 0, 0.1, 1.0, Color(0.95, 0.50, 0.08), 1.4)
+		if not _mat_cache.has("obs_post"):
+			_mat_cache["obs_post"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.20, 0.18, 0.17), 0.50, 0.80, Vector3(0.4, 0.4, 0.4))
+		var bar_mat: Material = _mat_cache["obs_bar"]
+		var warn_tube: Material = _mat_cache["obs_warn"]
+		var post_mat: Material = _mat_cache["obs_post"]
 		_box(root, Vector3(half_w * 2.0, 0.18, 0.26), Vector3(0.0, 0.30, 0.0), bar_mat)
 		_box(root, Vector3(half_w * 2.0, 0.14, 0.22), Vector3(0.0, 0.76, 0.0), warn_tube)
 		for sx in [-half_w + 0.15, half_w - 0.15]:
@@ -1633,8 +1681,12 @@ func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float, gap_x
 		min_y = 0.95
 		max_y = 2.60
 		half_z = 0.35
-		var beam_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.30, 0.20, 0.15), 0.55, 0.75, Vector3(0.35, 0.35, 0.35))
-		var strip_mat := _pbr_mat(Color(0.90, 0.58, 0.12), 0.42, 0.25, 0, 0.1, 1.0, Color(0.85, 0.46, 0.08), 0.85)
+		if not _mat_cache.has("obs_beam"):
+			_mat_cache["obs_beam"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.30, 0.20, 0.15), 0.55, 0.75, Vector3(0.35, 0.35, 0.35))
+		if not _mat_cache.has("obs_strip"):
+			_mat_cache["obs_strip"] = _pbr_mat(Color(0.90, 0.58, 0.12), 0.42, 0.25, 0, 0.1, 1.0, Color(0.85, 0.46, 0.08), 0.85)
+		var beam_mat: Material = _mat_cache["obs_beam"]
+		var strip_mat: Material = _mat_cache["obs_strip"]
 		_box(root, Vector3(half_w * 2.0, 1.45, 0.56), Vector3(0.0, 1.85, 0.0), beam_mat)
 		_box(root, Vector3(half_w * 2.0, 0.14, 0.60), Vector3(0.0, 1.04, 0.0), strip_mat)
 
@@ -1643,8 +1695,12 @@ func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float, gap_x
 		max_y = 2.80
 		half_z = 0.42
 		has_gap = true
-		var wall_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.26, 0.23, 0.21), 0.56, 0.72, Vector3(0.32, 0.32, 0.32))
-		var edge_mat := _pbr_mat(Color(0.22, 0.78, 0.42), 0.35, 0.2, 0, 0.1, 1.0, Color(0.18, 0.72, 0.36), 1.3)
+		if not _mat_cache.has("obs_wall"):
+			_mat_cache["obs_wall"] = _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.26, 0.23, 0.21), 0.56, 0.72, Vector3(0.32, 0.32, 0.32))
+		if not _mat_cache.has("obs_edge"):
+			_mat_cache["obs_edge"] = _pbr_mat(Color(0.22, 0.78, 0.42), 0.35, 0.2, 0, 0.1, 1.0, Color(0.18, 0.72, 0.36), 1.3)
+		var wall_mat: Material = _mat_cache["obs_wall"]
+		var edge_mat: Material = _mat_cache["obs_edge"]
 		var gap_l := gap_x - gap_width * 0.5
 		var gap_r := gap_x + gap_width * 0.5
 		var left_w := gap_l - (-half_w)
@@ -2004,7 +2060,9 @@ func _use_gadget(pid: int, m: Dictionary) -> void:
 		_gadgets.append({"type": "chicken", "node": node, "x": drop_p.x, "z": drop_p.y, "timer": 0.0, "shrieking": false, "owner": pid})
 
 	elif gtype == "oil":
-		var mat := _pbr_mat(Color(0.05, 0.06, 0.08), 0.10, 0.88, 808, 0.2, 1.0, Color(0.14, 0.12, 0.24), 0.35, 0.92)
+		if not _mat_cache.has("gadget_oil"):
+			_mat_cache["gadget_oil"] = _pbr_mat(Color(0.05, 0.06, 0.08), 0.10, 0.88, 808, 0.2, 1.0, Color(0.14, 0.12, 0.24), 0.35, 0.92)
+		var mat: Material = _mat_cache["gadget_oil"]
 		var drop_p := Vector2(px, pz) - aim_dir * 0.7
 		var node := _cyl(_fx_root, 1.9, 1.9, 0.02, Vector3(drop_p.x, 0.02, drop_p.y), mat, "", 24)
 		_gadgets.append({"type": "oil", "node": node, "x": drop_p.x, "z": drop_p.y, "timer": 0.0, "owner": pid})
@@ -2311,7 +2369,13 @@ func _check_end() -> void:
 
 
 func _rankings() -> Array:
-	var pids: Array = _meta.keys()
+	var pids: Array = []
+	for pid in _meta.keys():
+		var m: Dictionary = _meta[pid]
+		if bool(m.get("disconnected", false)):
+			_scores[pid] = 0
+		else:
+			pids.append(pid)
 	pids.sort_custom(func(a, b):
 		var ma: Dictionary = _meta[a]
 		var mb: Dictionary = _meta[b]
@@ -2327,11 +2391,33 @@ func _rankings() -> Array:
 	)
 	var out: Array = []
 	var n: int = pids.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	var cur_rank: int = 1
 	for i in range(n):
 		var pid = pids[i]
-		var rank: int = i + 1
-		_scores[pid] = maxi(1, n - rank + 1)
-		out.append({"pid": pid, "rank": rank})
+		if i > 0:
+			var ma: Dictionary = _meta[pids[i - 1]]
+			var mb: Dictionary = _meta[pid]
+			var same_tie: bool = (
+				bool(ma["escaped"]) == bool(mb["escaped"])
+				and bool(ma["alive"]) == bool(mb["alive"])
+				and (
+					(bool(ma["escaped"]) and absf(float(ma["finish_time"]) - float(mb["finish_time"])) < 0.05)
+					or (not bool(ma["escaped"]) and absf(float(ma["z"]) - float(mb["z"])) < 0.05)
+				)
+			)
+			if not same_tie:
+				cur_rank = i + 1
+		if sb != null:
+			_scores[pid] = int(sb.call("ranked_score_1based", cur_rank, n))
+		elif n <= 4:
+			_scores[pid] = maxi(1, n - cur_rank + 1)
+		else:
+			var cap: int = 4 if n <= 8 else 5
+			var idx_from_bot: int = n - cur_rank
+			var b_sc: int = cap if idx_from_bot == n - 1 else mini(cap - 1, roundi(float(idx_from_bot) / float(maxi(1, n - 1)) * float(cap)))
+			_scores[pid] = 1 + b_sc
+		out.append({"pid": pid, "rank": cur_rank})
 	return out
 
 

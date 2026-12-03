@@ -476,13 +476,24 @@ static func rank_entries(entries: Array) -> Array:
 
 
 static func official_scores(ranked: Array) -> Dictionary:
-	## 换算成官方跨小游戏累计积分（第 1 名 N 分，依次递减，最低 1 分）。
+	## 换算成官方跨小游戏累计积分（4人以下 1-N 分，5-8人 1-5 分，9-12人 1-6 分）。
 	var out: Dictionary = {}
 	var total: int = ranked.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 	for raw in ranked:
 		var e: Dictionary = raw
-		var rank: int = int(e.get("rank", 1))
-		out[int(e.get("network_id", 0))] = maxi(1, total - rank + 1)
+		var rank: int = clampi(int(e.get("rank", 1)), 1, maxi(1, total))
+		var pts: int = 1
+		if sb != null:
+			pts = int(sb.call("ranked_score_1based", rank, total))
+		elif total <= 4:
+			pts = maxi(1, total - rank + 1)
+		else:
+			var cap: int = 4 if total <= 8 else 5
+			var idx_bot: int = total - rank
+			var b_sc: int = cap if idx_bot == total - 1 else mini(cap - 1, roundi(float(idx_bot) / float(maxi(1, total - 1)) * float(cap)))
+			pts = 1 + b_sc
+		out[int(e.get("network_id", 0))] = pts
 	return out
 
 

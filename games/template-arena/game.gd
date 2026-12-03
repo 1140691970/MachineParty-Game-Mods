@@ -99,7 +99,7 @@ func start_round(roster: Array) -> void:
 			actor.set_meta("mpm_local_player", true)
 		add_child(actor)
 		_actors[pid] = actor
-		_scores[pid] = 10
+		_scores[pid] = 0
 
 
 func player_disconnected(network_id: int) -> void:
@@ -108,6 +108,7 @@ func player_disconnected(network_id: int) -> void:
 		if is_instance_valid(a):
 			(a as Node).queue_free()
 		_actors.erase(network_id)
+	_scores.erase(network_id)
 
 
 func _physics_process(delta: float) -> void:
@@ -121,6 +122,20 @@ func _physics_process(delta: float) -> void:
 	if _elapsed >= ROUND_TIME:
 		_ended = true
 		_active = false
+		var pids: Array = _actors.keys()
+		var n: int = pids.size()
+		var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+		for idx in range(n):
+			var pid = pids[idx]
+			if sb != null:
+				_scores[pid] = int(sb.call("ranked_score_1based", idx + 1, n))
+			elif n <= 4:
+				_scores[pid] = maxi(1, n - idx)
+			else:
+				var cap: int = 4 if n <= 8 else 5
+				var idx_bot: int = n - 1 - idx
+				var b_sc: int = cap if idx_bot == n - 1 else mini(cap - 1, roundi(float(idx_bot) / float(maxi(1, n - 1)) * float(cap)))
+				_scores[pid] = 1 + b_sc
 		if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 			round_finished.emit(_scores)
 

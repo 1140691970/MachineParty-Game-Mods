@@ -93,6 +93,9 @@ func _run_gun_branch(
 		await sg.rotation_finished
 		if not active or not is_instance_valid(sg):
 			break
+		if not is_instance_valid(player):
+			sequential = false
+			continue
 		sequential = true
 		var p_nid: int = int(player.player_presence.network_id) if player.player_presence != null else int(nid)
 		sg.verifiy_player_rpc.rpc(eliminate_ids.has(p_nid), p_nid)

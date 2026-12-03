@@ -100,6 +100,9 @@ func update_player_list(_player_list: Array):
 
 	for seat_idx in range(players.size()):
 		if not active_seats.has(seat_idx):
+			var bot_seats: Dictionary = _mpgm_get_bot_seats()
+			if bot_seats.has(seat_idx):
+				continue
 			_mpgm_set_slot_active(players[seat_idx], false)
 			_mpgm_seat_appearance_sig.erase(seat_idx)
 			if seat_idx < nametags.size() and is_instance_valid(nametags[seat_idx]) and "text" in nametags[seat_idx]:
@@ -109,8 +112,15 @@ func update_player_list(_player_list: Array):
 	if is_instance_valid(debug_player_label):
 		debug_player_label.text = ", ".join(debug_player_text)
 
-	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
-		start_button.disabled = cp.size() <= 1
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server() and is_instance_valid(start_button):
+		var non_debug_humans: int = 0
+		for pid in cp.keys():
+			var info = cp[pid]
+			if info is Dictionary and bool((info as Dictionary).get("debug", false)):
+				continue
+			non_debug_humans += 1
+		var total_participants: int = non_debug_humans + _mpgm_get_bot_count()
+		start_button.disabled = total_participants <= 1
 
 		if allow_single_player:
 			start_button.disabled = false
@@ -122,3 +132,34 @@ func update_player_list(_player_list: Array):
 			start_button.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_DISABLED
 		else:
 			start_button.focus_behavior_recursive = Control.FOCUS_BEHAVIOR_INHERITED
+
+
+func _mpgm_get_bots_node():
+	if not Engine.has_meta(&"mpgm_bots"):
+		return null
+	var bm = Engine.get_meta(&"mpgm_bots")
+	if bm is Dictionary:
+		var n = (bm as Dictionary).get("node", null)
+		if is_instance_valid(n):
+			return n
+	return null
+
+
+func _mpgm_get_bot_count() -> int:
+	var bots_node = _mpgm_get_bots_node()
+	if bots_node != null and bots_node.has_method("get_bot_count"):
+		return int(bots_node.call("get_bot_count"))
+	if Engine.has_meta(&"mpgm_bots"):
+		var bm = Engine.get_meta(&"mpgm_bots")
+		if bm is Dictionary and (bm as Dictionary).get("bots") is Dictionary:
+			return ((bm as Dictionary).get("bots") as Dictionary).size()
+	return 0
+
+
+func _mpgm_get_bot_seats() -> Dictionary:
+	var bots_node = _mpgm_get_bots_node()
+	if bots_node != null and bots_node.has_method("get_occupied_bot_seats"):
+		var res = bots_node.call("get_occupied_bot_seats")
+		if res is Dictionary:
+			return res as Dictionary
+	return {}

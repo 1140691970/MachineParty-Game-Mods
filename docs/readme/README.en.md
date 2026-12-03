@@ -9,7 +9,7 @@
 Automatically detects your local Steam copy of [Machine Party](https://store.steampowered.com/app/4108000/Machine_Party/), installs the suite with verified SHA-256 backups, and cleanly restores the vanilla game at any time.
 
 <p align="center">
-  <a href="../../CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.1-C99A49?style=flat-square" height="24" alt="Release: v0.0.1"></a>
+  <a href="../../CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.2-C99A49?style=flat-square" height="24" alt="Release: v0.0.2"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-64748B?style=flat-square" height="24" alt="License: GPL-3.0-only"></a>
 </p>
 
@@ -45,7 +45,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below) |
 | `games/template-sprint/`, `games/template-arena/` | Minimal 3D minigame starter templates with bot AI |
 | `apps/desktop/` | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets) |
-| `catalog/games.json` | Single source of truth for modules and minigames (suite `v0.0.1`) |
+| `catalog/games.json` | Single source of truth for modules and minigames (suite `v0.0.2`) |
 | `scripts/` | Deterministic packager, release builder, contract tests, local debug runner, and scaffold tool |
 
 ## Built-in Modules & Minigames
@@ -55,14 +55,14 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | Module | Version | Author | Notes |
 | --- | --- | --- | --- |
 | `core/mpm-core` | `v0.2.0` | JamesGZM | Official MIT shared runtime (Hub v3, `team_support`, `fx_pool`, `event_bus`, `hook_chain`) |
-| `core/mpgm-multiplayer` | `v0.0.1` | k | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
-| `core/mpgm-bots` | `v0.0.1` | k | 2–12P multi-difficulty lobby bots & auto-fill |
+| `core/mpgm-multiplayer` | `v0.0.2` | k | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
+| `core/mpgm-bots` | `v0.0.2` | k | 2–12P multi-difficulty lobby bots & auto-fill |
 
 ### Minigames (10)
 
 | Minigame | Version | Author | Category | Description |
 | --- | --- | --- | --- | --- |
-| `play-dead-gatling` | `v0.0.1` | k | Race | 80m wreckage escape: dodge gatling fire and slide under the closing blast door |
+| `play-dead-gatling` | `v0.0.2` | k | Race | 80m wreckage escape: dodge gatling fire and slide under the closing blast door |
 | `roller-carnival` | `v0.1.16` | JamesGZM | Race | Jump or duck as rollers accelerate across dynamic player counts |
 | `bubble-blitz` | `v0.1.10` | JamesGZM | Party | Fast 3-HP water-bubble arena across 4 randomized maps with conveyor belts |
 | `spike-ring` | `v0.1.8` | JamesGZM | Survival | 60s circular pit survival: dodge lasers & shrinking ring while shoving rivals |
@@ -70,8 +70,8 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `bomb-cart` | `v0.1.5` | JamesGZM | Party | 2–4 team 75s adaptive rail assault (requires Team Party mod) |
 | `voltage-greed` | `v0.1.3` | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage |
 | `bonus-standoff` | `v0.1.3` | JamesGZM | Party | 5-round vault round-table showdown (pure mouse controls) |
-| `template-sprint` | `v0.0.1` | k | Race | Minimal 3D sprint starter template with bot AI |
-| `template-arena` | `v0.0.1` | k | Survival | Minimal 3D circular arena starter template that scales with player count |
+| `template-sprint` | `v0.0.2` | k | Race | Minimal 3D sprint starter template with bot AI |
+| `template-arena` | `v0.0.2` | k | Survival | Minimal 3D circular arena starter template that scales with player count |
 
 ## Quick Start
 

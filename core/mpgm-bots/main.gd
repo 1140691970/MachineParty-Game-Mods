@@ -9,7 +9,8 @@ const META_KEY := &"mpgm_bots"
 const REG_RES_DIR := "res://mods_mpgm_bots/"
 const LOBBY := "res://scenes/lobby/scripts/lobby_scene.gd"
 const JUNK_GAME := "res://minigames/junk_platform/scripts/junk_platform.gd"
-const FIRST_ID := 2147483647
+const BOT_FIRST_ID := 2147483647
+var FIRST_ID: int = BOT_FIRST_ID
 
 const HELPER_SCRIPTS := [
 	"bot_difficulty.gd",
@@ -94,6 +95,8 @@ var _bot_pose_sync_accum: float = 0.0
 var _bot_pose_heartbeat: float = 0.0
 var _last_sent_bot_poses: Dictionary = {} # instance_id -> [pos, yaw, alive, ratio]
 var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_vis}
+var _roster_synced_from_server: bool = false
+var _last_minigame_iid: int = 0
 
 
 func _mod_init(loader) -> void:
@@ -229,9 +232,54 @@ func _connect_network() -> void:
 		network.on_peer_connected.connect(_peer_connected)
 
 
+func get_bot_count() -> int:
+	return bots.size()
+
+
+func get_occupied_bot_seats() -> Dictionary:
+	var occupied: Dictionary = {}
+	if bots.is_empty():
+		return occupied
+	var seats: Array[int] = _lobby_seats()
+	for seat in range(seats.size()):
+		var id: int = seats[seat]
+		if bots.has(id):
+			occupied[seat] = id
+	return occupied
+
+
+func evict_bots_for_human(extra_humans: int = 1, known_humans: int = -1, explicit_cap: int = -1) -> int:
+	if not _is_connected_server() or bots.is_empty():
+		return 0
+	var cap: int = explicit_cap if explicit_cap > 0 else _capacity()
+	var humans: int = known_humans if known_humans >= 0 else _humans()
+	var need_evict: int = (humans + maxi(0, extra_humans) + bots.size()) - cap
+	if need_evict <= 0:
+		return 0
+	var ordered_ids: Array = bots.keys()
+	ordered_ids.sort_custom(func(a, b): return int(bots[a]) > int(bots[b]))
+	var removed: int = 0
+	for raw_id in ordered_ids:
+		if removed >= need_evict:
+			break
+		var bid: int = int(raw_id)
+		bots.erase(bid)
+		outfits.erase(bid)
+		bot_difficulties.erase(bid)
+		removed += 1
+	if removed > 0:
+		shown_seats.clear()
+		_reserve(bots.size())
+		_changed()
+	return removed
+
+
 func _peer_connected(id: int) -> void:
-	if _is_connected_server() and not bots.is_empty():
-		_sync_roster.rpc_id(id, bots, outfits, bot_difficulties)
+	if _is_connected_server():
+		if not bots.is_empty():
+			evict_bots_for_human(0)
+		if not bots.is_empty():
+			_sync_roster.rpc_id(id, bots, outfits, bot_difficulties)
 
 
 func _match_script_chain(node: Node) -> String:
@@ -269,13 +317,15 @@ func _schedule_bots_loaded(node: Node) -> void:
 func _mark_bots_loaded(node: Node) -> void:
 	if not is_instance_valid(node) or not node.is_inside_tree() or not _is_connected_server():
 		return
+	if not ("players_loaded" in node):
+		return
 	if bool(node.get("is_all_player_loaded")):
 		return
 	for id in bots:
 		if not node.players_loaded.has(id):
 			node.players_loaded.append(id)
 	var players = get_node_or_null("/root/PlayerManager")
-	if players != null and node.players_loaded.size() >= players.player_presences.size() and not bool(node.get("is_all_player_loaded")):
+	if players != null and "player_presences" in players and node.players_loaded.size() >= players.player_presences.size() and not bool(node.get("is_all_player_loaded")):
 		if node.has_method("all_players_loaded"):
 			node.all_players_loaded()
 
@@ -287,7 +337,15 @@ func _track_actor(actor: Node, kind: String) -> void:
 
 
 func _enter_lobby(node: Node) -> void:
-	_reset()
+	if _is_connected_server() or not _roster_synced_from_server:
+		_reset()
+	else:
+		tracked_actors.clear()
+		_remote_bot_targets.clear()
+		_last_sent_bot_poses.clear()
+		shown_seats.clear()
+		match_seats.clear()
+		game = null
 	lobby = node
 	locked = false
 	lobby.ready.connect(_setup_panel, CONNECT_ONE_SHOT)
@@ -301,13 +359,18 @@ func _enter_lobby(node: Node) -> void:
 func _on_capacity_changed(_payload: Dictionary = {}) -> void:
 	shown_seats.clear()
 	var cap: int = _capacity()
+	var erased: bool = false
 	while _humans() + bots.size() > cap and not bots.is_empty():
 		var last_id: int = int(bots.keys()[-1])
 		bots.erase(last_id)
 		outfits.erase(last_id)
 		bot_difficulties.erase(last_id)
+		erased = true
 	_reserve(bots.size())
-	_draw_rows()
+	if erased:
+		_changed()
+	else:
+		_draw_rows()
 
 
 func _style_bot_button(btn: Button) -> void:
@@ -522,8 +585,10 @@ func _can_edit() -> bool:
 		is_instance_valid(lobby)
 		and not locked
 		and _is_connected_server()
-		and lobby.lobby_handler.active
-		and not lobby.loading
+		and ("lobby_handler" in lobby)
+		and is_instance_valid(lobby.lobby_handler)
+		and bool(lobby.lobby_handler.active)
+		and not bool(lobby.loading)
 		and _network() != null
 		and _network().active_backend != null
 	)
@@ -549,9 +614,9 @@ func _humans() -> int:
 	if net == null or net.active_backend == null:
 		return 1
 	var backend = net.active_backend
-	var count: int = backend.connected_players.size()
+	var count: int = backend.connected_players.size() if ("connected_players" in backend and backend.connected_players is Dictionary) else 1
 	var steam = _steam()
-	if steam != null and int(backend.lobby_id) > 0:
+	if steam != null and "lobby_id" in backend and int(backend.lobby_id) > 0:
 		count = maxi(count, int(steam.getNumLobbyMembers(backend.lobby_id)))
 	return maxi(1, count)
 
@@ -562,7 +627,7 @@ func _reserve(bot_count: int) -> bool:
 		return true
 	var backend = net.active_backend
 	var steam = _steam()
-	if steam == null or int(backend.lobby_id) <= 0:
+	if steam == null or not ("lobby_id" in backend) or int(backend.lobby_id) <= 0:
 		return true
 	var total_cap: int = _capacity()
 	var human_limit: int = maxi(_humans(), total_cap - bot_count)
@@ -579,8 +644,13 @@ func _random_outfit() -> Array:
 	var used := outfits.values()
 	var choices: Array = []
 	var colors: Array = get_node("/root/Globals").suit_colors
-	var host: Array = _network().active_backend.self_data.customization
-	used.append([host[0], host[1], host[2] if colors.has(host[2]) else "blue"])
+	var net = _network()
+	var backend = net.active_backend if net != null else null
+	var self_data = backend.get("self_data") if backend != null and "self_data" in backend else null
+	if self_data is Dictionary and (self_data as Dictionary).get("customization") is Array:
+		var host: Array = (self_data as Dictionary).get("customization") as Array
+		if host.size() >= 3:
+			used.append([host[0], host[1], host[2] if colors.has(host[2]) else "blue"])
 	for hat in ["", "beer_hat", "cap_blade", "tophat", "traffic_cone", "maska_helmet", "drill_sgt_hat", "hard_hat"]:
 		for glasses in ([""] if hat == "maska_helmet" else ["", "sunglasses", "reading_glasses"]):
 			for color in colors:
@@ -590,37 +660,50 @@ func _random_outfit() -> Array:
 	return choices.pick_random() if not choices.is_empty() else ["", "", "blue"]
 
 
-func _add() -> void:
+func _add_bot_entry() -> bool:
 	if not _can_edit() or not _has_space():
-		return
+		return false
 	var number := 1
-	while bots.values().has(number) or _network().active_backend.connected_players.has(FIRST_ID - number):
+	var net = _network()
+	var cp: Dictionary = net.active_backend.connected_players if (net != null and net.active_backend != null and "connected_players" in net.active_backend) else {}
+	while bots.values().has(number) or cp.has(FIRST_ID - number):
 		number += 1
 	var bot_id := FIRST_ID - number
 	bots[bot_id] = number
 	outfits[bot_id] = _random_outfit()
 	bot_difficulties[bot_id] = default_preset
-	_reserve(bots.size())
-	_changed()
+	return true
+
+
+func _add() -> void:
+	if _add_bot_entry():
+		_reserve(bots.size())
+		_changed()
 
 
 func _fill() -> void:
 	if not _can_edit():
 		return
 	var guard := 0
+	var added_any: bool = false
 	while _has_space() and guard < 12:
-		var before := bots.size()
-		_add()
-		if bots.size() == before:
+		if not _add_bot_entry():
 			break
+		added_any = true
 		guard += 1
+	if added_any:
+		_reserve(bots.size())
+		_changed()
 
 
 func _clear_all() -> void:
-	if not _can_edit():
+	if not _can_edit() or bots.is_empty():
 		return
-	for id in bots.keys().duplicate():
-		_remove(int(id))
+	bots.clear()
+	outfits.clear()
+	bot_difficulties.clear()
+	_reserve(0)
+	_changed()
 
 
 func _remove(id: int) -> void:
@@ -650,6 +733,7 @@ func _changed() -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _sync_roster(roster: Dictionary, appearances: Dictionary, difficulties: Dictionary = {}) -> void:
+	_roster_synced_from_server = true
 	bots.clear()
 	for k in roster.keys():
 		bots[int(k)] = int(roster[k])
@@ -720,10 +804,14 @@ func _game_ready(node: Node) -> void:
 	game.tree_exiting.connect(_reset, CONNECT_ONE_SHOT)
 	if not _is_connected_server() or bots.is_empty():
 		return
-	var players = get_node("/root/PlayerManager")
+	var players = get_node_or_null("/root/PlayerManager")
+	if players == null:
+		return
 	for id in bots:
-		var outfit: Array = outfits[id]
+		var outfit: Array = outfits.get(id, ["", "", "blue"])
 		var presence = players.add_player(id, outfit.duplicate())
+		if presence == null or not is_instance_valid(presence):
+			continue
 		_configure_presence(id, players.get_path_to(presence), bots[id], outfit)
 		game.total_score_by_network_id[id] = 0
 		game.game_score_by_network_id[id] = 0
@@ -760,16 +848,16 @@ func _apply_presence_config(players: Node, p: Node, id: int, number: int, outfit
 	players.player_presences[id] = p
 
 
-func _retry_configure_presence(id: int, path: NodePath, number: int, outfit: Array, attempt: int) -> void:
+func _retry_configure_presence(id: int, path: NodePath, number: int, outfit: Array, deadline_msec: int) -> void:
+	if Time.get_ticks_msec() > deadline_msec:
+		return
 	var players = get_node_or_null("/root/PlayerManager")
 	if players == null:
-		if attempt < 30:
-			call_deferred("_retry_configure_presence", id, path, number, outfit, attempt + 1)
+		call_deferred("_retry_configure_presence", id, path, number, outfit, deadline_msec)
 		return
 	var p = players.get_node_or_null(path)
 	if p == null:
-		if attempt < 30:
-			call_deferred("_retry_configure_presence", id, path, number, outfit, attempt + 1)
+		call_deferred("_retry_configure_presence", id, path, number, outfit, deadline_msec)
 		return
 	_apply_presence_config(players, p, id, number, outfit)
 
@@ -778,11 +866,11 @@ func _retry_configure_presence(id: int, path: NodePath, number: int, outfit: Arr
 func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) -> void:
 	var players = get_node_or_null("/root/PlayerManager")
 	if players == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, 1)
+		call_deferred("_retry_configure_presence", id, path, number, outfit, Time.get_ticks_msec() + 3000)
 		return
 	var p = players.get_node_or_null(path)
 	if p == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, 1)
+		call_deferred("_retry_configure_presence", id, path, number, outfit, Time.get_ticks_msec() + 3000)
 		return
 	_apply_presence_config(players, p, id, number, outfit)
 
@@ -824,7 +912,12 @@ func seats_for_round(presences: Dictionary) -> Array[int]:
 
 
 func _show_lobby_seats() -> void:
+	if not is_instance_valid(lobby) or not ("lobby_handler" in lobby):
+		return
 	var handler = lobby.lobby_handler
+	if handler == null or not is_instance_valid(handler) or not ("players" in handler):
+		return
+	var seat_map = lobby.get("player_order_by_seat")
 	var seats := _lobby_seats()
 	var highest_bot_seat: int = 0
 	for s_i in range(seats.size()):
@@ -837,26 +930,39 @@ func _show_lobby_seats() -> void:
 			if mp_node != null and is_instance_valid(mp_node) and mp_node.has_method("ensure_lobby_seats_ready"):
 				mp_node.call("ensure_lobby_seats_ready", lobby, highest_bot_seat)
 	for seat in mini(seats.size(), handler.players.size()):
+		var slot = handler.players[seat]
+		if not is_instance_valid(slot):
+			continue
+		var human_id: int = -1
+		if seat_map is Dictionary and (seat_map as Dictionary).has(seat):
+			human_id = int((seat_map as Dictionary)[seat])
+		elif seat_map is Array and seat < (seat_map as Array).size():
+			human_id = int((seat_map as Array)[seat])
+		if human_id > 0 and not bots.has(human_id):
+			shown_seats.erase(seat)
+			continue
 		var id := seats[seat]
 		if not bots.has(id):
 			if shown_seats.erase(seat) and id < 0:
-				handler.players[seat].visible = false
-				handler.players[seat].process_mode = Node.PROCESS_MODE_DISABLED
+				slot.visible = false
+				slot.process_mode = Node.PROCESS_MODE_DISABLED
 				if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
 					handler.nametags[seat].text = ""
 			continue
-		var appearance := [id, outfits[id]]
-		if shown_seats.get(seat) != appearance or not handler.players[seat].visible:
+		var outfit: Array = outfits.get(id, ["", "", "blue"])
+		if outfit.size() < 3:
+			outfit = ["", "", "blue"]
+		var appearance := [id, outfit]
+		if shown_seats.get(seat) != appearance or not slot.visible:
 			var assigner = handler.customization_assigners[seat] if seat < handler.customization_assigners.size() else null
-			var outfit: Array = outfits[id]
-			if assigner != null:
+			if is_instance_valid(assigner):
 				assigner.assign_hat(outfit[0])
 				assigner.assign_glasses(outfit[1])
 				assigner.assign_suit_color(outfit[2])
 			if seat < handler.nametags.size() and is_instance_valid(handler.nametags[seat]):
 				handler.nametags[seat].text = "Bot %d" % bots[id]
-			handler.players[seat].visible = true
-			handler.players[seat].process_mode = Node.PROCESS_MODE_INHERIT
+			slot.visible = true
+			slot.process_mode = Node.PROCESS_MODE_INHERIT
 			shown_seats[seat] = appearance
 
 
@@ -916,19 +1022,26 @@ func _process(_delta: float) -> void:
 		if _lobby_ui_accum >= 0.25:
 			_lobby_ui_accum = 0.0
 			var editable := _can_edit()
-			panel.visible = lobby.lobby_handler.active and not lobby.loading and (editable or not bots.is_empty())
+			var handler_active: bool = ("lobby_handler" in lobby) and is_instance_valid(lobby.lobby_handler) and bool(lobby.lobby_handler.active)
+			panel.visible = handler_active and not bool(lobby.loading) and (editable or not bots.is_empty())
 			if panel.visible and (not bots.is_empty() or not shown_seats.is_empty()):
 				_show_lobby_seats()
 			var space := _has_space()
-			add_button.visible = editable
-			fill_button.visible = editable
-			clear_button.visible = editable
+			if is_instance_valid(add_button):
+				add_button.visible = editable
+			if is_instance_valid(fill_button):
+				fill_button.visible = editable
+			if is_instance_valid(clear_button):
+				clear_button.visible = editable
 			if is_instance_valid(default_diff_button):
 				default_diff_button.visible = editable
 			if editable:
-				add_button.disabled = not space
-				fill_button.disabled = not space
-				clear_button.disabled = bots.is_empty()
+				if is_instance_valid(add_button):
+					add_button.disabled = not space
+				if is_instance_valid(fill_button):
+					fill_button.disabled = not space
+				if is_instance_valid(clear_button):
+					clear_button.disabled = bots.is_empty()
 				_refresh_default_diff_button()
 	if bots.is_empty() or not is_instance_valid(game) or not _is_connected_server():
 		return
@@ -940,7 +1053,7 @@ func _process(_delta: float) -> void:
 			if _brief_ready_accum >= 0.25:
 				_brief_ready_accum = 0.0
 				for id in bots:
-					if brief.players_ready.get(id, true) == false:
+					if not brief.players_ready.has(id) or brief.players_ready.get(id, false) == false:
 						brief.set_ready_rpc.rpc(id, true)
 
 	# Re-apply desired inputs after vanilla _process frames so host keyboard/DynamicInput never zeroes bot movement.
@@ -1012,10 +1125,10 @@ func _broadcast_bot_poses_batch(force_all: bool = false) -> void:
 		if not (actor is Node3D):
 			continue
 		var presence = actor.get("player_presence") if "player_presence" in actor else null
-		if presence == null or not ("network_id" in presence):
+		if presence == null or not is_instance_valid(presence) or not ("network_id" in presence):
 			continue
 		var nid: int = int(presence.get("network_id"))
-		if not (bots.has(nid) or nid >= 2147480000):
+		if not bots.has(nid):
 			continue
 		var a3: Node3D = actor as Node3D
 		var pos: Vector3 = a3.global_position
@@ -1049,7 +1162,7 @@ func _find_tracked_actor_by_nid(nid: int) -> Node:
 			continue
 		if "player_presence" in actor:
 			var pres = actor.get("player_presence")
-			if pres != null and "network_id" in pres and int(pres.get("network_id")) == nid:
+			if pres != null and is_instance_valid(pres) and "network_id" in pres and int(pres.get("network_id")) == nid:
 				return actor
 	return null
 
@@ -1105,11 +1218,12 @@ func _step_remote_bot_interpolation(delta: float) -> void:
 	if _remote_bot_targets.is_empty():
 		return
 	var t: float = clampf(delta * 16.0, 0.0, 1.0)
-	for id_key in _remote_bot_targets.keys().duplicate():
+	var stale_keys: Array = []
+	for id_key in _remote_bot_targets.keys():
 		var row: Dictionary = _remote_bot_targets[id_key] as Dictionary
 		var n3 = row.get("node", null)
 		if n3 == null or not is_instance_valid(n3) or not (n3 as Node).is_inside_tree():
-			_remote_bot_targets.erase(id_key)
+			stale_keys.append(id_key)
 			continue
 		var node3d: Node3D = n3 as Node3D
 		if float(row.get("ratio", -1.0)) < 0.0:
@@ -1123,18 +1237,27 @@ func _step_remote_bot_interpolation(delta: float) -> void:
 					(vis as Node3D).rotation.y = lerp_angle((vis as Node3D).rotation.y, target_yaw, t)
 			else:
 				node3d.rotation.y = lerp_angle(node3d.rotation.y, target_yaw, t)
+	for sk in stale_keys:
+		_remote_bot_targets.erase(sk)
 
 
 func _physics_process(delta: float) -> void:
 	if not is_instance_valid(game):
 		_remote_bot_targets.clear()
+		_last_sent_bot_poses.clear()
+		_last_minigame_iid = 0
+		return
+	if bots.is_empty():
 		return
 	var is_srv := _is_connected_server()
 	if not is_srv:
 		_step_remote_bot_interpolation(delta)
-	elif bots.is_empty():
-		return
 	var mg: Node = game.minigame if ("minigame" in game and is_instance_valid(game.minigame)) else null
+	var cur_mg_iid: int = mg.get_instance_id() if mg != null else 0
+	if cur_mg_iid != _last_minigame_iid:
+		_last_minigame_iid = cur_mg_iid
+		_last_sent_bot_poses.clear()
+		_remote_bot_targets.clear()
 
 	for i in range(tracked_actors.size() - 1, -1, -1):
 		var entry: Dictionary = tracked_actors[i]
@@ -1145,18 +1268,17 @@ func _physics_process(delta: float) -> void:
 		if not actor.is_inside_tree():
 			continue
 		var presence = actor.get("player_presence") if "player_presence" in actor else null
-		if presence == null or not ("network_id" in presence):
+		if presence == null or not is_instance_valid(presence) or not ("network_id" in presence):
 			continue
 		var nid: int = int(presence.get("network_id"))
-		var is_bot_actor: bool = bots.has(nid) or nid >= 2147480000
-		if not is_bot_actor:
+		if not bots.has(nid):
 			continue
 
 		if actor.get_multiplayer_authority() != 1 or not actor.has_meta(&"_mpgm_bot_auth_synced"):
 			_enforce_bot_authority(actor)
 			actor.set_meta(&"_mpgm_bot_auth_synced", true)
 		var kind: String = str(entry.get("kind", ""))
-		if PHYSICS_ENABLED_KINDS.has(kind):
+		if PHYSICS_ENABLED_KINDS.has(kind) and actor.is_physics_processing() != is_srv:
 			actor.set_physics_process(is_srv)
 
 		if not is_srv or mg == null:
@@ -1194,9 +1316,11 @@ func _reset() -> void:
 	if reserved_room > 0 and _is_connected_server():
 		var net = _network()
 		var backend = net.active_backend if net != null else null
-		if backend != null and int(backend.lobby_id) == reserved_room and _steam() != null:
+		if backend != null and "lobby_id" in backend and int(backend.lobby_id) == reserved_room and _steam() != null:
 			_steam().setLobbyMemberLimit(backend.lobby_id, _configured_max_players())
 	reserved_room = 0
+	_roster_synced_from_server = false
+	_last_minigame_iid = 0
 	tracked_actors.clear()
 	_remote_bot_targets.clear()
 	_last_sent_bot_poses.clear()

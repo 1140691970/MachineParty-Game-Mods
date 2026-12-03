@@ -2,13 +2,13 @@
 !include "MUI2.nsh"
 
 !ifndef PRODUCT_VERSION
-  !define PRODUCT_VERSION "0.0.1"
+  !define PRODUCT_VERSION "0.0.2"
 !endif
 !ifndef STAGE_DIR
-  !define STAGE_DIR "..\dist\installer\MachineParty-Game-Mods-Portable-v0.0.1"
+  !define STAGE_DIR "..\dist\installer\MachineParty-Game-Mods-Portable-v0.0.2"
 !endif
 !ifndef OUT_FILE
-  !define OUT_FILE "..\dist\production\MachineParty-Game-Mods-Setup-v0.0.1.exe"
+  !define OUT_FILE "..\dist\production\MachineParty-Game-Mods-Setup-v0.0.2.exe"
 !endif
 !ifndef ICON_FILE
   !define ICON_FILE "..\apps\desktop\src-tauri\icons\icon.ico"

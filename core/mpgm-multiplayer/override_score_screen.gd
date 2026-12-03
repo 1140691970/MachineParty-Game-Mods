@@ -55,7 +55,8 @@ func _mpgm_capture_base() -> void:
 			_mpgm_orig_left_x = minf(_mpgm_orig_left_x, (child as Node3D).position.x)
 	_mpgm_orig_src_x = src.position.x
 	_mpgm_lerp_first = src.lerp_duration_score
-	_mpgm_lerp_last = user_container_array[n - 1].lerp_duration_score
+	var last_uc = user_container_array[n - 1]
+	_mpgm_lerp_last = last_uc.lerp_duration_score if is_instance_valid(last_uc) else _mpgm_lerp_first
 	_mpgm_base_captured = true
 
 
@@ -91,7 +92,8 @@ func _mpgm_extend_scoreboard() -> void:
 
 	score_container_nodes = user_container_array.duplicate()
 	for uc in user_container_array:
-		uc.user_container_array = user_container_array.duplicate()
+		if is_instance_valid(uc):
+			uc.user_container_array = user_container_array.duplicate()
 
 	_mpgm_apply_layout(_mpgm_active_player_count(0))
 	print("[MPGM] 3D Scoreboard ready: %d -> %d pre-allocated slots" % [n, user_container_array.size()])
@@ -243,11 +245,14 @@ func reset_user_containers(
 	_mpgm_apply_layout(_mpgm_active_player_count(_total_score_by_network_id.size()))
 	for i in range(user_container_array.size()):
 		var user_container = user_container_array[i]
+		if not is_instance_valid(user_container):
+			continue
 		user_container.set_user_container_as_empty()
 		user_container.user_network_id = -2
 		user_container.user_rank_value = -1
 		_mpgm_place(user_container, i)
 		user_container.container_active = false
+		user_container.visible = false
 
 	var player_by_score_array: Array = []
 	for key in _total_score_by_network_id.keys():
@@ -259,15 +264,21 @@ func reset_user_containers(
 
 	for i in range(user_container_array.size()):
 		var user_container = user_container_array[i]
+		if not is_instance_valid(user_container):
+			continue
 		_mpgm_place(user_container, i)
 		if i < player_by_score_array.size():
 			var user_score = player_by_score_array[i]["score"]
-			var user_name = intermission_manager.get_user_name_from_network_id(player_by_score_array[i]["network_id"])
+			var nid: int = int(player_by_score_array[i]["network_id"])
+			var user_name: String = ""
+			if is_instance_valid(intermission_manager):
+				user_name = str(intermission_manager.get_user_name_from_network_id(nid))
 			user_container.set_user_container_data(user_score, user_name)
 			user_container.set_user_rank_label(i + 1)
-			user_container.user_network_id = player_by_score_array[i]["network_id"]
+			user_container.user_network_id = nid
 			user_container.container_active = true
 			user_container.visible = true
 		else:
 			user_container.set_user_container_as_empty()
 			user_container.container_active = false
+			user_container.visible = false

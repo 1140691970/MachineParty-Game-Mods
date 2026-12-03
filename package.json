@@ -1,6 +1,6 @@
 {
   "name": "machine-party-game-mods",
-  "version": "0.0.1",
+  "version": "0.0.2",
   "private": true,
   "description": "Standalone MachineParty Game Mods suite with 12P multiplayer, built-in bots, scalable minigame hub, and desktop installer",
   "type": "module",

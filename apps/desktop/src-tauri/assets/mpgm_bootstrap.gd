@@ -149,12 +149,12 @@ func _discover_and_init_mods() -> void:
 		if not bool(compat.get("ok", false)):
 			note(str(compat.get("reason", "skipped incompatible mod %s" % mod_id)))
 			continue
-		_by_id[mod_id] = meta
 		var entry_abs: String = str(meta["dir"]).path_join(str(meta["entry"]))
 		var script: GDScript = compile(entry_abs)
 		if script == null:
 			note("failed to compile entry for %s: %s" % [mod_id, entry_abs])
 			continue
+		_by_id[mod_id] = meta
 		var inst = script.new()
 		if inst is Node:
 			(inst as Node).name = mod_id
@@ -383,15 +383,19 @@ func _on_tree_ready() -> void:
 
 
 func _handle_node_added(node: Node) -> void:
-	if node == null:
+	if not is_instance_valid(node):
 		return
 	var sc: Script = node.get_script()
 	if sc != null and not sc.resource_path.is_empty():
 		var hooks = _scene_hooks.get(sc.resource_path, [])
 		for cb in hooks:
+			if not is_instance_valid(node):
+				return
 			if cb is Callable and (cb as Callable).is_valid():
 				(cb as Callable).call(node)
 	for cb in _node_added_hooks:
+		if not is_instance_valid(node):
+			return
 		if cb is Callable and (cb as Callable).is_valid():
 			(cb as Callable).call(node)
 
@@ -520,7 +524,13 @@ func open_mods_folder() -> void:
 
 
 func is_local_couch() -> bool:
-	return not multiplayer.has_multiplayer_peer()
+	if Engine.get_main_loop() is SceneTree:
+		var root: Window = (Engine.get_main_loop() as SceneTree).root
+		if root != null:
+			var gm = root.get_node_or_null("GameManager")
+			if gm != null and "local_game" in gm:
+				return bool(gm.get("local_game"))
+	return multiplayer == null or not multiplayer.has_multiplayer_peer()
 
 
 func game_mode() -> String:

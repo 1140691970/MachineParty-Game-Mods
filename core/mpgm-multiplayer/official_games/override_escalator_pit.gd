@@ -646,6 +646,13 @@ func check_game_end():
 				var f_id: int = fp.player_presence.network_id
 				if not order.has(f_id):
 					order.append(f_id)
-		for i in order.size():
-			player_scores[order[i]] = 2 * i
+		var total_n: int = order.size()
+		var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+		for i in total_n:
+			if sb != null:
+				player_scores[order[i]] = int(sb.call("ranked_score_0based", i, total_n))
+			else:
+				var cap: int = 3 if total_n <= 4 else (4 if total_n <= 8 else 5)
+				player_scores[order[i]] = cap if i == total_n - 1 else mini(cap - 1, roundi(float(i) / float(maxi(1, total_n - 1)) * float(cap)))
+		set_meta(&"mpgm_scores_balanced", true)
 	super()

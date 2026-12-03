@@ -171,6 +171,11 @@ func _ensure_duck_spawns(needed: int) -> void:
 
 
 func _pick_hunters_preferring_humans(hunter_want: int) -> Array[int]:
+	if possible_hunters.size() < hunter_want:
+		for raw_id in PlayerManager.player_presences.keys():
+			var pid: int = int(raw_id)
+			if not possible_hunters.has(pid):
+				possible_hunters.append(pid)
 	var humans: Array[int] = []
 	var bots: Array[int] = []
 	for pid in possible_hunters:
@@ -249,8 +254,7 @@ func spawn_players():
 	var player_presence: PlayerPresence
 
 	for pid in PlayerManager.player_presences.keys():
-		player_presence = PlayerManager.player_presences[pid]
-		local_game_players_order[player_presence] = null
+		local_game_players_order[int(pid)] = null
 
 	var hunter_want: int = _hunter_count(total)
 	var hunter_ids: Array[int] = _pick_hunters_preferring_humans(hunter_want)
@@ -355,6 +359,11 @@ func _on_player_died(_network_id: int):
 		pre_score = int(player_scores.get(primary_id, 0))
 
 	super(_network_id)
+
+	if _hunter_players.size() == 1 and primary_id < 0 and is_instance_valid(hunter_player) and hunter_player.player_presence != null:
+		var solo_hid: int = int(hunter_player.player_presence.network_id)
+		if int(player_scores.get(solo_hid, 0)) > 4:
+			player_scores[solo_hid] = 4
 
 	if _hunter_players.size() > 1:
 		if primary_id >= 0:

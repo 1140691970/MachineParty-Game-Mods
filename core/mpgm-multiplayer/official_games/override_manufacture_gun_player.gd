@@ -10,21 +10,17 @@ extends "res://minigames/manufacture_gun/components/player/scripts/manufacture_g
 
 
 func handle_interaction(_delta: float):
-	if not active:
-		return
-	if finished:
-		return
-	if has_gun:
+	if not active or finished or has_gun or player_presence == null:
 		return
 
 	if DynamicInput.is_action_just_pressed(player_presence.device_id, "action_2"):
 		if held_item_reference and held_item_variation != ManufactureGunItem.Variation.None:
 			for i in interacts_in_range:
 				if i is ManufactureGunWorkstation:
-					if i.player_presence.network_id != player_presence.network_id:
+					if i.player_presence == null or i.player_presence.network_id != player_presence.network_id:
 						continue
 					if i.can_interact:
-						if held_item_variation == i.item_sequence[i.current_item_sequence_index]:
+						if i.current_item_sequence_index >= 0 and i.current_item_sequence_index < i.item_sequence.size() and held_item_variation == i.item_sequence[i.current_item_sequence_index]:
 							item_used.emit(held_item_variation)
 							play_insert_item_into_workbench_sound()
 							if not ManufactureGunItem.NonConsumableItems.has(held_item_variation):
@@ -38,7 +34,7 @@ func handle_interaction(_delta: float):
 	if DynamicInput.is_action_just_pressed(player_presence.device_id, "action_1"):
 		for i in interacts_in_range:
 			if i is ManufactureGunWorkstation:
-				if i.player_presence.network_id != player_presence.network_id:
+				if i.player_presence == null or i.player_presence.network_id != player_presence.network_id:
 					continue
 				if i.has_gun and held_item_variation == ManufactureGunItem.Variation.None:
 					set_has_gun_rpc.rpc(true)
@@ -79,7 +75,7 @@ func set_has_gun_rpc(_has_gun: bool):
 
 @rpc("any_peer", "call_local", "reliable")
 func kill_rpc(_killer_network_id: int):
-	if multiplayer.get_unique_id() == player_presence.network_id:
+	if player_presence != null and multiplayer.get_unique_id() == player_presence.network_id:
 		try_drop_item()
 
 	anim_handler.got_shot()
@@ -87,10 +83,11 @@ func kill_rpc(_killer_network_id: int):
 		play_death_sound()
 	loose_hat_rpc()
 
-	var blood_decal: Node3D = blood_decal_instance.instantiate() as Node3D
-	var player_pos: Vector3 = self.global_position
-	game_instance.add_child(blood_decal)
-	blood_decal.global_position = Vector3(player_pos.x, 0.2, player_pos.z)
+	if is_instance_valid(game_instance) and blood_decal_instance != null:
+		var blood_decal: Node3D = blood_decal_instance.instantiate() as Node3D
+		var player_pos: Vector3 = self.global_position
+		game_instance.add_child(blood_decal)
+		blood_decal.global_position = Vector3(player_pos.x, 0.2, player_pos.z)
 
 	active = false
 	player_collider.disabled = true

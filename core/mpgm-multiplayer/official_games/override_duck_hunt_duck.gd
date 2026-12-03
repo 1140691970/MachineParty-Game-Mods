@@ -18,6 +18,7 @@ var _mpgm_prev_pos: Vector3 = Vector3.ZERO
 var _mpgm_crumb: Vector3 = Vector3.ZERO
 var _mpgm_crumb_set: bool = false
 var _mpgm_is_bot: bool = false
+var _mpgm_vis_ensured: bool = false
 
 
 static func _is_bot_id(nid: int) -> bool:
@@ -68,6 +69,9 @@ func mpgm_ensure_bot_visible() -> void:
 		var vis = get("visuals")
 		if vis is Node3D and is_instance_valid(vis) and not (vis as Node3D).visible:
 			(vis as Node3D).visible = true
+	if _mpgm_vis_ensured:
+		return
+	_mpgm_vis_ensured = true
 	# Guarantee Layer 1 visibility on character meshes so remote Hunter cameras never cull bots.
 	var stack: Array[Node] = [self]
 	while not stack.is_empty():

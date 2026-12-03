@@ -786,7 +786,22 @@ func _apply_ranked_scores() -> void:
 	var fin := finished_players.duplicate()
 	fin.reverse()
 	order.append_array(fin)
-	for i in range(order.size()):
-		player_scores[order[i]] = i
-	if not finished_players.is_empty():
-		player_scores[finished_players[0]] += 1
+	var total_n: int = order.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	var first_fin: int = int(finished_players[0]) if not finished_players.is_empty() else -1
+	for i in range(total_n):
+		var pid: int = int(order[i])
+		var base_sc: int = i
+		if total_n > 4:
+			if sb != null:
+				base_sc = int(sb.call("ranked_score_0based", i, total_n))
+			else:
+				var cap: int = 4 if total_n <= 8 else 5
+				base_sc = cap if i == total_n - 1 else mini(cap - 1, roundi(float(i) / float(maxi(1, total_n - 1)) * float(cap)))
+		var bonus: int = 1 if pid == first_fin else 0
+		if sb != null:
+			player_scores[pid] = int(sb.call("cap_with_bonus", base_sc, bonus, total_n))
+		else:
+			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else (4 if total_n <= 8 else 5)) + 1
+			player_scores[pid] = mini(hard_cap, base_sc + bonus)
+	set_meta(&"mpgm_scores_balanced", true)

@@ -28,7 +28,7 @@ func _ready() -> void:
 	$Stage.round_finished.connect(_finish)
 	_restore_vanilla_minigame_state()
 	GameManager.can_set_cursor = false
-	if multiplayer.is_server():
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		host_loaded.emit()
 		player_loaded(1)
 	else:
@@ -37,9 +37,9 @@ func _ready() -> void:
 
 @rpc("any_peer", "call_remote", "reliable")
 func player_loaded(network_id: int):
-	if not multiplayer.is_server():
+	if multiplayer.has_multiplayer_peer() and not multiplayer.is_server():
 		return
-	var sender := multiplayer.get_remote_sender_id()
+	var sender := multiplayer.get_remote_sender_id() if multiplayer.has_multiplayer_peer() else 0
 	if network_id != (1 if sender == 0 else sender):
 		return
 	if not players_loaded.has(network_id):
@@ -48,7 +48,7 @@ func player_loaded(network_id: int):
 
 
 func all_players_loaded():
-	if is_all_player_loaded or not multiplayer.is_server():
+	if is_all_player_loaded or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
 	for id in PlayerManager.player_presences:
 		if not players_loaded.has(id):
@@ -112,11 +112,14 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 			if tid > 0:
 				entry["team_id"] = tid
 		roster.append(entry)
-	$Stage.start_round.rpc(roster)
+	if multiplayer.has_multiplayer_peer():
+		$Stage.start_round.rpc(roster)
+	else:
+		$Stage.start_round(roster)
 
 
 func player_disconnected(network_id: int):
-	if multiplayer.is_server():
+	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		$Stage.player_disconnected(network_id)
 		all_players_loaded.call_deferred()
 

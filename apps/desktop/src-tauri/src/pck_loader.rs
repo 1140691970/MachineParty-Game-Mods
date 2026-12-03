@@ -88,8 +88,10 @@ pub struct ManagedLoaderState {
     pub patched_sha256: String,
 }
 
-fn fp_cache() -> &'static Mutex<HashMap<PathBuf, (u64, u128, String)>> {
-    static CACHE: OnceLock<Mutex<HashMap<PathBuf, (u64, u128, String)>>> = OnceLock::new();
+type FingerprintCache = Mutex<HashMap<PathBuf, (u64, u128, String)>>;
+
+fn fp_cache() -> &'static FingerprintCache {
+    static CACHE: OnceLock<FingerprintCache> = OnceLock::new();
     CACHE.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -1058,7 +1060,9 @@ pub fn restore_managed_loader(
                 .map_err(|_| "fileWriteError".to_string())?;
             written += n as u64;
         }
-        writer.sync_all().map_err(|_| "fileWriteError".to_string())?;
+        writer
+            .sync_all()
+            .map_err(|_| "fileWriteError".to_string())?;
         FileFingerprint {
             size: written,
             sha256: hex::encode(hasher.finalize()),

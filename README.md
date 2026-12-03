@@ -9,7 +9,7 @@
 自动识别本机 Steam [《Machine Party》](https://store.steampowered.com/app/4108000/Machine_Party/) 副本，支持一键安装模组套件、无损校验还原纯净版，并提供面向海量自研及社区小游戏的按需懒加载架构。
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.1-C99A49?style=flat-square" height="24" alt="Release: v0.0.1"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.2-C99A49?style=flat-square" height="24" alt="Release: v0.0.2"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-64748B?style=flat-square" height="24" alt="License: GPL-3.0-only"></a>
 </p>
 
@@ -50,26 +50,26 @@
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
 | `games/template-sprint/`、`games/template-arena/` | 极简 3D 小游戏开发模板（含人机 AI 与场地缩放示范） |
 | `apps/desktop/` | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库） |
-| `catalog/games.json` | 统一模组与小游戏注册清单（当前套件版本 `v0.0.1`） |
+| `catalog/games.json` | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`） |
 | `scripts/` | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架 |
 
 ## 内置核心模块与小游戏
 
-清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.1`**）：
+清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.2`**）：
 
 ### 核心模块（3 个）
 
 | 模块 | 版本 | 作者 | 说明 |
 | --- | --- | --- | --- |
 | `core/mpm-core` | `v0.2.0` | JamesGZM | 官方 MIT 共享运行库（Hub v3、`team_support`、`fx_pool`、`event_bus`、`hook_chain`） |
-| `core/mpgm-multiplayer` | `v0.0.1` | k | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
-| `core/mpgm-bots` | `v0.0.1` | k | 2–12 人大厅内置多难度人机与自动补满 |
+| `core/mpgm-multiplayer` | `v0.0.2` | k | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
+| `core/mpgm-bots` | `v0.0.2` | k | 2–12 人大厅内置多难度人机与自动补满 |
 
 ### 内置小游戏（10 款）
 
 | 小游戏 | 版本 | 作者 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
-| `games/play-dead-gatling` | `v0.0.1` | k | 竞速 | 装死躲加特林：80m 废墟逃生，躲避加特林扫射并滑铲钻过落闸防爆门 |
+| `games/play-dead-gatling` | `v0.0.2` | k | 竞速 | 装死躲加特林：80m 废墟逃生，躲避加特林扫射并滑铲钻过落闸防爆门 |
 | `games/roller-carnival` | `v0.1.16` | JamesGZM | 竞速 | 滚筒嘉年华：按实际人数自动开局，跳跃与短蹲躲避加速滚筒 |
 | `games/bubble-blitz` | `v0.1.10` | JamesGZM | 派对 | 泡泡爆破：3 滴血结合版泡泡堂对抗，含 4 套随机地图与传送带 |
 | `games/spike-ring` | `v0.1.8` | JamesGZM | 生存 | 尖刺圆环：60 秒重工业环形生存赛，躲激光与缩圈并推搡抢空投 |
@@ -77,8 +77,8 @@
 | `games/bomb-cart` | `v0.1.5` | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
 | `games/voltage-greed` | `v0.1.3` | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手 |
 | `games/bonus-standoff` | `v0.1.3` | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗 |
-| `games/template-sprint` | `v0.0.1` | k | 竞速 | 极速冲刺（模板）：极简 3D 竞速与人机 AI 开发脚手架 |
-| `games/template-arena` | `v0.0.1` | k | 生存 | 能量竞技场（模板）：场地随人数缩放的 3D 竞技场开发脚手架 |
+| `games/template-sprint` | `v0.0.2` | k | 竞速 | 极速冲刺（模板）：极简 3D 竞速与人机 AI 开发脚手架 |
+| `games/template-arena` | `v0.0.2` | k | 生存 | 能量竞技场（模板）：场地随人数缩放的 3D 竞技场开发脚手架 |
 
 ## 快速开始
 
@@ -104,8 +104,8 @@ npm run build:release
 ```
 
 产出目录（构建产物均被 `.gitignore` 忽略，不会误提交至代码仓）：
-- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.1/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
-- `dist/production/MachineParty-Game-Mods-Prod-v0.0.1.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
+- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.2/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
+- `dist/production/MachineParty-Game-Mods-Prod-v0.0.2.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
 - `dist/production/packages/*.zip` — **单游戏确定性生产包**
 
 ### 4. 快速新增或调试小游戏

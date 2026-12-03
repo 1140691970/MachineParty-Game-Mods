@@ -33,7 +33,7 @@ fs.writeFileSync(
     {
       id: rawId,
       name: `${titleEn} (${titleZh})`,
-      version: "0.0.1",
+      version: "0.0.2",
       authors: ["MachineParty Game Mods Team"],
       license: "MIT",
       entry: "main.gd",
@@ -247,7 +247,7 @@ func _run() -> void:
 \tMockGameEnv.setup_viewport(self, Vector2i(1280, 720))
 \tvar loader = MockLoader.new(core_src)
 \tloader.set_mod_dir("mpm-core", core_src, "0.2.0")
-\tloader.set_mod_dir(MOD_ID, mod_dir, "0.0.1")
+\tloader.set_mod_dir(MOD_ID, mod_dir, "0.0.2")
 
 \tvar core_script: GDScript = loader.compile(core_src.path_join("main.gd"))
 \tvar core: Node = core_script.new() as Node
@@ -281,7 +281,7 @@ const catalogPath = path.join(REPO_ROOT, "catalog", "games.json");
 const catalog = JSON.parse(fs.readFileSync(catalogPath, "utf8"));
 catalog.games.push({
   id: rawId,
-  version: "0.0.1",
+  version: "0.0.2",
   category,
   sourceDir: `games/${rawId}`,
   minPlayers: 1,

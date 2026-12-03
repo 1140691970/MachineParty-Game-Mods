@@ -146,9 +146,9 @@ func _expand_platforms() -> void:
 	_update_compactor_visibility_layers(0.0)
 
 	if junk_handler != null:
-		# Cap active synced RigidBody3D cubes at 96 (combined with faster idle recycling)
+		# Cap active synced RigidBody3D cubes at 72 (combined with faster idle recycling)
 		# so 12P never floods physics or MultiplayerSynchronizer bandwidth.
-		junk_handler.max_junk = clampi(want * 8, 40, 96)
+		junk_handler.max_junk = clampi(want * 6, 36, 72)
 		if "mpgm_stuck_recycle_time" in junk_handler and want > 8:
 			junk_handler.mpgm_stuck_recycle_time = 12.0
 		junk_handler.platform_radius = 5.0 * plat_scale
@@ -191,7 +191,8 @@ func _physics_process(_delta: float) -> void:
 			var p3 := p as Node3D
 			if p3 != null and p3.global_position.y < -6.0:
 				p.kill_rpc.rpc()
-				_on_player_died(pid)
+				if active_players.has(pid):
+					_on_player_died(pid)
 
 
 func _assign_to_nearest(groups: Array, node: Node3D) -> void:
@@ -314,7 +315,11 @@ func spawn_players():
 	var has_bots: bool = bot_mod != null and not bot_mod.bots.is_empty()
 	var presences: Dictionary = PlayerManager.player_presences
 	var roster: Array = bot_mod.seats_for_round(presences) if has_bots else presences.keys()
-	var spawn_count: int = maxi(1, player_spawn_position_node.get_child_count())
+	var raw_spawn_count: int = player_spawn_position_node.get_child_count() if player_spawn_position_node != null else 0
+	if raw_spawn_count <= 0:
+		super()
+		return
+	var spawn_count: int = raw_spawn_count
 	player_count = presences.size()
 	for seat in roster.size():
 		var id: int = int(roster[seat])
@@ -335,7 +340,7 @@ func spawn_players():
 		if not is_bot:
 			if id == multiplayer.get_unique_id():
 				rotate_camera_rpc(rot)
-			else:
+			elif multiplayer.get_peers().has(id):
 				rotate_camera_rpc.rpc_id(id, rot)
 		actor.emit_died.connect(_on_player_died)
 		actor.event_fallen.connect(_on_player_fallen)

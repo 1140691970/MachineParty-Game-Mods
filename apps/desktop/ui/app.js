@@ -117,7 +117,7 @@ function renderStatus() {
     text.textContent = m.statusOtherMods;
   } else if (s.installed) {
     pill.className = "status-pill installed";
-    text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.1"})`;
+    text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.2"})`;
   } else {
     pill.className = "status-pill ready";
     text.textContent = m.statusReady;
@@ -334,7 +334,9 @@ function renderGames() {
     const rmBtn = card.querySelector(".js-remove");
     if (rmBtn) {
       rmBtn.addEventListener("click", async () => {
-        if (!state.gameRoot) return;
+        if (!state.gameRoot || state.busy) return;
+        state.busy = true;
+        renderStatus();
         try {
           state.status = await bridge.removeExternalMod(state.gameRoot, g.id);
           state.disabledSet = new Set(state.status.disabledMods || []);
@@ -342,6 +344,9 @@ function renderGames() {
           showBanner("info", m.removeSuccess);
         } catch (e) {
           showBanner("error", translateError(e));
+        } finally {
+          state.busy = false;
+          renderStatus();
         }
       });
     }
@@ -350,6 +355,7 @@ function renderGames() {
 }
 
 async function handleToggle(modId, enabled, checkboxEl = null) {
+  const prevDisabled = state.disabledSet.has(modId);
   if (enabled) state.disabledSet.delete(modId);
   else state.disabledSet.add(modId);
   if (checkboxEl) {
@@ -365,7 +371,21 @@ async function handleToggle(modId, enabled, checkboxEl = null) {
   if (state.status?.installed && state.gameRoot) {
     try {
       state.status = await bridge.toggleModEnabled(state.gameRoot, modId, enabled);
+      state.disabledSet = new Set(state.status.disabledMods || []);
     } catch (e) {
+      if (prevDisabled) state.disabledSet.add(modId);
+      else state.disabledSet.delete(modId);
+      if (checkboxEl) {
+        checkboxEl.checked = !prevDisabled;
+        const labelSpan = checkboxEl.nextElementSibling;
+        if (labelSpan) {
+          const m = t();
+          labelSpan.textContent = !prevDisabled ? m.enabled : m.disabled;
+        }
+      } else {
+        renderCoreModules();
+        renderGames();
+      }
       showBanner("error", translateError(e));
     }
   }
@@ -379,7 +399,7 @@ async function refreshGameStatus() {
   }
   try {
     state.status = await bridge.inspectGame(state.gameRoot);
-    state.maxPlayers = state.catalog?.defaultMaxPlayers || 12;
+    state.maxPlayers = state.status?.maxPlayers || state.catalog?.defaultMaxPlayers || 12;
     if (state.status?.installed) {
       state.disabledSet = new Set(state.status.disabledMods || []);
     }
@@ -440,7 +460,7 @@ async function handleSteamRepair() {
 async function boot() {
   state.catalog = await bridge.getCatalog();
   state.maxPlayers = state.catalog.defaultMaxPlayers || 12;
-  $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.1"}`;
+  $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.2"}`;
 
   renderStaticText();
   renderCategoryPills();
@@ -471,9 +491,13 @@ async function boot() {
 
   $("btnDetect").addEventListener("click", autoDetectGame);
 
-  $("authorLink").addEventListener("click", (e) => {
+  $("authorLink").addEventListener("click", async (e) => {
     e.preventDefault();
-    bridge.openAuthorUrl();
+    try {
+      await bridge.openAuthorUrl();
+    } catch (err) {
+      showBanner("error", translateError(err));
+    }
   });
 
   $("btnPickFolder").addEventListener("click", async () => {
@@ -506,6 +530,7 @@ async function boot() {
         state.maxPlayers,
         Array.from(state.disabledSet)
       );
+      state.disabledSet = new Set(state.status?.disabledMods || []);
       state.lastRepairError = null;
       showBanner("success", t().installSuccess);
     } catch (e) {
@@ -517,6 +542,8 @@ async function boot() {
       showBanner("error", translateError(e));
     } finally {
       state.busy = false;
+      renderCoreModules();
+      renderGames();
       renderStatus();
     }
   });
@@ -558,16 +585,22 @@ async function boot() {
   });
 
   $("btnImportMod").addEventListener("click", async () => {
-    if (!state.gameRoot) return;
+    if (!state.gameRoot || state.busy) return;
     clearBanner();
     const zipPath = await bridge.pickModZip();
     if (!zipPath) return;
+    state.busy = true;
+    renderStatus();
     try {
       state.status = await bridge.importExternalMod(state.gameRoot, zipPath);
+      state.disabledSet = new Set(state.status?.disabledMods || []);
       renderGames();
       showBanner("success", t().importSuccess);
     } catch (e) {
       showBanner("error", translateError(e));
+    } finally {
+      state.busy = false;
+      renderStatus();
     }
   });
 

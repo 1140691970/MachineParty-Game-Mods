@@ -866,9 +866,13 @@ func _step_players(delta: float) -> void:
 			p["knockback_timer"] = float(p["knockback_timer"]) - step_t
 
 		var is_ai_seat: bool = (not _hosted_in_official_game and int(p["id"]) > 0)
-		if not is_ai_seat and _hosted_in_official_game and multiplayer.is_server():
+		if not is_ai_seat and _hosted_in_official_game and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 			var nid: int = int(p["network_id"])
-			if nid != 1 and not multiplayer.get_peers().has(nid):
+			if Engine.has_meta(&"mpgm_bots"):
+				var bm = Engine.get_meta(&"mpgm_bots")
+				if bm is Dictionary and (bm as Dictionary).get("bots") is Dictionary:
+					is_ai_seat = ((bm as Dictionary).get("bots") as Dictionary).has(nid)
+			elif nid >= 2147480000:
 				is_ai_seat = true
 		if is_ai_seat:
 			var ai := _compute_ai_action(p)

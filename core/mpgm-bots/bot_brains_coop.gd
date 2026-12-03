@@ -55,18 +55,18 @@ class ManufactureGunBrain extends BaseCoopBrain:
 	func _find_own_workstation(actor: Node, game: Node):
 		var ws_list = game.get("workstations")
 		var pres = actor.get("player_presence")
-		var my_id: int = int(pres.get("network_id")) if pres != null else -1
+		var my_id: int = int(pres.get("network_id")) if pres != null and is_instance_valid(pres) else -1
 		if ws_list is Array:
 			for ws in (ws_list as Array):
 				if ws != null and is_instance_valid(ws):
 					var wsp = ws.get("player_presence")
-					if wsp != null and int(wsp.get("network_id")) == my_id:
+					if wsp != null and is_instance_valid(wsp) and int(wsp.get("network_id")) == my_id:
 						return ws
 		var parent = game.get("workstations_node_parent")
 		if parent is Node and is_instance_valid(parent):
 			for ws in (parent as Node).get_children():
 				var wsp = ws.get("player_presence") if "player_presence" in ws else null
-				if wsp != null and int(wsp.get("network_id")) == my_id:
+				if wsp != null and is_instance_valid(wsp) and int(wsp.get("network_id")) == my_id:
 					return ws
 		return null
 
@@ -158,9 +158,11 @@ class ManufactureGunBrain extends BaseCoopBrain:
 			apply_inputs(actor)
 			return
 
-		var in_range: Array = actor.get("interacts_in_range") if "interacts_in_range" in actor else []
+		var raw_in_range = actor.get("interacts_in_range") if "interacts_in_range" in actor else null
+		var in_range: Array = raw_in_range if raw_in_range is Array else []
 		var held_var: int = int(actor.get("held_item_variation")) if "held_item_variation" in actor else 0
-		var seq: Array = _workstation.get("item_sequence") if "item_sequence" in _workstation else []
+		var raw_seq = _workstation.get("item_sequence") if "item_sequence" in _workstation else null
+		var seq: Array = raw_seq if raw_seq is Array else []
 		var seq_idx: int = int(_workstation.get("current_item_sequence_index")) if "current_item_sequence_index" in _workstation else 0
 		var needed_var: int = int(seq[seq_idx]) if seq_idx >= 0 and seq_idx < seq.size() else 0
 
@@ -239,6 +241,7 @@ class ManufactureGunBrain extends BaseCoopBrain:
 
 class ForkliftCertifiedBrain extends BaseCoopBrain:
 	var _target_crate = null
+	var _crate_scan_cd: float = 0.0
 	var _fork_cd: float = 0.0
 	var _reverse_t: float = 0.0
 	var _reverse_steer: float = 1.0
@@ -251,7 +254,7 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 			return da
 		var areas = game.get("delivery_areas")
 		var pres = actor.get("player_presence")
-		var my_id: int = int(pres.get("network_id")) if pres != null else -1
+		var my_id: int = int(pres.get("network_id")) if pres != null and is_instance_valid(pres) else -1
 		if areas is Array:
 			for a in (areas as Array):
 				if a != null and is_instance_valid(a) and "belongs_to_id" in a and int(a.get("belongs_to_id")) == my_id:
@@ -344,6 +347,7 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 			return
 
 		_fork_cd -= delta
+		_crate_scan_cd = maxf(0.0, _crate_scan_cd - delta)
 		if _reverse_t > 0.0:
 			_reverse_t -= delta
 			_pedal_val = -1.0
@@ -381,7 +385,8 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 				actor.toggle_fork()
 				_fork_cd = fork_base_cd
 			# Grab crate if in fork range
-			var in_fork: Array = actor.get("in_fork_range") if "in_fork_range" in actor else []
+			var raw_in_fork = actor.get("in_fork_range") if "in_fork_range" in actor else null
+			var in_fork: Array = raw_in_fork if raw_in_fork is Array else []
 			if not in_fork.is_empty() and _fork_cd <= 0.0:
 				for c in in_fork:
 					if c != null and is_instance_valid(c):
@@ -390,8 +395,9 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 							_fork_cd = fork_base_cd
 							_target_crate = null
 							break
-			if _target_crate == null or not is_instance_valid(_target_crate):
+			if (_target_crate == null or not is_instance_valid(_target_crate)) and _crate_scan_cd <= 0.0:
 				_target_crate = _pick_crate(actor, game, own_da)
+				_crate_scan_cd = 0.35 if _target_crate == null else 0.15
 			if _target_crate is Node3D and is_instance_valid(_target_crate):
 				target_pos = (_target_crate as Node3D).global_position
 				_steer_toward(actor, target_pos)
@@ -458,7 +464,7 @@ class SpineBreakerBrain extends BaseCoopBrain:
 				var urgent := false
 				if dev != null and is_instance_valid(dev) and "activation_timer" in dev:
 					var tm = dev.get("activation_timer")
-					if tm is Timer and not tm.is_stopped() and tm.time_left <= 2.2:
+					if is_instance_valid(tm) and tm is Timer and not tm.is_stopped() and tm.time_left <= 2.2:
 						urgent = true
 				if (dist <= throw_range or urgent) and _throw_cd <= 0.0:
 					_face_dir(actor, to_prey)

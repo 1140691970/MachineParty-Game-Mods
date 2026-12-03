@@ -297,6 +297,7 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 	var _puff_overinhale: bool = false
 	var _was_choking: bool = false
 	var _seen_finished_others: int = 0
+	var _others_scan_cd: float = 0.0
 
 	func _roll_next_puff(skill: float, timer_rush: bool) -> void:
 		# Difficulty-tiered human-like puff depth & over-inhale (choke) probability:
@@ -355,23 +356,25 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 		var timer_rush := false
 		if game != null and "round_play_state" in game:
 			var rps = game.get("round_play_state")
-			if rps != null and "state_time" in rps and float(rps.get("state_time")) > 15.0:
+			if rps != null and is_instance_valid(rps) and "state_time" in rps and float(rps.get("state_time")) > 15.0:
 				timer_rush = true
 
 		# Notice when other players finish smoking: lower-skill bots get distracted/tempted and may over-inhale!
-		var finished_others: int = 0
-		if game != null and "players_node_parent" in game:
+		_others_scan_cd -= delta
+		if _others_scan_cd <= 0.0 and game != null and "players_node_parent" in game:
+			_others_scan_cd = 0.12
+			var finished_others: int = 0
 			var pnp = game.get("players_node_parent")
 			if pnp is Node and is_instance_valid(pnp):
 				for ch in (pnp as Node).get_children():
 					if ch != actor and is_instance_valid(ch) and "is_cigarette_finished" in ch and bool(ch.get("is_cigarette_finished")):
 						finished_others += 1
-		if finished_others > _seen_finished_others:
-			_seen_finished_others = finished_others
-			if _state == ST_INHALE and not _puff_overinhale and randf() < clampf(lerpf(0.45, 0.03, skill), 0.02, 0.48):
-				_puff_overinhale = true
-				_puff_drag_cap = 1.05
-				_puff_choke_ratio = randf_range(1.06, 1.20)
+			if finished_others > _seen_finished_others:
+				_seen_finished_others = finished_others
+				if _state == ST_INHALE and not _puff_overinhale and randf() < clampf(lerpf(0.45, 0.03, skill), 0.02, 0.48):
+					_puff_overinhale = true
+					_puff_drag_cap = 1.05
+					_puff_choke_ratio = randf_range(1.06, 1.20)
 
 		# Initial staggered start pause so bots don't inhale in robotic unison
 		if _pause_timer < 0.0:

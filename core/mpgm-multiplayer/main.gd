@@ -82,6 +82,7 @@ var _loader = null
 var _mod_dir: String = ""
 var _spawn_topup: GDScript = null
 var _net_perf: GDScript = null
+var _score_balancer: GDScript = null
 var max_players: int = DEFAULT_MAX_PLAYERS
 var allowed_presets: Array = [12]
 
@@ -123,6 +124,7 @@ func _mod_init(loader) -> void:
 	_load_config()
 	_load_spawn_topup()
 	_load_net_perf()
+	_load_score_balancer()
 	_publish_meta(loader)
 	_install_ui_overrides(loader)
 	if loader.has_method("on_scene_script"):
@@ -231,6 +233,22 @@ func _load_net_perf() -> void:
 		_net_perf = script
 
 
+func _load_score_balancer() -> void:
+	if _mod_dir.is_empty():
+		return
+	var p: String = _mod_dir.path_join("score_balancer.gd")
+	if not FileAccess.file_exists(p):
+		return
+	var src: String = FileAccess.get_file_as_string(p)
+	if src.is_empty():
+		return
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() == OK:
+		_score_balancer = script
+		Engine.set_meta(&"mpgm_score_balancer", _score_balancer)
+
+
 func get_snapshot_interval(base_interval: float = 0.05) -> float:
 	if _net_perf != null:
 		return float(_net_perf.call("get_snapshot_interval", base_interval))
@@ -249,6 +267,7 @@ func _publish_meta(loader = null) -> void:
 		"max_players": max_players,
 		"spawn_topup": _spawn_topup,
 		"net_perf": _net_perf,
+		"score_balancer": _score_balancer,
 		"get_max_players": Callable(self, "get_max_players"),
 		"set_max_players": Callable(self, "set_max_players"),
 		"get_snapshot_interval": Callable(self, "get_snapshot_interval"),
@@ -444,12 +463,58 @@ func _on_node_added(node: Node) -> void:
 			_on_lobby_entered(node)
 	elif script_path.ends_with("network_manager.gd"):
 		call_deferred("_apply_network_capacity")
-	elif (script_path.begins_with("res://minigames/") and not script_path.begins_with("res://minigames/intermission")) or node.has_signal(&"minigame_ready"):
+	elif node.has_signal(&"minigame_ready") or node.has_signal(&"player_scores_finalized"):
+		if node.has_meta(&"mpgm_minigame_hooked"):
+			return
+		node.set_meta(&"mpgm_minigame_hooked", true)
 		if _spawn_topup != null:
 			_spawn_topup.unlock_spawners_now(node)
 			_spawn_topup.ensure_minigame_spawns.call_deferred(node)
 		if _net_perf != null:
 			_net_perf.call_deferred("tune_minigame_subtree", node)
+		if _score_balancer != null and node.has_signal(&"player_scores_finalized"):
+			call_deferred("_attach_score_balancer", node)
+
+
+func _attach_score_balancer(minigame_node: Node) -> void:
+	if minigame_node == null or not is_instance_valid(minigame_node) or _score_balancer == null:
+		return
+	if not _is_connected_server():
+		return
+	if bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)):
+		return
+	if not minigame_node.has_signal(&"player_scores_finalized"):
+		return
+	if bool(minigame_node.get_meta(&"mpgm_score_hook_attached", false)):
+		return
+	minigame_node.set_meta(&"mpgm_score_hook_attached", true)
+
+	var sig := Signal(minigame_node, &"player_scores_finalized")
+	var conns: Array = sig.get_connections()
+	for conn_raw in conns:
+		if not (conn_raw is Dictionary):
+			continue
+		var conn: Dictionary = conn_raw as Dictionary
+		var cb_raw = conn.get("callable", null)
+		if not (cb_raw is Callable):
+			continue
+		var cb: Callable = cb_raw as Callable
+		if not cb.is_valid():
+			continue
+		var target_obj = cb.get_object()
+		if target_obj == self:
+			continue
+		var flags: int = int(conn.get("flags", 0))
+		sig.disconnect(cb)
+		sig.connect(func(raw_scores: Dictionary) -> void:
+			var out_scores: Dictionary = raw_scores
+			if is_instance_valid(minigame_node) and not bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)) and _score_balancer != null:
+				var live_n: int = int(_net_perf.call("live_player_count")) if _net_perf != null else raw_scores.size()
+				out_scores = _score_balancer.call("normalize_scores_dict", raw_scores, live_n, false)
+				minigame_node.set_meta(&"mpgm_scores_balanced", true)
+			if cb.is_valid():
+				cb.call(out_scores)
+		, flags)
 
 
 func _on_lobby_entered(lobby: Node) -> void:
@@ -743,8 +808,12 @@ func _resolve_seat_chairs(handler) -> void:
 				if d2 < best_dist:
 					best_dist = d2
 					best_idx = ci
+		if best_idx < 0 or best_idx >= _orig_chairs.size():
+			continue
 		used[best_idx] = true
 		var chosen: Node3D = _orig_chairs[best_idx] as Node3D
+		if not is_instance_valid(chosen):
+			continue
 		var ca_best: Dictionary = chair_aabbs[best_idx] as Dictionary
 		var c_center: Vector3 = ca_best["center"] as Vector3 if ca_best.has("center") else chosen.global_position
 		var c_min_y: float = (ca_best["min"] as Vector3).y if ca_best.has("min") else chosen.global_position.y
@@ -972,6 +1041,8 @@ func _sync_staggered_chairs(players_parent: Node, handler, slots: Array) -> void
 		var seat_i: int = _seat_chairs.size() + _stagger_chairs.size()
 		var tpl_c: int = seat_i % _seat_chairs.size()
 		var src_chair: Node3D = _seat_chairs[tpl_c] as Node3D
+		if not is_instance_valid(src_chair):
+			break
 		var dup: Node3D = src_chair.duplicate() as Node3D
 		if dup == null:
 			break
@@ -1025,6 +1096,8 @@ func _sync_chair_rows(players_parent: Node, target: int) -> void:
 			env.add_child(holder)
 			for idx in range(_orig_chairs.size()):
 				var c: Node3D = _orig_chairs[idx] as Node3D
+				if not is_instance_valid(c):
+					continue
 				var d := c.duplicate() as Node3D
 				if d == null:
 					continue
@@ -1123,7 +1196,11 @@ func _sync_lobby_3d_seats(refresh_list: bool = true, requested_visual: int = 0) 
 	var seat_cap: int = maxi(_base_seat_count, max_players)
 	var target: int = maxi(_desired_visual_seats(requested_visual), _seats_synced_target)
 	target = clampi(target, _base_seat_count, seat_cap)
-	var players_parent: Node = (handler.players[0] as Node).get_parent()
+	var first_slot = handler.players[0]
+	if not is_instance_valid(first_slot) or not (first_slot is Node):
+		_syncing_seats = false
+		return
+	var players_parent: Node = (first_slot as Node).get_parent()
 	if players_parent == null:
 		_syncing_seats = false
 		return
@@ -1147,7 +1224,7 @@ func _sync_lobby_3d_seats(refresh_list: bool = true, requested_visual: int = 0) 
 		var src_nametag: Node = handler.nametags[tpl_idx] as Node if tpl_idx < handler.nametags.size() else null
 		var has_models: bool = "player_models" in handler and handler.player_models is Array
 		var src_model: Node = handler.player_models[tpl_idx] as Node if (has_models and tpl_idx < handler.player_models.size()) else null
-		if src_slot == null:
+		if not is_instance_valid(src_slot):
 			break
 
 		# Use duplicate(14) (groups | scripts | instantiation) without DUPLICATE_SIGNALS

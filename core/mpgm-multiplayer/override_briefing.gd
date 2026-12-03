@@ -46,6 +46,8 @@ func _ready() -> void:
 
 func _physics_process(_delta: float) -> void:
 	super(_delta)
+	if not visible:
+		return
 	_mpgm_layout_accum += _delta
 	if _mpgm_layout_accum >= 0.15:
 		_mpgm_layout_accum = 0.0
@@ -413,6 +415,8 @@ func _mpgm_extend_invite_buttons(target: int) -> void:
 	var n0: int = vis.size()
 	if n0 < target:
 		var vis_parent: Node = vis[0].get_parent()
+		if vis_parent == null:
+			return
 		var act_parent: Node = act[0].get_parent() if (not act.is_empty() and is_instance_valid(act[0])) else null
 		for i in range(n0, target):
 			var v: Button = vis[0].duplicate()
@@ -432,8 +436,10 @@ func _mpgm_extend_invite_buttons(target: int) -> void:
 				if not GameManager.local_game and Engine.has_singleton("Steam"):
 					a.pressed.connect(func():
 						var steam = Engine.get_singleton("Steam")
-						if steam != null and NetworkManager.active_backend != null:
-							steam.activateGameOverlayInviteDialog(NetworkManager.active_backend.lobby_id)
+						if steam != null and NetworkManager.active_backend != null and "lobby_id" in NetworkManager.active_backend:
+							var lid: int = int(NetworkManager.active_backend.lobby_id)
+							if lid > 0:
+								steam.activateGameOverlayInviteDialog(lid)
 					)
 	for i in range(user_container_array.size()):
 		var uc = user_container_array[i]

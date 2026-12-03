@@ -35,6 +35,21 @@ var _mpgm_base_countdown_time: int = -1
 
 var _mpgm_zero_elims_this_round: int = 0
 var _mpgm_pre_round_teams: int = 0
+var _mpgm_total_teams: int = 0
+var _mpgm_dead_teams: int = 0
+
+
+func _mpgm_team_score_for_rank(team_rank: int, total_teams: int) -> int:
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	if sb != null:
+		return int(sb.call("team_score_0based", team_rank, total_teams))
+	if total_teams <= 1:
+		return 0
+	var idx: int = clampi(team_rank, 0, total_teams - 1)
+	if total_teams <= 4:
+		return idx
+	var cap: int = 4
+	return cap if idx == total_teams - 1 else mini(cap - 1, roundi(float(idx) / float(total_teams - 1) * float(cap)))
 
 
 static func mpgm_target_area_count(total_players: int) -> int:
@@ -387,6 +402,8 @@ func spawn_players():
 		for a in shuffled_areas:
 			seats.append([a, pass_i])
 
+	if _mpgm_spawns.is_empty():
+		return
 	var counter: int = 0
 	for i in PlayerManager.player_presences.size():
 		var network_id: int = PlayerManager.player_presences.keys()[i]
@@ -417,6 +434,8 @@ func spawn_players():
 		counter += 1
 
 	_mpgm_pre_round_teams = _active_team_count()
+	_mpgm_total_teams = _mpgm_pre_round_teams
+	_mpgm_dead_teams = 0
 	_refresh_score_mults()
 	_mpgm_reset_active_indicators()
 	zz_mpgm_tune_engine_audio_rpc.rpc(count)
@@ -517,7 +536,7 @@ func _active_team_count() -> int:
 
 func _light_team(area, on: bool) -> void:
 	for pid in _members_of_area(area):
-		if active_players.has(pid):
+		if active_players.has(pid) and is_instance_valid(active_players[pid]):
 			active_players[pid].set_indicator_light_rpc.rpc(on)
 
 
@@ -540,8 +559,11 @@ func check_game_end(from_disconnect: bool = false):
 			return
 		start_new_round()
 		return
+	var win_team_rank: int = maxi(0, _mpgm_total_teams - 1)
+	var win_score: int = _mpgm_team_score_for_rank(win_team_rank, maxi(1, _mpgm_total_teams))
 	for network_id in active_players.keys():
-		player_scores[network_id] = dead_players.size() + 1
+		player_scores[network_id] = win_score
+	set_meta(&"mpgm_scores_balanced", true)
 	player_scores_finalized.emit(player_scores)
 	var tree: SceneTree = get_tree()
 	if tree == null or not is_inside_tree():
@@ -573,7 +595,7 @@ func remove_zero_scoring_players():
 	if zero_areas.is_empty() or zero_areas.size() >= active_areas.size():
 		return
 
-	var base_rank: int = dead_players.size()
+	var team_score: int = _mpgm_team_score_for_rank(_mpgm_dead_teams, maxi(1, _mpgm_total_teams))
 	var zero_ids: Array[int] = []
 	for da in zero_areas:
 		for pid in _active_members_of_area(da):
@@ -581,7 +603,8 @@ func remove_zero_scoring_players():
 				zero_ids.append(pid)
 	for nid in zero_ids:
 		remove_active_player_rpc.rpc(nid)
-		player_scores[nid] = base_rank
+		player_scores[nid] = team_score
+	_mpgm_dead_teams += zero_areas.size()
 	for nid in zero_ids:
 		if not dead_players.has(nid):
 			dead_players.append(nid)
@@ -640,10 +663,11 @@ func calculate_results():
 			for pid in _active_members_of_area(da):
 				if not tier_pids.has(pid):
 					tier_pids.append(pid)
-		var base_rank: int = dead_players.size()
+		var tier_score: int = _mpgm_team_score_for_rank(_mpgm_dead_teams, maxi(1, _mpgm_total_teams))
 		for pid in tier_pids:
 			remove_active_player_rpc.rpc(pid)
-			player_scores[pid] = base_rank
+			player_scores[pid] = tier_score
+		_mpgm_dead_teams += tier_areas.size()
 		for pid in tier_pids:
 			if not dead_players.has(pid):
 				dead_players.append(pid)
@@ -694,7 +718,8 @@ func _on_crate_numbers_changed():
 			continue
 		if da.crates_in_area.size() >= ach_crate_number:
 			for pid in _active_members_of_area(da):
-				active_players[pid].trigger_achievement_rpc.rpc()
+				if active_players.has(pid) and is_instance_valid(active_players[pid]):
+					active_players[pid].trigger_achievement_rpc.rpc()
 		active_areas.append(da)
 		var sc: int = _area_score(da)
 		scores.append(sc)

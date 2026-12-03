@@ -2242,14 +2242,13 @@ func _finish_match_ranked(winner_tid: int, ranked_intact: Array, threatened_tid:
 	# Breached teams earn points by survival order (later elimination = higher)
 	for e_idx in range(_team_elim_order.size()):
 		team_rank_points[int(_team_elim_order[e_idx])] = e_idx
-	# Intact teams strictly outrank breached teams
-	var base_intact_pts: int = _team_elim_order.size() + 1
+	# Intact teams strictly outrank breached teams (capped at 4 pts to match standard 0-3/4P scoring)
+	var base_intact_pts: int = _team_elim_order.size()
 	for r_raw in ranked_intact:
 		var r: Dictionary = r_raw as Dictionary
 		var tid: int = int(r["tid"])
-		var pts: int = base_intact_pts + int(r["breaches"]) * 2 + (0 if tid == threatened_tid else 1)
-		if winner_tid > 0 and tid == winner_tid:
-			pts += 2
+		var pts: int = base_intact_pts + (1 if int(r["breaches"]) > 0 else 0) + (1 if (winner_tid > 0 and tid == winner_tid) else 0)
+		pts = clampi(pts, 1, 4)
 		team_rank_points[tid] = pts
 		_team_scores[tid] = pts
 

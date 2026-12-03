@@ -184,6 +184,10 @@ func player_joined_lobby_rpc(_network_id: int):
 func player_list_updated_rpc(_player_order: Dictionary):
 	if not is_inside_tree():
 		return
+	if multiplayer != null and multiplayer.has_multiplayer_peer():
+		var sender: int = multiplayer.get_remote_sender_id()
+		if sender != 0 and sender != 1:
+			return
 	player_order_by_seat = _mpgm_normalize_seat_map(_player_order)
 	update_player_list()
 

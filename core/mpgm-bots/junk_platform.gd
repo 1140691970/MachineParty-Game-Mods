@@ -12,7 +12,11 @@ func spawn_players():
 
 	var presences = get_node("/root/PlayerManager").player_presences
 	var roster = bot_mod.seats_for_round(presences)
-	var spawn_count: int = maxi(1, player_spawn_position_node.get_child_count())
+	var raw_spawn_count: int = player_spawn_position_node.get_child_count() if player_spawn_position_node != null else 0
+	if raw_spawn_count <= 0:
+		super.spawn_players()
+		return
+	var spawn_count: int = raw_spawn_count
 	player_count = presences.size()
 	for seat in roster.size():
 		var id: int = roster[seat]
@@ -42,5 +46,5 @@ func _orient_camera(id: int, rotation: float, is_bot: bool) -> void:
 		return
 	if id == multiplayer.get_unique_id():
 		rotate_camera_rpc(rotation)
-	else:
+	elif multiplayer.has_multiplayer_peer() and multiplayer.get_peers().has(id):
 		rotate_camera_rpc.rpc_id(id, rotation)

@@ -292,7 +292,7 @@ func _mpgm_fire_at_player(is_b: bool, seat: int, player_to_shoot) -> void:
 			shaker_trolley.force_stop_shake()
 			shaker_trolley.play_shake()
 
-	if player_to_shoot != null and is_instance_valid(player_to_shoot):
+	if player_to_shoot != null and is_instance_valid(player_to_shoot) and player_to_shoot.anim_handler != null:
 		player_to_shoot.anim_handler.get_eliminated()
 		player_to_shoot.anim_handler.show_blood_on_player()
 

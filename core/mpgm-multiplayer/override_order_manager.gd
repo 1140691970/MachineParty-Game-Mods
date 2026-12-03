@@ -6,6 +6,8 @@ extends "res://minigames/intermission_new/components/user_container_order_manage
 
 
 func switch_places(container1: Intermission_UserContainer, container2: Intermission_UserContainer):
+	if not is_instance_valid(container1) or not is_instance_valid(container2) or user_container_order_worker_instance == null:
+		return
 	var rank_container1 = container1.user_rank_value
 	var rank_container2 = container2.user_rank_value
 	var pos_to_move_container1_to = _mpgm_slot_position(container1, rank_container2)

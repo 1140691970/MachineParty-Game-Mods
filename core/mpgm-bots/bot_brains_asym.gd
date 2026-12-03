@@ -63,6 +63,7 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 	var _recover_approach_t: float = 0.0
 	var _finish_hold_t: float = 0.0
 	var _finish_sent: bool = false
+	var _crouch_rpc_cd: float = 0.0
 
 	func _select_target(pos: Vector3) -> Vector3:
 		if _recover_approach_t > 0.0:
@@ -111,9 +112,11 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 		if absf(pos.x) <= 2.2 and pos.z <= -33.23 and pos.y >= -1.0:
 			in_finish_zone = true
 
+		_crouch_rpc_cd = maxf(0.0, _crouch_rpc_cd - delta)
 		if in_finish_zone:
-			if is_crouching and actor.has_method("set_crouching_rpc"):
+			if is_crouching and _crouch_rpc_cd <= 0.0 and actor.has_method("set_crouching_rpc"):
 				actor.set_crouching_rpc.rpc(false)
+				_crouch_rpc_cd = 0.20
 			_finish_hold_t += delta
 			if not _finish_sent and _finish_hold_t >= 0.35 and actor.has_method("set_finished_rpc"):
 				_finish_sent = true
@@ -182,14 +185,17 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 		# Release crouch inside tower funnel; brief crouch only under laser beam in open field
 		if actor.has_method("set_crouching_rpc"):
 			if in_tower_funnel:
-				if is_crouching:
+				if is_crouching and _crouch_rpc_cd <= 0.0:
 					actor.set_crouching_rpc.rpc(false)
-			elif under_aim and _crouch_cd <= 0.0 and randf() < float(profile.get("skill", 0.5)) * 0.55:
+					_crouch_rpc_cd = 0.20
+			elif under_aim and _crouch_cd <= 0.0 and _crouch_rpc_cd <= 0.0 and randf() < float(profile.get("skill", 0.5)) * 0.55:
 				actor.set_crouching_rpc.rpc(true)
 				_crouch_hold = randf_range(0.35, 0.55)
 				_crouch_cd = 1.4
-			elif is_crouching and (_crouch_hold <= 0.0 or not under_aim):
+				_crouch_rpc_cd = 0.20
+			elif is_crouching and (_crouch_hold <= 0.0 or not under_aim) and _crouch_rpc_cd <= 0.0:
 				actor.set_crouching_rpc.rpc(false)
+				_crouch_rpc_cd = 0.20
 
 		var move_dir := _safe_dir(steer)
 		var wd := _apply_watchdog(actor, move_dir, delta, false)
@@ -268,7 +274,17 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 				(l_mesh as Node3D).visible = true
 
 	func apply_inputs(actor: Node) -> void:
-		_sync_laser_visuals(actor)
+		if not is_instance_valid(actor):
+			return
+		var l_parent = actor.get("laser_parent_node") if "laser_parent_node" in actor else null
+		var l_scale = actor.get("laser_scale_node") if "laser_scale_node" in actor else null
+		var l_mesh = actor.get("laser_mesh") if "laser_mesh" in actor else null
+		if l_parent is Node3D and is_instance_valid(l_parent):
+			(l_parent as Node3D).visible = _laser_active
+		if l_scale is Node3D and is_instance_valid(l_scale):
+			(l_scale as Node3D).visible = _laser_active
+		if l_mesh is Node3D and is_instance_valid(l_mesh):
+			(l_mesh as Node3D).visible = _laser_active
 
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -418,7 +434,8 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 
 		# Phase 1: Search drawers/containers
 		if not hunt_phase:
-			var in_range: Array = actor.get("searchables_in_range") if "searchables_in_range" in actor else []
+			var raw_in_range = actor.get("searchables_in_range") if "searchables_in_range" in actor else null
+			var in_range: Array = raw_in_range if raw_in_range is Array else []
 			var searching: bool = "searching" in actor and bool(actor.get("searching"))
 			var cur_s = actor.get("current_searchable") if "current_searchable" in actor else null
 
@@ -435,7 +452,7 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				actor.set("search_progress", prog)
 				if prog >= 1.0:
 					var pres = actor.get("player_presence")
-					var my_id: int = int(pres.get("network_id")) if pres != null else 0
+					var my_id: int = int(pres.get("network_id")) if pres != null and is_instance_valid(pres) else 0
 					if game.has_method("zz_mpgm_request_item_find_rpc"):
 						game.zz_mpgm_request_item_find_rpc.rpc(my_id, cur_s.get_path())
 					elif game.has_method("request_item_find_rpc"):

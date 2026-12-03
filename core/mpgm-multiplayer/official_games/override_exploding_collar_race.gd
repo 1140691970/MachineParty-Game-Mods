@@ -191,23 +191,43 @@ func check_game_end():
 func _apply_ranked_scores() -> void:
 	var d := _mpgm_dead_order.size()
 	var f := finished_players.size()
+	var order: Array[int] = []
+	var finish_full_lives: Dictionary = {}
 	for id in player_scores.keys():
 		player_scores[id] = 0
 	for i in d:
-		var dead_id := _mpgm_dead_order[i]
-		if player_scores.has(dead_id):
-			player_scores[dead_id] = i
-	for j in f:
+		var dead_id := int(_mpgm_dead_order[i])
+		if player_scores.has(dead_id) and not order.has(dead_id):
+			order.append(dead_id)
+	for j in range(f - 1, -1, -1):
 		var p = finished_players[j]
 		if p == null or not is_instance_valid(p) or p.player_presence == null:
 			continue
-		var pid: int = p.player_presence.network_id
-		if not player_scores.has(pid):
+		var pid: int = int(p.player_presence.network_id)
+		if not player_scores.has(pid) or order.has(pid):
 			continue
-		var score := d + (f - 1 - j)
+		order.append(pid)
 		if p.lives == p.max_lives:
-			score += 1
-		player_scores[pid] = score
+			finish_full_lives[pid] = true
+
+	var total_n: int = order.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	for idx in total_n:
+		var pid: int = order[idx]
+		var base_sc: int = idx
+		if total_n > 4:
+			if sb != null:
+				base_sc = int(sb.call("ranked_score_0based", idx, total_n))
+			else:
+				var cap: int = 4 if total_n <= 8 else 5
+				base_sc = cap if idx == total_n - 1 else mini(cap - 1, roundi(float(idx) / float(maxi(1, total_n - 1)) * float(cap)))
+		var bonus: int = 1 if finish_full_lives.has(pid) else 0
+		if sb != null:
+			player_scores[pid] = int(sb.call("cap_with_bonus", base_sc, bonus, total_n))
+		else:
+			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else (4 if total_n <= 8 else 5)) + 1
+			player_scores[pid] = mini(hard_cap, base_sc + bonus)
+	set_meta(&"mpgm_scores_balanced", true)
 static func _is_bot_id(nid: int) -> bool:
 	if nid >= 2147480000:
 		return true

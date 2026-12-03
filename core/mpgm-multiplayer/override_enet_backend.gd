@@ -37,6 +37,18 @@ func _mpgm_prune_stale_players(joining_id: int) -> void:
 			continue
 		if not alive.has(ipid):
 			connected_players.erase(pid)
+			on_peer_disconnected.emit(ipid)
+
+
+func _mpgm_evict_bots_if_needed(active_humans: int, cap: int) -> void:
+	if not Engine.has_meta(&"mpgm_bots"):
+		return
+	var bm = Engine.get_meta(&"mpgm_bots")
+	if not (bm is Dictionary):
+		return
+	var bots_node = (bm as Dictionary).get("node", null)
+	if is_instance_valid(bots_node) and bots_node.has_method("evict_bots_for_human"):
+		bots_node.call("evict_bots_for_human", 1, active_humans, cap)
 
 
 @rpc("authority", "call_local", "reliable")
@@ -56,7 +68,10 @@ func acknowledge_client_data_rpc(network_id: int, client_data: Dictionary):
 			if info is Dictionary and bool((info as Dictionary).get("debug", false)):
 				continue
 			active_count += 1
-		debug_only = active_count + 1 > _mpgm_capacity()
+		var cap: int = _mpgm_capacity()
+		if active_count + 1 <= cap:
+			_mpgm_evict_bots_if_needed(active_count, cap)
+		debug_only = active_count + 1 > cap
 		if debug_only:
 			client_data["debug"] = true
 			set_as_debug_rpc.rpc_id(network_id, true)

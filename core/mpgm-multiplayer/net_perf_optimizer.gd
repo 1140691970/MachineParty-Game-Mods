@@ -35,6 +35,12 @@ static func live_player_count() -> int:
 				var backend = nm.active_backend
 				if "connected_players" in backend and backend.connected_players is Dictionary:
 					count = (backend.connected_players as Dictionary).size()
+			if Engine.has_meta(&"mpgm_bots"):
+				var bm = Engine.get_meta(&"mpgm_bots")
+				if bm is Dictionary:
+					var bots_dict = (bm as Dictionary).get("bots", null)
+					if bots_dict is Dictionary:
+						count += (bots_dict as Dictionary).size()
 	if count <= 0:
 		count = 4
 	_cached_count = clampi(count, 1, 12)
@@ -56,20 +62,20 @@ static func tier_for_count(count: int) -> int:
 static func get_snapshot_interval(base_interval: float = 0.05) -> float:
 	var tier: int = tier_for_count(live_player_count())
 	match tier:
-		0, 1:
+		0:
 			return base_interval
-		2:
-			return maxf(base_interval, 0.066)
+		1:
+			return maxf(base_interval, 0.045)
 		_:
-			return maxf(base_interval, 0.075)
+			return maxf(base_interval, 0.066)
 
 
 static func get_input_interval(base_interval: float = 0.033) -> float:
 	var tier: int = tier_for_count(live_player_count())
 	match tier:
-		0, 1:
+		0:
 			return base_interval
-		2:
+		1:
 			return maxf(base_interval, 0.045)
 		_:
 			return maxf(base_interval, 0.050)
@@ -78,12 +84,12 @@ static func get_input_interval(base_interval: float = 0.033) -> float:
 static func get_bot_sync_interval(base_interval: float = 0.066) -> float:
 	var tier: int = tier_for_count(live_player_count())
 	match tier:
-		0, 1:
+		0:
 			return base_interval
-		2:
+		1:
 			return maxf(base_interval, 0.080)
 		_:
-			return maxf(base_interval, 0.090)
+			return maxf(base_interval, 0.095)
 
 
 static func _is_player_synchronizer(sync: MultiplayerSynchronizer) -> bool:
@@ -110,8 +116,10 @@ static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int =
 		sync.set_meta(META_ORIG_INTERVAL, float(sync.replication_interval))
 		sync.set_meta(META_ORIG_DELTA, float(sync.delta_interval))
 
-	if sync.has_meta(META_TUNED_TIER) and int(sync.get_meta(META_TUNED_TIER)) == tier:
-		return
+	if sync.has_meta(META_TUNED_TIER):
+		var prev_tier: int = int(sync.get_meta(META_TUNED_TIER))
+		if tier <= prev_tier:
+			return
 	sync.set_meta(META_TUNED_TIER, tier)
 
 	var orig_rep: float = float(sync.get_meta(META_ORIG_INTERVAL))

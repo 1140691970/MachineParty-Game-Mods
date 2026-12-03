@@ -94,4 +94,15 @@ func spawn_interval(elapsed: float, within_wave: bool, rng: RandomNumberGenerato
 
 
 func bonus_for_rank(rank_1_based: int, player_count: int) -> int:
-	return maxi(0, player_count - rank_1_based + 1)
+	if player_count <= 0:
+		return 0
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	if sb != null:
+		return int(sb.call("ranked_score_1based", rank_1_based, player_count))
+	var r: int = clampi(rank_1_based, 1, player_count)
+	if player_count <= 4:
+		return maxi(1, player_count - r + 1)
+	var cap: int = 4 if player_count <= 8 else 5
+	var idx_bot: int = player_count - r
+	var b_sc: int = cap if idx_bot == player_count - 1 else mini(cap - 1, roundi(float(idx_bot) / float(maxi(1, player_count - 1)) * float(cap)))
+	return 1 + b_sc

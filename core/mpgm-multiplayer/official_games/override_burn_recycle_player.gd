@@ -47,7 +47,7 @@ func setup_clientside_visuals(_seat_counter: int):
 		var pl: BurnRecyclePlayer = i as BurnRecyclePlayer
 		if pl != null and pl.active_seat_index == prev_seat:
 			for _indicator in game_instance.indicators:
-				if _indicator != null and _indicator.indicator_id == _seat_counter:
+				if _indicator != null and _indicator.indicator_id == _seat_counter and _indicator.get_child_count() > 0:
 					pl.indicator = _indicator.get_child(0)
 					break
 			break
@@ -56,7 +56,7 @@ func setup_clientside_visuals(_seat_counter: int):
 func set_active_belt(_seat_counter: int):
 	active_seat_index = _seat_counter
 	debug.text = "seat: " + str(_seat_counter)
-	if game_instance != null and _seat_counter < game_instance.belts.size():
+	if game_instance != null and _seat_counter >= 0 and _seat_counter < game_instance.belts.size():
 		active_belt = game_instance.belts[_seat_counter]
 
 

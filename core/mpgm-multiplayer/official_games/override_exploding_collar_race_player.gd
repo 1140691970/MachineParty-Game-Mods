@@ -8,6 +8,7 @@ extends "res://minigames/exploding_collar_race/components/player/scripts/explodi
 ##    position/yaw interpolation + walk animation updates via mpgm_apply_remote_bot_pose().
 
 var _mpgm_is_bot: bool = false
+var _mpgm_vis_ensured: bool = false
 
 
 static func _is_bot_id(nid: int) -> bool:
@@ -57,6 +58,9 @@ func mpgm_ensure_bot_visible() -> void:
 		var vis = get("visuals")
 		if vis is Node3D and is_instance_valid(vis) and not (vis as Node3D).visible:
 			(vis as Node3D).visible = true
+	if _mpgm_vis_ensured:
+		return
+	_mpgm_vis_ensured = true
 	var stack: Array[Node] = [self]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()

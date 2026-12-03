@@ -373,10 +373,20 @@ static func compute_rank_scores(entries: Array) -> Dictionary:
 	)
 
 	var out: Dictionary = {}
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 	var current_rank: int = 1
 	for i in range(total):
 		if i > 0 and absf(float(scored[i]["composite"]) - float(scored[i - 1]["composite"])) > 0.01:
 			current_rank = i + 1
-		var pts: int = max(1, total - current_rank + 1)
+		var pts: int = 1
+		if sb != null:
+			pts = int(sb.call("ranked_score_1based", current_rank, total))
+		elif total <= 4:
+			pts = max(1, total - current_rank + 1)
+		else:
+			var cap: int = 4 if total <= 8 else 5
+			var idx_bot: int = total - current_rank
+			var b_sc: int = cap if idx_bot == total - 1 else mini(cap - 1, roundi(float(idx_bot) / float(maxi(1, total - 1)) * float(cap)))
+			pts = 1 + b_sc
 		out[int(scored[i]["network_id"])] = pts
 	return out

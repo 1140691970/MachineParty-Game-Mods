@@ -153,6 +153,11 @@ export function packAllMods(outDir = path.join(REPO_ROOT, "dist", "production", 
     ? JSON.parse(fs.readFileSync(lockPath, "utf8"))
     : null;
   fs.mkdirSync(outDir, { recursive: true });
+  for (const existing of fs.readdirSync(outDir)) {
+    if (existing.endsWith(".zip")) {
+      fs.rmSync(path.join(outDir, existing), { force: true });
+    }
+  }
 
   const allItems = [
     ...catalog.coreModules.map((m) => ({ ...m, kind: "core" })),

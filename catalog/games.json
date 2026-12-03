@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "suiteVersion": "0.0.1",
+  "suiteVersion": "0.0.2",
   "brand": {
     "en": "MachineParty Game Mods",
     "zh-CN": "机械狂欢游戏模组中心",
@@ -30,7 +30,7 @@
     },
     {
       "id": "mpgm-multiplayer",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "required": true,
       "sourceDir": "core/mpgm-multiplayer",
       "author": "k",
@@ -48,7 +48,7 @@
     },
     {
       "id": "mpgm-bots",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "required": false,
       "sourceDir": "core/mpgm-bots",
       "author": "k",
@@ -68,7 +68,7 @@
   "games": [
     {
       "id": "template-sprint",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "category": "race",
       "sourceDir": "games/template-sprint",
       "cover": "covers/template-sprint.png",
@@ -95,7 +95,7 @@
     },
     {
       "id": "template-arena",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "category": "survival",
       "sourceDir": "games/template-arena",
       "cover": "covers/template-arena.png",
@@ -122,7 +122,7 @@
     },
     {
       "id": "play-dead-gatling",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "category": "race",
       "sourceDir": "games/play-dead-gatling",
       "cover": "covers/play-dead-gatling.png",

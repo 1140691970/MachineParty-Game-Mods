@@ -69,6 +69,9 @@ var _mpgm_synced_total: int = 0
 var _mpgm_synced_found: int = 0
 var _mpgm_synced_needed: int = 1
 var _mpgm_local_has_pending_syringe: bool = false
+var _mpgm_hud_accum: float = 0.0
+var _mpgm_last_hud_txt: String = ""
+var _mpgm_last_hud_warn: int = -1
 
 
 static func _is_bot_id(nid: int) -> bool:
@@ -555,7 +558,7 @@ func end_game():
 	if not is_inside_tree():
 		return
 
-	# Surviving uninfected players receive +2 points.
+	# Surviving uninfected players receive +2 points, then balance N-player max score.
 	for p in players.values():
 		if not is_instance_valid(p) or p.player_presence == null:
 			continue
@@ -563,6 +566,10 @@ func end_game():
 		if infected_players.has(pid):
 			continue
 		player_scores[pid] = player_scores.get(pid, 0) + 2
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	if sb != null:
+		player_scores = sb.call("normalize_scores_dict", player_scores, players.size(), true)
+	set_meta(&"mpgm_scores_balanced", true)
 	player_scores_finalized.emit(player_scores)
 
 	await tree.create_timer(1.0).timeout
@@ -652,6 +659,16 @@ func _refresh_search_hud(delta: float) -> void:
 	if hide_hud:
 		return
 
+	if _mpgm_notice_label != null and _mpgm_notice_timer > 0.0:
+		_mpgm_notice_timer = maxf(_mpgm_notice_timer - delta, 0.0)
+		if _mpgm_notice_timer <= 0.0 and not _mpgm_local_has_pending_syringe:
+			_mpgm_notice_label.visible = false
+
+	_mpgm_hud_accum += delta
+	if _mpgm_hud_accum < 0.10:
+		return
+	_mpgm_hud_accum = 0.0
+
 	if _mpgm_count_label != null:
 		var total: int = maxi(_mpgm_synced_total, _mpgm_reachable_drawers)
 		var searched: int = _count_live_searched()
@@ -668,23 +685,25 @@ func _refresh_search_hud(delta: float) -> void:
 				"  針筒 %d/%d" % [found, needed],
 				"  SYRINGES %d/%d" % [found, needed]
 			)
-		_mpgm_count_label.text = base_txt
-		var col: Color = Color(1.0, 0.30, 0.30, 0.98) if (total > 0 and searched >= total) else Color(0.95, 0.96, 0.98, 0.96)
-		_mpgm_count_label.add_theme_color_override("font_color", col)
+		if base_txt != _mpgm_last_hud_txt:
+			_mpgm_last_hud_txt = base_txt
+			_mpgm_count_label.text = base_txt
+		var warn_state: int = 1 if (total > 0 and searched >= total) else 0
+		if warn_state != _mpgm_last_hud_warn:
+			_mpgm_last_hud_warn = warn_state
+			var col: Color = Color(1.0, 0.30, 0.30, 0.98) if warn_state == 1 else Color(0.95, 0.96, 0.98, 0.96)
+			_mpgm_count_label.add_theme_color_override("font_color", col)
 
-	if _mpgm_notice_label != null:
-		if _mpgm_notice_timer > 0.0:
-			_mpgm_notice_timer = maxf(_mpgm_notice_timer - delta, 0.0)
-			if _mpgm_notice_timer <= 0.0 and not _mpgm_local_has_pending_syringe:
-				_mpgm_notice_label.visible = false
-		elif _mpgm_local_has_pending_syringe:
-			_mpgm_notice_label.text = _pick_hud_text(
-				"你已秘藏针筒 (%d/%d)，找齐后统一猎杀" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)],
-				"你已秘藏針筒 (%d/%d)，找齊後統一獵殺" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)],
-				"SYRINGE HELD (%d/%d) - HUNT STARTS TOGETHER" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)]
-			)
+	if _mpgm_notice_label != null and _mpgm_notice_timer <= 0.0 and _mpgm_local_has_pending_syringe:
+		var pending_txt: String = _pick_hud_text(
+			"你已秘藏针筒 (%d/%d)，找齐后统一猎杀" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)],
+			"你已秘藏針筒 (%d/%d)，找齊後統一獵殺" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)],
+			"SYRINGE HELD (%d/%d) - HUNT STARTS TOGETHER" % [_mpgm_synced_found, maxi(_mpgm_synced_needed, 1)]
+		)
+		if _mpgm_notice_label.text != pending_txt:
+			_mpgm_notice_label.text = pending_txt
 			_mpgm_notice_label.add_theme_color_override("font_color", Color(0.45, 0.95, 0.55, 1.0))
-			_mpgm_notice_label.visible = true
+		_mpgm_notice_label.visible = true
 
 
 func mpgm_on_local_pending_syringe(found_count: int, target_count: int) -> void:

@@ -1510,9 +1510,21 @@ func _finish_match() -> void:
 			_team.mark_scores_applied(self)
 	else:
 		var total_p: int = _summary_rows.size()
+		var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 		for raw_row in _summary_rows:
 			var row: Dictionary = raw_row as Dictionary
-			raw_scores[int(row["network_id"])] = maxi(1, total_p - int(row["rank"]) + 1)
+			var rk: int = clampi(int(row["rank"]), 1, maxi(1, total_p))
+			var pts: int = 1
+			if sb != null:
+				pts = int(sb.call("ranked_score_1based", rk, total_p))
+			elif total_p <= 4:
+				pts = maxi(1, total_p - rk + 1)
+			else:
+				var cap: int = 4 if total_p <= 8 else 5
+				var idx_bot: int = total_p - rk
+				var b_sc: int = cap if idx_bot == total_p - 1 else mini(cap - 1, roundi(float(idx_bot) / float(maxi(1, total_p - 1)) * float(cap)))
+				pts = 1 + b_sc
+			raw_scores[int(row["network_id"])] = pts
 		_final_scores = raw_scores
 		if not _standalone_mode and _team != null:
 			_team.mark_scores_applied(self)
