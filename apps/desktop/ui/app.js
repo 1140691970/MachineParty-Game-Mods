@@ -129,7 +129,7 @@ function renderStatus() {
   $("btnRestore").disabled = !canAct || !s?.loaderInstalled;
   $("btnLaunch").disabled = !Boolean(s?.validGame) || state.busy;
   $("btnImportMod").disabled = !canAct;
-  $("btnSteamRepair").classList.toggle("hidden", !showRepair);
+  $("btnSteamRepair").classList.remove("hidden");
   $("btnSteamRepair").disabled = repairDisabled;
   $("repairAlert").classList.toggle("hidden", !showRepair);
   $("btnAlertSteamRepair").disabled = repairDisabled;
@@ -419,6 +419,9 @@ async function autoDetectGame() {
   if (detected.length > 0) {
     state.gameRoot = detected[0];
     localStorage.setItem("mpgm-game-root", state.gameRoot);
+  } else {
+    state.gameRoot = "";
+    localStorage.removeItem("mpgm-game-root");
   }
   await refreshGameStatus();
 }
@@ -441,7 +444,9 @@ async function handleSteamRepair() {
     const stillNeedsRepair = Boolean(
       state.status?.needsSteamRepair || state.status?.otherModsDetected
     );
-    if (!res?.steamLaunched && !stillNeedsRepair) {
+    if (res?.steamLaunched) {
+      showBanner("info", t().steamRepairLaunched);
+    } else if (!stillNeedsRepair) {
       state.lastRepairError = null;
       showBanner("success", t().repairCleanedSuccess);
     } else {
@@ -618,6 +623,16 @@ async function boot() {
   } else {
     await autoDetectGame();
   }
+
+  let focusCooldown = 0;
+  window.addEventListener("focus", () => {
+    const now = Date.now();
+    if (state.busy || now - focusCooldown < 1500) return;
+    focusCooldown = now;
+    if (state.gameRoot) {
+      refreshGameStatus();
+    }
+  });
 }
 
 window.addEventListener("DOMContentLoaded", boot);

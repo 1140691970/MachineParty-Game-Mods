@@ -43,7 +43,6 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `core/mpgm-bots/` | Multi-difficulty lobby bot module with per-game AI brains and watchdog recovery |
 | `games/play-dead-gatling/` | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/12P dynamic scaling) |
 | `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below) |
-| `games/template-sprint/`, `games/template-arena/` | Minimal 3D minigame starter templates with bot AI |
 | `apps/desktop/` | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets) |
 | `catalog/games.json` | Single source of truth for modules and minigames (suite `v0.0.2`) |
 | `scripts/` | Deterministic packager, release builder, contract tests, local debug runner, and scaffold tool |
@@ -58,7 +57,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `core/mpgm-multiplayer` | `v0.0.2` | k | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
 | `core/mpgm-bots` | `v0.0.2` | k | 2–12P multi-difficulty lobby bots & auto-fill |
 
-### Minigames (10)
+### Minigames (8)
 
 | Minigame | Version | Author | Category | Description |
 | --- | --- | --- | --- | --- |
@@ -70,8 +69,6 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `bomb-cart` | `v0.1.5` | JamesGZM | Party | 2–4 team 75s adaptive rail assault (requires Team Party mod) |
 | `voltage-greed` | `v0.1.3` | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage |
 | `bonus-standoff` | `v0.1.3` | JamesGZM | Party | 5-round vault round-table showdown (pure mouse controls) |
-| `template-sprint` | `v0.0.2` | k | Race | Minimal 3D sprint starter template with bot AI |
-| `template-arena` | `v0.0.2` | k | Survival | Minimal 3D circular arena starter template that scales with player count |
 
 ## Quick Start
 

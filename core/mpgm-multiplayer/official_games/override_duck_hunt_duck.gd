@@ -156,7 +156,7 @@ func _physics_process(delta: float) -> void:
 
 
 func _mpgm_check_stuck(delta: float) -> void:
-	if not active or health <= 0 or player_presence == null:
+	if not active or health <= 0 or player_presence == null or _mpgm_is_bot:
 		_mpgm_stuck_t = 0.0
 		return
 	if not GameManager.local_game and not is_multiplayer_authority():

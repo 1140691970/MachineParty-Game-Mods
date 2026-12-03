@@ -38,6 +38,10 @@ static func _get_target_capacity() -> int:
 	return MAX_BRIEFING_SLOTS
 
 
+func _mp8_extend_score_slots() -> void:
+	pass
+
+
 func _ready() -> void:
 	super()
 	_mpgm_extend_briefing_slots()

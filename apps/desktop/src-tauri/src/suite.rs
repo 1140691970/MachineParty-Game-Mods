@@ -14,6 +14,7 @@ pub const EMBEDDED_CATALOG: &str = include_str!("../../../../catalog/games.json"
 const STATE_FILE: &str = ".mpgm-state.json";
 const MANIFEST_FILE: &str = ".mpgm-manifest.json";
 const MAX_ZIP_EXTRACT_BYTES: u64 = 256 * 1024 * 1024;
+const LEGACY_REMOVED_MODS: &[&str] = &["mpgm-core", "template-sprint", "template-arena"];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -392,14 +393,11 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
         || !other_mod_dirs.is_empty()
         || (!detected_conflicts.is_empty()
             && pck_info.integrity != pck_loader::PckIntegrity::MismatchOrModified);
-    let needs_steam_repair = matches!(
-        pck_info.integrity,
-        pck_loader::PckIntegrity::MismatchOrModified | pck_loader::PckIntegrity::OtherModDetected
-    ) || !detected_conflicts.is_empty();
-    let repair_reason = if pck_info.error_key.is_some() {
-        pck_info.error_key
-    } else if needs_steam_repair {
-        Some("otherModsDetected".to_string())
+    let needs_steam_repair = pck_info.integrity == pck_loader::PckIntegrity::MismatchOrModified;
+    let repair_reason = if needs_steam_repair {
+        pck_info
+            .error_key
+            .or_else(|| Some("gameUpdatedOrModified".to_string()))
     } else {
         None
     };
@@ -444,6 +442,20 @@ pub fn install_suite(
         return Err("gameRunning".into());
     }
 
+    let precheck = pck_loader::inspect_pck(&pck_dir);
+    if precheck.integrity == pck_loader::PckIntegrity::MismatchOrModified {
+        return Err(precheck
+            .error_key
+            .unwrap_or_else(|| "gameUpdatedOrModified".to_string()));
+    }
+
+    // Preserve Overtime restore snapshots when installing in coexistence mode on an Overtime PCK.
+    let preserve_overtime_restore = precheck
+        .findings
+        .iter()
+        .any(|f| f == "MachineParty-Overtime (PCK)");
+    let _ = pck_loader::remove_external_sidecars_safe(&pck_dir, preserve_overtime_restore)?;
+
     let catalog = load_catalog()?;
     let backup_pck = backup_dir.join("Machine Party.pck.vanilla");
     pck_loader::ensure_loader_installed(&pck_dir, &backup_pck)?;
@@ -451,11 +463,14 @@ pub fn install_suite(
     let mods_dir = pck_dir.join("mods");
     fs::create_dir_all(&mods_dir).map_err(|_| "fileWriteError".to_string())?;
 
-    // Clean up obsolete legacy mpgm-core directory from earlier installations.
-    let legacy_core_dir = mods_dir.join("mpgm-core");
-    if legacy_core_dir.is_dir() {
-        fs::remove_dir_all(&legacy_core_dir).map_err(|_| "fileWriteError".to_string())?;
+    // Clean up obsolete removed built-in mod directories, while preserving user's third-party mods.
+    for legacy_id in LEGACY_REMOVED_MODS {
+        let legacy_dir = mods_dir.join(legacy_id);
+        if legacy_dir.is_dir() {
+            fs::remove_dir_all(&legacy_dir).map_err(|_| "fileWriteError".to_string())?;
+        }
     }
+    let existing_state = read_state(&mods_dir);
 
     let mut managed_mods = Vec::new();
     for core in &catalog.core_modules {
@@ -489,7 +504,6 @@ pub fn install_suite(
         .filter(|id| !required.contains(id.as_str()))
         .cloned()
         .collect();
-    let existing_state = read_state(&mods_dir);
     write_state(
         &mods_dir,
         &ModStateFile {
@@ -532,6 +546,12 @@ pub fn restore_vanilla(game_root: &Path, backup_dir: &Path) -> Result<SuiteStatu
         }
         let _ = fs::remove_file(mods_dir.join(MANIFEST_FILE));
         let _ = fs::remove_file(mods_dir.join(STATE_FILE));
+    }
+    for legacy_id in LEGACY_REMOVED_MODS {
+        let legacy_dir = mods_dir.join(legacy_id);
+        if legacy_dir.is_dir() {
+            fs::remove_dir_all(&legacy_dir).map_err(|_| "fileWriteError".to_string())?;
+        }
     }
 
     if mods_dir.is_dir()
@@ -751,60 +771,34 @@ pub fn remove_external_mod(game_root: &Path, mod_id: &str) -> Result<SuiteStatus
     inspect_status(game_root)
 }
 
-fn clean_other_mod_dirs(
-    mods_dir: &Path,
-    catalog: &GameCatalog,
-    state: &ModStateFile,
-) -> Result<Vec<String>, String> {
+fn clean_all_mods_dir_for_repair(mods_dir: &Path) -> Result<Vec<String>, String> {
     if !mods_dir.is_dir() {
         return Ok(Vec::new());
     }
-    let mut allowed: BTreeSet<&str> = BTreeSet::new();
-    for c in &catalog.core_modules {
-        allowed.insert(c.id.as_str());
-    }
-    for g in &catalog.games {
-        allowed.insert(g.id.as_str());
-    }
-    for imp in &state.imported {
-        allowed.insert(imp.as_str());
-    }
-
     let mut removed = Vec::new();
     let entries = fs::read_dir(mods_dir).map_err(|_| "fileReadError".to_string())?;
     for entry in entries.flatten() {
         let path = entry.path();
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') {
-            continue;
-        }
         if path.is_dir() {
-            if allowed.contains(name.as_str()) {
-                continue;
-            }
-            let mut is_allowed_by_id = false;
-            let mod_json_path = path.join("mod.json");
-            if let Ok(raw) = fs::read_to_string(&mod_json_path)
-                && let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw)
-                && let Some(id) = val.get("id").and_then(|v| v.as_str()).map(str::trim)
-                && allowed.contains(id)
-            {
-                is_allowed_by_id = true;
-            }
-            if is_allowed_by_id {
-                continue;
-            }
             fs::remove_dir_all(&path).map_err(|_| "fileWriteError".to_string())?;
             removed.push(format!("mods/{name}"));
         } else if path.is_file() {
             let lower = name.to_ascii_lowercase();
-            if lower.ends_with(".pck") || lower.ends_with(".zip") || lower.ends_with(".gd") {
+            if name == MANIFEST_FILE
+                || name == STATE_FILE
+                || lower.ends_with(".pck")
+                || lower.ends_with(".zip")
+                || lower.ends_with(".gd")
+                || lower.ends_with(".json")
+            {
                 fs::remove_file(&path).map_err(|_| "fileWriteError".to_string())?;
-                removed.push(format!("mods/{name}"));
+                if name != MANIFEST_FILE && name != STATE_FILE {
+                    removed.push(format!("mods/{name}"));
+                }
             }
         }
     }
-
     if fs::read_dir(mods_dir)
         .map(|mut it| it.next().is_none())
         .unwrap_or(false)
@@ -814,9 +808,8 @@ fn clean_other_mod_dirs(
     Ok(removed)
 }
 
-/// Cleans all third-party mod sidecars and unmanaged folders in `mods/`, restores from a verified
-/// clean vanilla backup when available, and launches Steam file verification only if `Machine Party.pck`
-/// still requires vanilla restoration.
+/// Thoroughly cleans all external sidecars, `mods/` entries, loader sidecars, and cached PCK backups,
+/// then triggers official Steam file integrity verification (`steam://validate/4108000`) when allowed.
 pub fn repair_conflicts(
     game_root: &Path,
     backup_dir: &Path,
@@ -827,49 +820,33 @@ pub fn repair_conflicts(
         return Err("gameRunning".into());
     }
 
-    let catalog = load_catalog()?;
     let mods_dir = pck_dir.join("mods");
-    let state = read_state(&mods_dir);
-
     let mut removed_items = pck_loader::remove_external_sidecars(&pck_dir)?;
-    removed_items.extend(clean_other_mod_dirs(&mods_dir, &catalog, &state)?);
+    if pck_loader::sidecar_path(&pck_dir).is_file()
+        && fs::remove_file(pck_loader::sidecar_path(&pck_dir)).is_ok()
+    {
+        removed_items.push(pck_loader::LOADER_SIDECAR.to_string());
+    }
+    removed_items.extend(clean_all_mods_dir_for_repair(&mods_dir)?);
 
-    let mut restored_from_backup = false;
-    let pck_info = pck_loader::inspect_pck(&pck_dir);
-    match pck_info.integrity {
-        pck_loader::PckIntegrity::StaleSidecarOnVanilla => {
-            if fs::remove_file(pck_loader::sidecar_path(&pck_dir)).is_ok() {
-                removed_items.push(pck_loader::LOADER_SIDECAR.to_string());
-            }
-        }
-        pck_loader::PckIntegrity::OtherModDetected
-        | pck_loader::PckIntegrity::MismatchOrModified => {
-            if pck_loader::sidecar_path(&pck_dir).is_file()
-                && fs::remove_file(pck_loader::sidecar_path(&pck_dir)).is_ok()
-            {
-                removed_items.push(pck_loader::LOADER_SIDECAR.to_string());
-            }
-            let backup_pck = backup_dir.join("Machine Party.pck.vanilla");
-            if pck_loader::restore_pck_from_clean_backup(&pck_dir, &backup_pck)? {
-                restored_from_backup = true;
-                // Also remove stale managed manifest since PCK is now clean vanilla.
-                let _ = fs::remove_file(mods_dir.join(MANIFEST_FILE));
-            }
-        }
-        pck_loader::PckIntegrity::CleanVanilla | pck_loader::PckIntegrity::MpgmInstalled => {}
+    // Clear any cached vanilla PCK backup so the next install always captures a fresh Steam-verified copy.
+    let backup_pck = backup_dir.join("Machine Party.pck.vanilla");
+    if backup_pck.is_file() {
+        let _ = fs::remove_file(&backup_pck);
+        pck_loader::invalidate_fingerprint(&backup_pck);
     }
 
-    let status = inspect_status(game_root)?;
     let mut steam_launched = false;
-    if allow_steam_launch && (status.needs_steam_repair || status.other_mods_detected) {
+    if allow_steam_launch {
         game::open_steam_validate()?;
         steam_launched = true;
     }
 
+    let status = inspect_status(game_root)?;
     Ok(RepairResult {
         status,
         removed_items,
-        restored_from_backup,
+        restored_from_backup: false,
         steam_launched,
     })
 }
@@ -915,11 +892,11 @@ mod tests {
         let status = remove_external_mod(game_dir.path(), "community-demo").unwrap();
         assert!(status.external_mods.is_empty());
 
-        // Switch capacity to 12 players and disable one template game.
+        // Switch capacity and disable one minigame.
         let status = set_max_players(game_dir.path(), 10).unwrap();
         assert_eq!(status.max_players, 10);
-        let status = toggle_mod(game_dir.path(), "template-arena", false).unwrap();
-        assert_eq!(status.disabled_mods, vec!["template-arena".to_string()]);
+        let status = toggle_mod(game_dir.path(), "play-dead-gatling", false).unwrap();
+        assert_eq!(status.disabled_mods, vec!["play-dead-gatling".to_string()]);
 
         // Restore vanilla cleanly and verify exact original PCK SHA-256.
         let restored = restore_vanilla(game_dir.path(), backup_dir.path()).unwrap();
@@ -931,7 +908,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_status_detects_third_party_mods_and_requests_steam_repair() {
+    fn inspect_status_coexists_with_third_party_mods_and_detects_tamper() {
         let game_dir = tempfile::tempdir().unwrap();
         let backup_dir = tempfile::tempdir().unwrap();
         fs::write(game_dir.path().join("Machine Party.exe"), b"exe").unwrap();
@@ -941,7 +918,7 @@ mod tests {
         )
         .unwrap();
 
-        // Simulate third-party Overtime restore sidecar and an unmanaged folder in mods/.
+        // Simulate third-party Overtime restore sidecar and third-party mods in mods/.
         fs::write(game_dir.path().join("overtime_restore.dat"), b"restore").unwrap();
         let third_party_dir = game_dir.path().join("mods").join("lobby-bots");
         fs::create_dir_all(&third_party_dir).unwrap();
@@ -950,10 +927,18 @@ mod tests {
             r#"{"id":"lobby-bots","name":"Lobby Bots","version":"1.0.0","entry":"main.gd"}"#,
         )
         .unwrap();
+        let custom_third_party = game_dir.path().join("mods").join("custom-skin");
+        fs::create_dir_all(&custom_third_party).unwrap();
+        fs::write(
+            custom_third_party.join("mod.json"),
+            r#"{"id":"custom-skin","name":"Custom Skin","version":"1.0.0","entry":"main.gd"}"#,
+        )
+        .unwrap();
+        fs::write(custom_third_party.join("main.gd"), "extends Node\n").unwrap();
 
         let status = inspect_status(game_dir.path()).unwrap();
         assert!(status.other_mods_detected);
-        assert!(status.needs_steam_repair);
+        assert!(!status.needs_steam_repair);
         assert!(
             status
                 .detected_conflicts
@@ -967,12 +952,14 @@ mod tests {
                 .any(|item| item == "mods/lobby-bots (Lobby Bots)")
         );
 
-        // Clean third-party leftovers and install MPGM suite, then mutate PCK externally.
-        let _ = fs::remove_file(game_dir.path().join("overtime_restore.dat"));
-        let _ = fs::remove_dir_all(game_dir.path().join("mods"));
+        // Installing MPGM preserves third-party mods instead of blocking or wiping them.
         let payload_root = resolve_payload_root().expect("repo payload root");
-        install_suite(game_dir.path(), &payload_root, backup_dir.path(), 12, &[]).unwrap();
+        let installed = install_suite(game_dir.path(), &payload_root, backup_dir.path(), 12, &[])
+            .expect("install suite in coexistence mode");
+        assert!(installed.installed);
+        assert!(custom_third_party.join("mod.json").is_file());
 
+        // Mutate PCK externally and verify mismatch detection & Steam repair trigger.
         let mut pck_bytes = fs::read(game_dir.path().join("Machine Party.pck")).unwrap();
         pck_bytes.extend_from_slice(b"EXT_TAMPER");
         fs::write(game_dir.path().join("Machine Party.pck"), pck_bytes).unwrap();
@@ -991,5 +978,12 @@ mod tests {
             restore_vanilla(game_dir.path(), backup_dir.path()).unwrap_err(),
             "gameUpdatedOrModified"
         );
+
+        // One-click repair thoroughly cleans mods, sidecars, and stale vanilla PCK backup.
+        let rep = repair_conflicts(game_dir.path(), backup_dir.path(), false).unwrap();
+        assert!(!rep.steam_launched);
+        assert!(!game_dir.path().join("mods").exists());
+        assert!(!pck_loader::sidecar_path(game_dir.path()).exists());
+        assert!(!backup_dir.path().join("Machine Party.pck.vanilla").exists());
     }
 }

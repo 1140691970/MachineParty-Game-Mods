@@ -67,60 +67,6 @@
   ],
   "games": [
     {
-      "id": "template-sprint",
-      "version": "0.0.2",
-      "category": "race",
-      "sourceDir": "games/template-sprint",
-      "cover": "covers/template-sprint.png",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
-      "minPlayers": 1,
-      "maxPlayers": 12,
-      "tags": ["template", "race", "8p", "12p", "bots"],
-      "name": {
-        "zh-CN": "极速冲刺（模板）",
-        "zh-TW": "極速衝刺（範本）",
-        "en": "Sprint Template"
-      },
-      "summary": {
-        "zh-CN": "极简 3D 竞速模板小游戏，含移动、终点计分与内置人机 AI，方便后续替换。",
-        "zh-TW": "極簡 3D 競速範本小遊戲，含移動、終點計分與內建機器人 AI，方便後續替換。",
-        "en": "Minimal 3D sprint template with movement, finish scoring, and bot AI, ready to swap."
-      },
-      "controls": {
-        "zh-CN": "WASD / 方向键移动冲刺",
-        "zh-TW": "WASD / 方向鍵移動衝刺",
-        "en": "WASD / Arrows to sprint"
-      }
-    },
-    {
-      "id": "template-arena",
-      "version": "0.0.2",
-      "category": "survival",
-      "sourceDir": "games/template-arena",
-      "cover": "covers/template-arena.png",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
-      "minPlayers": 1,
-      "maxPlayers": 12,
-      "tags": ["template", "arena", "8p", "12p", "bots"],
-      "name": {
-        "zh-CN": "能量竞技场（模板）",
-        "zh-TW": "能量競技場（範本）",
-        "en": "Arena Template"
-      },
-      "summary": {
-        "zh-CN": "极简 3D 圆形竞技场模板，场地随人数动态缩放，支持冲刺抢球与人机追逐。",
-        "zh-TW": "極簡 3D 圓形競技場範本，場地隨人數動態縮放，支援衝刺搶球與機器人追逐。",
-        "en": "Minimal 3D circular arena template that scales with player count, with dash & bot AI."
-      },
-      "controls": {
-        "zh-CN": "WASD / 方向键移动，空格冲刺",
-        "zh-TW": "WASD / 方向鍵移動，空白鍵衝刺",
-        "en": "WASD / Arrows to move, Space to dash"
-      }
-    },
-    {
       "id": "play-dead-gatling",
       "version": "0.0.2",
       "category": "race",

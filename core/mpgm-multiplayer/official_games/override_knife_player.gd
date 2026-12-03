@@ -20,8 +20,20 @@ func _physics_process(delta: float) -> void:
 	_mpgm_check_stuck(delta)
 
 
+func _mpgm_is_bot_player() -> bool:
+	if player_presence != null and "network_id" in player_presence:
+		var nid: int = int(player_presence.network_id)
+		if nid >= 2147480000 or nid < 0:
+			return true
+		if Engine.has_meta(&"mpgm_bots"):
+			var bm = Engine.get_meta(&"mpgm_bots")
+			if bm is Dictionary and (bm as Dictionary).get("bots") is Dictionary:
+				return ((bm as Dictionary).get("bots") as Dictionary).has(nid)
+	return false
+
+
 func _mpgm_check_stuck(delta: float) -> void:
-	if player_presence == null:
+	if player_presence == null or _mpgm_is_bot_player():
 		_mpgm_stuck_t = 0.0
 		return
 	if not GameManager.local_game and not is_multiplayer_authority():
@@ -150,6 +162,8 @@ func zz_mpgm_set_infected_speed_rpc(_multiplier: float) -> void:
 @rpc("any_peer", "call_local", "reliable")
 func zz_mpgm_hold_syringe_rpc(found_count: int, target_count: int) -> void:
 	_mpgm_pending_syringe = true
+	if _mpgm_is_bot_player():
+		return
 	if game_reference != null and game_reference.has_method("mpgm_on_local_pending_syringe"):
 		var is_mine: bool = false
 		if GameManager.local_game:

@@ -8,7 +8,7 @@ extends "res://minigames/green_pea/components/coach_handler/green_pea_coach.gd"
 ## - Dilutes stagger wait across player count (MPGM_STAGGER_BUDGET).
 
 const MPGM_STAGGER_BUDGET: float = 1.2
-var mp8_anim_by_seat: Array = []
+var _mpgm_anim_by_seat: Array = []
 var mpgm_is_secondary_coach: bool = false
 var _mpgm_shoot_serial: int = 0
 var _mpgm_base_yaw_saved: bool = false
@@ -56,12 +56,12 @@ func start_reading():
 
 
 func register_mpgm_animations(seat_map: Array) -> void:
-	mp8_anim_by_seat = seat_map.duplicate()
+	_mpgm_anim_by_seat = seat_map.duplicate()
 
 
 func _mpgm_anim_index(seat: int) -> int:
-	if seat >= 0 and seat < mp8_anim_by_seat.size():
-		return int(mp8_anim_by_seat[seat])
+	if seat >= 0 and seat < _mpgm_anim_by_seat.size():
+		return int(_mpgm_anim_by_seat[seat])
 	return clampi(seat, 0, 3)
 
 

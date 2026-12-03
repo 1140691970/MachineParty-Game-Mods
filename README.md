@@ -48,7 +48,6 @@
 | `core/mpgm-bots/` | 内置房间人机模组（多难度 AI 行为树与防卡死 Watchdog，单机/联机随时开局） |
 | `games/play-dead-gatling/` | 原创 80m 废墟逃生小游戏（装死躲加特林，含官方 GLB 人物模型与 8/12 人动态扩容） |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
-| `games/template-sprint/`、`games/template-arena/` | 极简 3D 小游戏开发模板（含人机 AI 与场地缩放示范） |
 | `apps/desktop/` | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库） |
 | `catalog/games.json` | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`） |
 | `scripts/` | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架 |
@@ -65,7 +64,7 @@
 | `core/mpgm-multiplayer` | `v0.0.2` | k | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
 | `core/mpgm-bots` | `v0.0.2` | k | 2–12 人大厅内置多难度人机与自动补满 |
 
-### 内置小游戏（10 款）
+### 内置小游戏（8 款）
 
 | 小游戏 | 版本 | 作者 | 类型 | 说明 |
 | --- | --- | --- | --- | --- |
@@ -77,8 +76,6 @@
 | `games/bomb-cart` | `v0.1.5` | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
 | `games/voltage-greed` | `v0.1.3` | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手 |
 | `games/bonus-standoff` | `v0.1.3` | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗 |
-| `games/template-sprint` | `v0.0.2` | k | 竞速 | 极速冲刺（模板）：极简 3D 竞速与人机 AI 开发脚手架 |
-| `games/template-arena` | `v0.0.2` | k | 生存 | 能量竞技场（模板）：场地随人数缩放的 3D 竞技场开发脚手架 |
 
 ## 快速开始
 

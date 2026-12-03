@@ -93,6 +93,7 @@ var _brief_ready_accum: float = 0.0
 var _last_default_diff_text: String = ""
 var _bot_pose_sync_accum: float = 0.0
 var _bot_pose_heartbeat: float = 0.0
+var _bot_camera_check_accum: float = 0.0
 var _last_sent_bot_poses: Dictionary = {} # instance_id -> [pos, yaw, alive, ratio]
 var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_vis}
 var _roster_synced_from_server: bool = false
@@ -297,7 +298,10 @@ func _node_added(node: Node) -> void:
 		return
 	if node.has_signal("player_game_ready") and node.has_method("load_minigame"):
 		node.ready.connect(_game_ready.bind(node), CONNECT_ONE_SHOT)
-	elif is_instance_valid(game):
+		return
+	if bots.is_empty() and _is_connected_server():
+		return
+	if is_instance_valid(game):
 		var kind := _match_script_chain(node)
 		if kind != "" and (not bots.is_empty() or not _is_connected_server()):
 			_track_actor(node, kind)
@@ -325,9 +329,24 @@ func _mark_bots_loaded(node: Node) -> void:
 		if not node.players_loaded.has(id):
 			node.players_loaded.append(id)
 	var players = get_node_or_null("/root/PlayerManager")
-	if players != null and "player_presences" in players and node.players_loaded.size() >= players.player_presences.size() and not bool(node.get("is_all_player_loaded")):
-		if node.has_method("all_players_loaded"):
-			node.all_players_loaded()
+	if players == null or not ("player_presences" in players) or not (players.player_presences is Dictionary):
+		return
+	var presences: Dictionary = players.player_presences as Dictionary
+	var active_peers := {1: true}
+	if multiplayer != null and multiplayer.has_multiplayer_peer():
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
+	for raw_id in presences.keys():
+		var nid: int = int(raw_id)
+		var pres = presences[raw_id]
+		if pres != null and is_instance_valid(pres) and bool(pres.get("debug_player")):
+			continue
+		if not bots.has(nid) and not active_peers.has(nid):
+			continue
+		if not node.players_loaded.has(raw_id) and not node.players_loaded.has(nid):
+			return
+	if not bool(node.get("is_all_player_loaded")) and node.has_method("all_players_loaded"):
+		node.all_players_loaded()
 
 
 func _track_actor(actor: Node, kind: String) -> void:
@@ -817,6 +836,20 @@ func _game_ready(node: Node) -> void:
 		game.game_score_by_network_id[id] = 0
 		game.round_score_by_network_id[id] = 0
 	game.player_game_ready.connect(_send_presences)
+	call_deferred("_broadcast_all_presences")
+
+
+func _broadcast_all_presences() -> void:
+	if not _is_connected_server() or bots.is_empty():
+		return
+	if multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return
+	var peers: PackedInt32Array = multiplayer.get_peers()
+	if peers.is_empty():
+		return
+	_sync_roster.rpc(bots, outfits, bot_difficulties)
+	for peer_id in peers:
+		_send_presences(int(peer_id))
 
 
 func _send_presences(peer: int) -> void:
@@ -1067,10 +1100,90 @@ func _process(_delta: float) -> void:
 				brain.apply_inputs(actor)
 
 
+func _neutralize_bot_cameras(actor: Node) -> bool:
+	if actor == null or not is_instance_valid(actor):
+		return false
+	var cleared_current: bool = false
+	var stack: Array[Node] = [actor]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is Camera3D:
+			var cam := cur as Camera3D
+			if cam.current:
+				cam.current = false
+				cleared_current = true
+		elif cur is AudioListener3D:
+			var listener := cur as AudioListener3D
+			if listener.is_current():
+				listener.clear_current()
+		for ch in cur.get_children():
+			stack.append(ch)
+	return cleared_current
+
+
+func _is_node_inside_bot_actor(node: Node) -> bool:
+	var cur: Node = node
+	while cur != null:
+		if "player_presence" in cur:
+			var pres = cur.get("player_presence")
+			if pres != null and is_instance_valid(pres) and "network_id" in pres:
+				if bots.has(int(pres.get("network_id"))):
+					return true
+		cur = cur.get_parent()
+	return false
+
+
+func _find_camera_in_player(player: Node) -> Camera3D:
+	if player == null or not is_instance_valid(player):
+		return null
+	for prop in ["local_camera", "camera", "player_camera"]:
+		if prop in player:
+			var val = player.get(prop)
+			if val is Camera3D and is_instance_valid(val):
+				return val as Camera3D
+	var stack: Array[Node] = [player]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is Camera3D:
+			return cur as Camera3D
+		for ch in cur.get_children():
+			stack.append(ch)
+	return null
+
+
+func _ensure_local_human_camera(mg: Node) -> void:
+	if not is_inside_tree() or get_viewport() == null:
+		return
+	var active_cam := get_viewport().get_camera_3d()
+	if active_cam == null or not _is_node_inside_bot_actor(active_cam):
+		return
+	active_cam.current = false
+	var local_id: int = int(multiplayer.get_unique_id()) if (multiplayer != null and multiplayer.has_multiplayer_peer()) else 1
+	var search_roots: Array[Node] = []
+	if mg != null and is_instance_valid(mg):
+		search_roots.append(mg)
+	for root_node in search_roots:
+		var stack: Array[Node] = [root_node]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if "player_presence" in cur:
+				var pres = cur.get("player_presence")
+				if pres != null and is_instance_valid(pres) and "network_id" in pres:
+					var nid: int = int(pres.get("network_id"))
+					if nid == local_id and not bots.has(nid):
+						var human_cam := _find_camera_in_player(cur)
+						if human_cam != null:
+							human_cam.make_current()
+							return
+			for ch in cur.get_children():
+				stack.append(ch)
+
+
 func _enforce_bot_authority(actor: Node) -> void:
 	if actor == null or not is_instance_valid(actor):
 		return
 	actor.set_multiplayer_authority(1, true)
+	var hijacked_cam: bool = _neutralize_bot_cameras(actor)
 	var is_srv: bool = _is_connected_server()
 	var peers: PackedInt32Array = multiplayer.get_peers() if is_srv else PackedInt32Array()
 	var stack: Array[Node] = [actor]
@@ -1088,6 +1201,8 @@ func _enforce_bot_authority(actor: Node) -> void:
 					sync.set_visibility_for(int(peer_id), true)
 		for ch in cur.get_children():
 			stack.append(ch)
+	if hijacked_cam and is_instance_valid(game) and "minigame" in game:
+		_ensure_local_human_camera(game.minigame)
 
 
 static func _is_actor_alive(actor: Node) -> bool:
@@ -1292,6 +1407,12 @@ func _physics_process(delta: float) -> void:
 		var brain = actor.get_meta(&"mpgm_bots_brain")
 		if brain != null:
 			brain.tick(actor, mg, delta)
+
+	if is_srv and mg != null and not bots.is_empty():
+		_bot_camera_check_accum += delta
+		if _bot_camera_check_accum >= 0.25:
+			_bot_camera_check_accum = 0.0
+			_ensure_local_human_camera(mg)
 
 	if is_srv and mg != null and not bots.is_empty() and not multiplayer.get_peers().is_empty():
 		_bot_pose_sync_accum += delta

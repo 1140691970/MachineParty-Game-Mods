@@ -36,7 +36,7 @@ export async function inspectGame(gameRoot) {
     suiteVersion: mockInstalled ? "0.0.2" : null,
     maxPlayers: mockMaxPlayers,
     installedMods: mockInstalled
-      ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "template-sprint", "template-arena"]
+      ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "play-dead-gatling"]
       : [],
     disabledMods: [...mockDisabled],
     pckIntegrity: "cleanVanilla",

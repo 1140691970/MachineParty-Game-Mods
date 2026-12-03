@@ -28,29 +28,29 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"60秒障碍冲刺：[W/S/A/D] 冲刺，[Space] 跳跃躲过低矮横杆，[Shift/Ctrl/C] 滑铲钻过高位横梁（起身后方可再次滑铲），左右走位穿过防爆墙缺口，[鼠标左键 / E] 推人，[F / 右键] 释放恶搞道具！撞到障碍或掉落深渊将退回起点并获得 1.5s 无敌保护！",
-		"60秒障礙衝刺：[W/S/A/D] 衝刺，[Space] 跳躍躲過低矮橫桿，[Shift/Ctrl/C] 滑鏟鑽過高位橫樑（起身後方可再次滑鏟），左右走位穿過防爆牆缺口，[滑鼠左鍵 / E] 推人，[F / 右鍵] 釋放惡搞道具！撞到障礙或掉落深淵將退回起點並獲得 1.5s 無敵保護！",
-		"60s Obstacle Sprint: sprint with [WASD], press [Space] to jump over low bars, [Shift/Ctrl/C] to slide under high beams (stand up before sliding again), weave through 2.4m blast wall gaps, [Left-Click / E] to shove rivals, [F / RMB] for chaos gadgets!"
+		"75秒第三人称夺宝折返跑：按 [Ctrl] 下蹲躲避高位激光，冲到尽头拿取物品后回程将全程免疫激光！被大摆锤击中会向后击退并掉落物品在身旁（他人可直接捡起带回起点胜利），同时获得 1 次首道激光免疫保护；持物被玩家推搡满 5 次物品将飞回对面！",
+		"75秒第三人稱奪寶折返跑：按 [Ctrl] 下蹲躲避高位激光，衝到盡頭拿取物品後回程將全程免疫激光！被大擺錘擊中會向後擊退並掉落物品在身旁（他人可直接撿起帶回起點勝利），同時獲得 1 次首道激光免疫保護；持物被玩家推搡滿 5 次物品將飛回對面！",
+		"75s Third-Person Relic Heist: hold [Ctrl] to crouch under high lasers and grab the relic at the far end! Carrying grants laser immunity, but getting hit by a giant pendulum knocks you back, drops the relic nearby for anyone to grab, and grants a 1-laser shield. Shoving a carrier 5 times sends the relic back to the pedestal!"
 	)
 
 
 static func _controls_data() -> Array:
 	return [
 		{
-			"control_text": _pick_loc("移动冲刺 [W前 S后 A左 D右]", "移動衝刺 [W前 S後 A左 D右]", "SPRINT [WASD]"),
+			"control_text": _pick_loc("移动 [W前 S后 A左 D右] · 鼠标转视角", "移動 [W前 S後 A左 D右] · 滑鼠轉視角", "MOVE [WASD] · MOUSE CAMERA"),
 			"controller_text": "MOVE",
 			"keyboard_icons": ["KeyboardWASD"],
 			"controller_icons": ["ControllerAnalog"],
 		},
 		{
-			"control_text": _pick_loc("跳跃躲低栏 [Space]", "跳躍躲低欄 [Space]", "JUMP [SPACE]"),
+			"control_text": _pick_loc("跳跃 [Space]", "跳躍 [Space]", "JUMP [SPACE]"),
 			"controller_text": "JUMP",
 			"keyboard_icons": [],
 			"controller_icons": ["ControllerFaceSouth"],
 		},
 		{
-			"control_text": _pick_loc("低姿滑铲 [Shift / Ctrl / C]", "低姿滑鏟 [Shift / Ctrl / C]", "SLIDE [SHIFT / CTRL / C]"),
-			"controller_text": "SLIDE",
+			"control_text": _pick_loc("下蹲躲激光 [Ctrl]", "下蹲躲激光 [Ctrl]", "CROUCH [CTRL]"),
+			"controller_text": "CROUCH",
 			"keyboard_icons": [],
 			"controller_icons": ["ControllerFaceEast"],
 		},

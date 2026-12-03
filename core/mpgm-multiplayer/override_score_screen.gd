@@ -27,6 +27,10 @@ static func _get_target_capacity() -> int:
 	return MAX_SCORE_SLOTS
 
 
+func _mp8_extend() -> void:
+	pass
+
+
 func _ready() -> void:
 	super()
 	_mpgm_extend_scoreboard.call_deferred()

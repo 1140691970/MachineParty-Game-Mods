@@ -26,9 +26,72 @@ func _mpgm_sync_capacity() -> int:
 	return target
 
 
+func _mpgm_strip_overtime_version_tag() -> void:
+	if Globals == null or not ("game_version" in Globals):
+		return
+	var gv: String = str(Globals.game_version)
+	var idx: int = gv.find("+overtime-")
+	if idx >= 0:
+		Globals.game_version = gv.substr(0, idx)
+
+
+func _mpgm_neutralize_overtime_hooks() -> void:
+	if "_mp8_no_topup" in self:
+		set("_mp8_no_topup", true)
+	var tree := get_tree()
+	if tree != null and has_method("_mp8_on_node_added"):
+		var cb := Callable(self, "_mp8_on_node_added")
+		if tree.node_added.is_connected(cb):
+			tree.node_added.disconnect(cb)
+	if multiplayer != null:
+		if has_method("_mp8_on_raw_peer_connected"):
+			var c_cb := Callable(self, "_mp8_on_raw_peer_connected")
+			if multiplayer.peer_connected.is_connected(c_cb):
+				multiplayer.peer_connected.disconnect(c_cb)
+		if has_method("_mp8_on_raw_peer_disconnected"):
+			var d_cb := Callable(self, "_mp8_on_raw_peer_disconnected")
+			if multiplayer.peer_disconnected.is_connected(d_cb):
+				multiplayer.peer_disconnected.disconnect(d_cb)
+	var guard := get_node_or_null("MP8LobbySizeGuard")
+	if guard != null:
+		if guard is Timer:
+			(guard as Timer).stop()
+		guard.queue_free()
+
+
 func _ready() -> void:
 	super()
+	_mpgm_strip_overtime_version_tag()
+	_mpgm_neutralize_overtime_hooks()
 	_mpgm_sync_capacity()
+
+
+func _mp8_on_node_added(_node: Node) -> void:
+	pass
+
+
+func _mp8_extend_lobby(_h) -> void:
+	pass
+
+
+func _mp8_topup(_container: Node) -> void:
+	pass
+
+
+func _mp8_topup_spawn_arrays(_mg: Node) -> void:
+	pass
+
+
+func _mp8_enforce_lobby_size() -> void:
+	pass
+
+
+func _mp8_on_raw_peer_connected(_network_id: int) -> void:
+	pass
+
+
+func _mp8_on_raw_peer_disconnected(_network_id: int) -> void:
+	pass
 
 
 func start_host(player_name: String) -> void:

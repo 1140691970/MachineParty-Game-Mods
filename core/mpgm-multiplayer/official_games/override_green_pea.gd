@@ -653,8 +653,6 @@ func _map_animations(base: int) -> void:
 	for tgt in targets:
 		if tgt.has_method("register_mpgm_animations"):
 			tgt.call("register_mpgm_animations", table)
-		else:
-			tgt.set("mp8_anim_by_seat", table)
 
 
 func _nearest_vanilla(seat: int, base: int) -> int:

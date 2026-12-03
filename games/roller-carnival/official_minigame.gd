@@ -36,10 +36,27 @@ func player_loaded(network_id: int):
 	all_players_loaded()
 
 
+func _mpgm_bot_ids() -> Dictionary:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var bots = (meta as Dictionary).get("bots", {})
+			if bots is Dictionary:
+				return bots as Dictionary
+	return {}
+
+
 func all_players_loaded():
 	if is_all_player_loaded or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
+	var bot_ids: Dictionary = _mpgm_bot_ids()
 	for id in PlayerManager.player_presences:
+		var nid: int = int(id)
+		if bot_ids.has(nid) or nid >= 2147480000 or nid < 0:
+			continue
+		var presence = PlayerManager.player_presences[id]
+		if presence != null and bool(presence.get("debug_player")):
+			continue
 		if not players_loaded.has(id):
 			return
 	is_all_player_loaded = true
@@ -71,6 +88,7 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 
 func player_disconnected(network_id: int):
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		players_loaded.erase(network_id)
 		$Stage.player_disconnected(network_id)
 		all_players_loaded.call_deferred()
 

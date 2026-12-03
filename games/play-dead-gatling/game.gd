@@ -1,49 +1,68 @@
 extends Node3D
 
-## 《60秒障碍冲刺》（play-dead-gatling）— 第一人称 68m 工业工厂躲避障碍冲刺关卡（单文件自包含）
+## 《装死躲加特林 · 夺宝折返跑》（play-dead-gatling）— 第三人称 48m 紧凑工业工厂往返夺宝关卡（单文件自包含）
 ##
-## 操作（第一人称）：
-##   - [W/S/A/D] 沿视线前进/后退/左右横移，[鼠标移动] 或 [←/→] 转向
-##   - [Space] 跳跃躲避低矮横杆
-##   - [Shift/Ctrl/C] 低姿滑铲钻过高位横梁（须起身后才能再次滑铲）
+## 玩法：
+##   - 所有玩家以第三人称跟随自身视角出发，冲到尽头祭坛拿取目标物品，再携物返回起点区域即算胜利！
+##   - 赛道上的激光束位置较高，去程无物品时需按住 [Ctrl] 下蹲躲避（被激光击中将退回起点）。
+##   - 拿到物品后，回程将全程【免疫激光】！但途中需躲避 2 座巨型大摆锤与对手推搡：
+##     · 被大摆锤击中：向后击退几步，手中物品掉落在身旁地面（其他玩家可直接捡起带回起点获胜），
+##       同时触发【首道激光保护】：受击后迎面而来的第一道激光可自动免疫，随后失效。
+##     · 持物被玩家累计推搡 5 次：物品脱手并飞回最初对面放置点（推人无粒子特效）。
+##
+## 操作（第三人称，以自身角色为中心）：
+##   - [W/S/A/D] 沿视角前进/后退/左右移动，[鼠标移动] 或 [←/→] 旋转视角
+##   - [Space] 跳跃
+##   - [Ctrl] 按住下蹲躲避高位激光
 ##   - [鼠标左键 / E] 近身推人
-##   - [F/鼠标右键] 释放恶搞道具（延迟尖叫鸡 / 重油喷壶 / 马桶搋子钩 / 隐形弹射垫）
+##   - [F / 鼠标右键] 释放恶搞道具（延迟尖叫鸡 / 重油喷壶 / 马桶搋子钩 / 隐形弹射垫）
 ##
 ## 8–12 人动态扩容：<=8 人走 StandardMode，>8 人走 ExpandedMode。
 
 signal round_finished(scores: Dictionary)
 
 # ---------------------------------------------------------------------------
-# 全局核心难度与空间参数（60s 障碍冲刺）
+# 全局核心难度与空间参数（75s 第三人称紧凑往返夺宝）
 # ---------------------------------------------------------------------------
-const ROUND_TIME := 60.0
-const TRACK_DEPTH := 68.0           # 紧凑 68m 纵深
-const ZONE_A_END := 10.0            # 起跑段 Z: 0~10
-const ZONE_B_END := 36.0            # 中段冲刺区 Z: 10~36
-const ZONE_C_END := 54.0            # 熔渣断桥深渊 Z: 36~54
-const DOOR_Z := 66.0                # 终点防爆门 Z=66
-const DOOR_OPEN_H := 3.1            # 防爆门常开高度
+const ROUND_TIME := 75.0
+const TRACK_DEPTH := 48.0           # 紧凑 48m 纵深（2 座大摆锤距离）
+const START_RETURN_Z := 5.0         # 起点交付/胜利区域 Z <= 5.0
+const ZONE_A_END := 8.0             # 起跑段 Z: 0~8
+const ZONE_B_END := 26.0            # 中段大摆锤区 Z: 8~26
+const ZONE_C_END := 38.0            # 熔渣断桥深渊 Z: 26~38
+const DOOR_Z := 46.0                # 终点防爆门框 Z=46
+const ITEM_PEDESTAL_Z := 44.5       # 对面放置目标物品的祭坛 Z 坐标
+const ITEM_PICKUP_RADIUS := 2.4     # 祭坛拾取半径
+const DROPPED_PICKUP_RADIUS := 1.65 # 地面掉落物品拾取半径
+const ITEM_DROP_SHOVES := 5         # 持物被推搡 5 次掉落并飞回对面
 
-const BASE_RUN_SPEED := 5.2
+const BASE_RUN_SPEED := 5.5
+const CARRY_RUN_SPEED := 4.85       # 持物略微减速，保留追击推搡博弈空间
+const CROUCH_RUN_SPEED := 3.6       # 下蹲移动速度
+const CARRY_CROUCH_SPEED := 3.2
 const PLAYER_STAND_HEIGHT := 1.75
-const PLAYER_SLIDE_HEIGHT := 0.75
+const PLAYER_CROUCH_HEIGHT := 0.80  # 下蹲碰撞高度，顺利钻过高位激光（min_y=0.95）
 const JUMP_VELOCITY := 8.8
 const GRAVITY := -22.0
-const SLIDE_DURATION := 0.65
-const SLIDE_STANDUP_TIME := 0.26
-const SLIDE_COOLDOWN := 0.0
-const SLIDE_SPEED := 8.4
 const SLIDE_OIL := 7.2
 const INVULN_DURATION := 1.5
-const SHOVE_COOLDOWN := 2.0
+const SHOVE_COOLDOWN := 0.85
+const SHOVE_RANGE := 2.25
+const SHOVE_FORCE := 9.2
 
-const OBS_SPAWN_Z := DOOR_Z - 1.5   # 障碍物从终点附近生成
-const OBS_DESPAWN_Z := -2.0         # 越过起点后销毁
-const OBS_INTERVAL_START := 2.30    # 初始生成间隔 (s)
-const OBS_INTERVAL_END := 1.25      # 后期最短生成间隔 (s)
-const OBS_SPEED_START := 8.5        # 初始推进速度 (m/s)
-const OBS_SPEED_END := 13.5         # 后期推进速度 (m/s)
-const OBS_GAP_WIDTH := 2.4          # 带缺口防爆墙通行宽度
+const OBS_SPAWN_Z := 41.0           # 激光在祭坛前方生成（拿物品区域内不刷激光）
+const OBS_DESPAWN_Z := 6.0          # 到达起点安全区前销毁
+const OBS_INTERVAL_START := 4.80    # 初始激光间隔 (s)，避免高频重复下蹲
+const OBS_INTERVAL_END := 3.30      # 后期最短激光间隔 (s)
+const OBS_SPEED_START := 6.4        # 初始推进速度 (m/s)
+const OBS_SPEED_END := 8.6          # 后期推进速度 (m/s)
+
+const PENDULUM_PIVOT_Y := 6.65      # 大摆锤顶部悬挂轴高度
+const PENDULUM_ARM_LEN := 5.45      # 摆杆长度
+const PENDULUM_HIT_CD := 1.10       # 单次被大摆锤击中后的防连击冷却
+
+const TP_CAM_DIST := 5.2            # 第三人称相机跟随距离
+const TP_CAM_HEIGHT := 2.65         # 第三人称相机基础高度
 
 const MODE_STANDARD := 0
 const MODE_EXPANDED := 1
@@ -83,10 +102,17 @@ var _countdown: float = 0.0
 var _lmb_shove_queued: bool = false
 
 var _obstacles: Array = []
-var _obs_spawn_timer: float = 0.8
+var _obs_spawn_timer: float = 2.6
 var _obs_seq: int = 0
-var _last_obs_type: String = ""
 var _airdrop_timer: float = 8.0
+
+var _pendulums: Array = []
+var _dropped_items: Array = []
+var _drop_seq: int = 0
+var _return_orbs: Array = []
+var _pedestal_core: Node3D = null
+var _start_beacon_mat: StandardMaterial3D = null
+var _start_pad_mat: StandardMaterial3D = null
 
 var _gadgets: Array = []
 var _airdrops: Array = []
@@ -96,7 +122,6 @@ var _is_server_sim: bool = true
 var _local_pid: int = 1
 var _remote_inputs: Dictionary = {}
 var _pending_jump: bool = false
-var _pending_slide: bool = false
 var _pending_shove: bool = false
 var _pending_gadget: bool = false
 var _prev_action_bits: int = 0
@@ -104,28 +129,21 @@ var _input_send_accum: float = 0.0
 var _sync_send_accum: float = 0.0
 var _mat_cache: Dictionary = {}
 
-# 第一人称相机与 Viewmodel
+# 第三人称跟随相机（以每个玩家自身角色为中心）
 var _cam: Camera3D = null
-var _fp_yaw: float = 0.0            # 0 = 朝向 +Z（终点）
-var _fp_pitch: float = -0.06
-var _fp_eye_offset: float = 1.52
-var _fp_roll: float = 0.0
-var _fp_bob: float = 0.0
-var _fp_kick_anim: float = 0.0
-var _fp_hands: Node3D = null
-var _fp_rig: Node3D = null
-var _fp_skel: Skeleton3D = null
-var _fp_held_item: Node3D = null
-var _fp_last_gadget: String = "__init__"
+var _cam_yaw: float = 0.0           # 0 = 朝向 +Z（对面物品祭坛）
+var _cam_pitch: float = -0.26       # 轻微俯视角色
 var _shake_trauma: float = 0.0
 var _lava_mat: ShaderMaterial = null
 
 # HUD
 var _timer_label: Label = null
 var _hud_label: Label = null
-var _breath_bar: ProgressBar = null
-var _breath_box: PanelContainer = null
-var _slide_label: Label = null
+var _shield_label: Label = null
+var _carry_box: PanelContainer = null
+var _carry_label: Label = null
+var _carry_bar: ProgressBar = null
+var _carry_fill_sb: StyleBoxFlat = null
 var _banner_label: Label = null
 var _banner_timer: float = 0.0
 var _alert_panel: PanelContainer = null
@@ -231,6 +249,7 @@ func _exit_tree() -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
+
 func _input(event: InputEvent) -> void:
 	if not _active or _ended:
 		return
@@ -238,8 +257,8 @@ func _input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		var mm := event as InputEventMouseMotion
-		_fp_yaw -= mm.relative.x * 0.0024
-		_fp_pitch = clampf(_fp_pitch - mm.relative.y * 0.0022, deg_to_rad(-65.0), deg_to_rad(72.0))
+		_cam_yaw -= mm.relative.x * 0.0024
+		_cam_pitch = clampf(_cam_pitch - mm.relative.y * 0.0020, deg_to_rad(-42.0), deg_to_rad(14.0))
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
@@ -450,161 +469,16 @@ func _build_env() -> void:
 	add_child(rim)
 
 	_cam = Camera3D.new()
-	_cam.name = "FirstPersonCamera"
-	_cam.fov = 74.0
+	_cam.name = "ThirdPersonCamera"
+	_cam.fov = 72.0
 	_cam.near = 0.08
 	_cam.current = true
 	add_child(_cam)
-	_cam.position = Vector3(0.0, 1.52, 2.0)
-
-	_build_fp_viewmodel()
-
-
-func _build_fp_viewmodel() -> void:
-	if _cam == null:
-		return
-	_fp_hands = Node3D.new()
-	_fp_hands.name = "FPHands"
-	_cam.add_child(_fp_hands)
-
-	_fp_rig = null
-	_fp_skel = null
-	var packed := _mp_load_char_scene()
-	if packed == null:
-		push_error("[MPGM][play-dead-gatling] Official GLB missing for first-person hands; refusing placeholder fallback.")
-		return
-
-	var inst := packed.instantiate()
-	if not (inst is Node3D):
-		if inst != null:
-			inst.free()
-		push_error("[MPGM][play-dead-gatling] Official GLB root is not Node3D for first-person hands.")
-		return
-
-	_fp_rig = inst as Node3D
-	_fp_rig.name = "OfficialFPHandsRig"
-	_fp_rig.scale = Vector3(0.36, 0.36, 0.36)
-	# Armature inside main character2.glb faces -Z by default; offset behind camera near plane so torso stays clipped behind eye while arms reach forward.
-	_fp_rig.position = Vector3(0.0, -1.27, 0.46)
-	_fp_hands.add_child(_fp_rig)
-
-	var ap := _fp_rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
-	if ap != null:
-		ap.stop()
-	for child in _fp_rig.find_children("*", "MeshInstance3D", true, false):
-		(child as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-
-	_fp_skel = _fp_rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
-	if _fp_skel == null:
-		push_error("[MPGM][play-dead-gatling] Official FP GLB missing Armature/Skeleton3D.")
-		return
-
-	_pose_fp_hands()
-	_apply_fp_suit_customization(0, [])
-
-	_fp_held_item = Node3D.new()
-	var hand_r_idx: int = _fp_skel.find_bone("hand.R")
-	if hand_r_idx >= 0:
-		var att := BoneAttachment3D.new()
-		att.name = "FPRightHandItemAttachment"
-		att.bone_name = &"hand.R"
-		att.bone_idx = hand_r_idx
-		_fp_skel.add_child(att)
-		_fp_held_item.position = Vector3(0.02, 0.28, -0.10)
-		_fp_held_item.rotation_degrees = Vector3(-82.0, 0.0, 0.0)
-		_fp_held_item.scale = Vector3.ONE
-		att.add_child(_fp_held_item)
-	else:
-		_fp_held_item.position = Vector3(0.25, -0.15, -0.44)
-		_fp_hands.add_child(_fp_held_item)
-
-
-func _pose_fp_hands() -> void:
-	if _fp_skel == null:
-		return
-	for hide_bone in ["neck", "thigh.L", "thigh.R"]:
-		var b_idx: int = _fp_skel.find_bone(hide_bone)
-		if b_idx >= 0:
-			_fp_skel.set_bone_pose_scale(b_idx, Vector3(0.0001, 0.0001, 0.0001))
-
-	_set_fp_bone_rot("shoulder.L", Vector3(deg_to_rad(-10.0), 0.0, deg_to_rad(-22.0)))
-	_set_fp_bone_rot("upper_arm.L", Vector3(deg_to_rad(-22.0), deg_to_rad(14.0), deg_to_rad(-74.0)))
-	_set_fp_bone_rot("forearm.L", Vector3(deg_to_rad(22.0), 0.0, deg_to_rad(14.0)))
-	_set_fp_bone_rot("hand.L", Vector3(deg_to_rad(10.0), deg_to_rad(-18.0), deg_to_rad(14.0)))
-	_set_fp_bone_rot("fingers1.L", Vector3(0.0, 0.0, deg_to_rad(32.0)))
-	_set_fp_bone_rot("fingers2.L", Vector3(0.0, 0.0, deg_to_rad(42.0)))
-	_set_fp_bone_rot("fingers3.L", Vector3(0.0, 0.0, deg_to_rad(35.0)))
-	_set_fp_bone_rot("thumb1.L", Vector3(deg_to_rad(-22.0), 0.0, deg_to_rad(24.0)))
-	_set_fp_bone_rot("thumb2.L", Vector3(0.0, 0.0, deg_to_rad(25.0)))
-
-	_set_fp_bone_rot("shoulder.R", Vector3(deg_to_rad(10.0), 0.0, deg_to_rad(-22.0)))
-	_set_fp_bone_rot("upper_arm.R", Vector3(deg_to_rad(22.0), deg_to_rad(-14.0), deg_to_rad(-74.0)))
-	_set_fp_bone_rot("forearm.R", Vector3(deg_to_rad(-22.0), 0.0, deg_to_rad(14.0)))
-	_set_fp_bone_rot("hand.R", Vector3(deg_to_rad(-10.0), deg_to_rad(18.0), deg_to_rad(14.0)))
-	_set_fp_bone_rot("fingers1.R", Vector3(0.0, 0.0, deg_to_rad(38.0)))
-	_set_fp_bone_rot("fingers2.R", Vector3(0.0, 0.0, deg_to_rad(48.0)))
-	_set_fp_bone_rot("fingers3.R", Vector3(0.0, 0.0, deg_to_rad(40.0)))
-	_set_fp_bone_rot("thumb1.R", Vector3(deg_to_rad(22.0), 0.0, deg_to_rad(24.0)))
-	_set_fp_bone_rot("thumb2.R", Vector3(0.0, 0.0, deg_to_rad(25.0)))
-
-
-func _set_fp_bone_rot(bone_name: String, euler_rad: Vector3) -> void:
-	if _fp_skel == null:
-		return
-	var idx: int = _fp_skel.find_bone(bone_name)
-	if idx < 0:
-		return
-	var rest_q: Quaternion = _fp_skel.get_bone_rest(idx).basis.get_rotation_quaternion()
-	var delta_q: Quaternion = Quaternion.from_euler(euler_rad)
-	_fp_skel.set_bone_pose_rotation(idx, rest_q * delta_q)
-
-
-func _apply_fp_suit_customization(idx: int, customization: Array) -> void:
-	if _fp_rig == null:
-		return
-	var sk := _fp_rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
-	if sk == null:
-		return
-	var cm := sk.get_node_or_null("character mesh") as MeshInstance3D
-	if cm != null:
-		_mp_apply_body_materials(cm, idx, customization)
-
-
-func _refresh_fp_held_item(gadget_type: String) -> void:
-	if _fp_held_item == null or gadget_type == _fp_last_gadget:
-		return
-	_fp_last_gadget = gadget_type
-	for ch in _fp_held_item.get_children():
-		ch.queue_free()
-	if gadget_type.is_empty() or not MP_FP_GADGET_GLBS.has(gadget_type):
-		return
-	var cfg: Dictionary = MP_FP_GADGET_GLBS[gadget_type]
-	var prop_path: String = str(cfg.get("path", ""))
-	if not _mp_ensure_official_pck() or prop_path.is_empty():
-		push_error("[MPGM][play-dead-gatling] Official gadget GLB unavailable: %s" % prop_path)
-		return
-	var packed = _mp_opt(prop_path)
-	if not (packed is PackedScene):
-		push_error("[MPGM][play-dead-gatling] Official gadget GLB missing: %s" % prop_path)
-		return
-	var inst := (packed as PackedScene).instantiate()
-	if not (inst is Node3D):
-		if inst != null:
-			inst.free()
-		push_error("[MPGM][play-dead-gatling] Official gadget GLB root is not Node3D: %s" % prop_path)
-		return
-	var prop_node: Node3D = inst as Node3D
-	prop_node.name = "OfficialFPGadget_%s" % gadget_type
-	prop_node.scale = cfg.get("scale", Vector3.ONE)
-	prop_node.position = cfg.get("pos", Vector3.ZERO)
-	prop_node.rotation_degrees = cfg.get("rot_deg", Vector3.ZERO)
-	for child in prop_node.find_children("*", "MeshInstance3D", true, false):
-		(child as MeshInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_fp_held_item.add_child(prop_node)
+	_cam.position = Vector3(0.0, 2.8, -2.5)
 
 
 # ---------------------------------------------------------------------------
-# 第一人称 HUD（官方 Terminal F4 复古工业风格，无多余装饰卡片）
+# 第三人称 HUD（官方 Terminal F4 复古工业风格）
 # ---------------------------------------------------------------------------
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
@@ -627,34 +501,13 @@ func _build_hud() -> void:
 	_danger_vignette.color = Color(1.0, 0.08, 0.04, 0.0)
 	root_ctrl.add_child(_danger_vignette)
 
-	# 屏幕中心极简十字准星
-	var cross_h := ColorRect.new()
-	cross_h.set_anchors_preset(Control.PRESET_CENTER)
-	cross_h.offset_left = -7
-	cross_h.offset_right = 7
-	cross_h.offset_top = -1
-	cross_h.offset_bottom = 1
-	cross_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross_h.color = Color(0.96, 0.92, 0.84, 0.65)
-	root_ctrl.add_child(cross_h)
-
-	var cross_v := ColorRect.new()
-	cross_v.set_anchors_preset(Control.PRESET_CENTER)
-	cross_v.offset_left = -1
-	cross_v.offset_right = 1
-	cross_v.offset_top = -7
-	cross_v.offset_bottom = 7
-	cross_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	cross_v.color = Color(0.96, 0.92, 0.84, 0.65)
-	root_ctrl.add_child(cross_v)
-
-	# 顶部中央粗体 Terminal F4 倒计时 + 紧凑状态行
+	# 顶部中央粗体 Terminal F4 倒计时 + 目标进度行 + 激光护盾提示
 	var top_box := VBoxContainer.new()
 	top_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	top_box.offset_left = -220
-	top_box.offset_right = 220
+	top_box.offset_left = -300
+	top_box.offset_right = 300
 	top_box.offset_top = 12
-	top_box.offset_bottom = 78
+	top_box.offset_bottom = 104
 	top_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root_ctrl.add_child(top_box)
 
@@ -664,7 +517,7 @@ func _build_hud() -> void:
 	_timer_label.add_theme_color_override("font_color", Color.WHITE)
 	_timer_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_timer_label.add_theme_constant_override("outline_size", 7)
-	_timer_label.text = "01:00"
+	_timer_label.text = "01:15"
 	top_box.add_child(_timer_label)
 
 	_hud_label = Label.new()
@@ -673,63 +526,73 @@ func _build_hud() -> void:
 	_hud_label.add_theme_color_override("font_color", Color("#e8dfd2"))
 	_hud_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_hud_label.add_theme_constant_override("outline_size", 4)
-	_hud_label.text = "距终点 63m  |  通关 0/1"
+	_hud_label.text = "目标：前往尽头拿物品 (42m)  |  已胜利 0/1"
 	top_box.add_child(_hud_label)
 
-	# 滑铲进度条（直角工业扁平条，仅滑铲时显示）
-	_breath_box = PanelContainer.new()
-	_breath_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	_breath_box.offset_left = -120
-	_breath_box.offset_right = 120
-	_breath_box.offset_top = -110
-	_breath_box.offset_bottom = -80
-	_breath_box.visible = false
-	var bstyle := StyleBoxFlat.new()
-	bstyle.bg_color = Color(0.05, 0.04, 0.035, 0.82)
-	bstyle.border_color = Color(0.78, 0.56, 0.24, 0.85)
-	bstyle.set_border_width_all(1)
-	bstyle.set_corner_radius_all(0)
-	bstyle.set_content_margin_all(4)
-	_breath_box.add_theme_stylebox_override("panel", bstyle)
-	root_ctrl.add_child(_breath_box)
+	_shield_label = Label.new()
+	_shield_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_shield_label.add_theme_font_size_override("font_size", 14)
+	_shield_label.add_theme_color_override("font_color", Color("#5ef2ff"))
+	_shield_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_shield_label.add_theme_constant_override("outline_size", 4)
+	_shield_label.visible = false
+	_shield_label.text = "首道激光保护生效中（可免疫 1 次激光）"
+	top_box.add_child(_shield_label)
 
-	var slide_vbox := VBoxContainer.new()
-	_breath_box.add_child(slide_vbox)
+	# 持物稳固度条（仅持物期间显示：免疫激光 + 被推搡 X/5 次）
+	_carry_box = PanelContainer.new()
+	_carry_box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_carry_box.offset_left = -220
+	_carry_box.offset_right = 220
+	_carry_box.offset_top = -112
+	_carry_box.offset_bottom = -70
+	_carry_box.visible = false
+	var cstyle := StyleBoxFlat.new()
+	cstyle.bg_color = Color(0.06, 0.05, 0.03, 0.86)
+	cstyle.border_color = Color(0.98, 0.78, 0.22, 0.90)
+	cstyle.set_border_width_all(2)
+	cstyle.set_corner_radius_all(0)
+	cstyle.set_content_margin_all(5)
+	_carry_box.add_theme_stylebox_override("panel", cstyle)
+	root_ctrl.add_child(_carry_box)
 
-	_slide_label = Label.new()
-	_slide_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_slide_label.add_theme_font_size_override("font_size", 12)
-	_slide_label.add_theme_color_override("font_color", Color("#f2d29b"))
-	_slide_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_slide_label.add_theme_constant_override("outline_size", 3)
-	_slide_label.text = "滑铲"
-	slide_vbox.add_child(_slide_label)
+	var carry_vbox := VBoxContainer.new()
+	_carry_box.add_child(carry_vbox)
 
-	_breath_bar = ProgressBar.new()
-	_breath_bar.custom_minimum_size = Vector2(0, 6)
-	_breath_bar.show_percentage = false
-	_breath_bar.value = 100.0
-	var fill_sb := StyleBoxFlat.new()
-	fill_sb.bg_color = Color(0.92, 0.66, 0.20)
-	fill_sb.set_corner_radius_all(0)
-	_breath_bar.add_theme_stylebox_override("fill", fill_sb)
-	var bg_sb := StyleBoxFlat.new()
-	bg_sb.bg_color = Color(0.14, 0.11, 0.09)
-	bg_sb.set_corner_radius_all(0)
-	_breath_bar.add_theme_stylebox_override("background", bg_sb)
-	slide_vbox.add_child(_breath_bar)
+	_carry_label = Label.new()
+	_carry_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_carry_label.add_theme_font_size_override("font_size", 13)
+	_carry_label.add_theme_color_override("font_color", Color("#ffe082"))
+	_carry_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_carry_label.add_theme_constant_override("outline_size", 3)
+	_carry_label.text = "携物中（免疫激光）· 被推搡 0/5 次"
+	carry_vbox.add_child(_carry_label)
+
+	_carry_bar = ProgressBar.new()
+	_carry_bar.custom_minimum_size = Vector2(0, 8)
+	_carry_bar.show_percentage = false
+	_carry_bar.value = 100.0
+	_carry_fill_sb = StyleBoxFlat.new()
+	_carry_fill_sb.bg_color = Color(0.98, 0.78, 0.18)
+	_carry_fill_sb.set_corner_radius_all(0)
+	_carry_bar.add_theme_stylebox_override("fill", _carry_fill_sb)
+	var cbg_sb := StyleBoxFlat.new()
+	cbg_sb.bg_color = Color(0.18, 0.12, 0.10)
+	cbg_sb.set_corner_radius_all(0)
+	_carry_bar.add_theme_stylebox_override("background", cbg_sb)
+	carry_vbox.add_child(_carry_bar)
 
 	# 事件横幅（直角工业底条）
 	_alert_panel = PanelContainer.new()
 	_alert_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_alert_panel.offset_left = -250
-	_alert_panel.offset_right = 250
-	_alert_panel.offset_top = 84
-	_alert_panel.offset_bottom = 118
+	_alert_panel.offset_left = -300
+	_alert_panel.offset_right = 300
+	_alert_panel.offset_top = 104
+	_alert_panel.offset_bottom = 140
 	_alert_panel.visible = false
 	var astyle := StyleBoxFlat.new()
-	astyle.bg_color = Color(0.05, 0.04, 0.035, 0.84)
-	astyle.border_color = Color(0.75, 0.52, 0.24, 0.78)
+	astyle.bg_color = Color(0.05, 0.04, 0.035, 0.86)
+	astyle.border_color = Color(0.75, 0.52, 0.24, 0.80)
 	astyle.set_border_width_all(1)
 	astyle.set_corner_radius_all(0)
 	astyle.set_content_margin_all(6)
@@ -744,15 +607,15 @@ func _build_hud() -> void:
 	_banner_label.add_theme_constant_override("outline_size", 4)
 	_alert_panel.add_child(_banner_label)
 
-	# 右下角紧凑操作提示（无霓虹发光边框）
+	# 右下角紧凑操作提示
 	var tip_panel := PanelContainer.new()
 	tip_panel.set_anchors_preset(Control.PRESET_BOTTOM_RIGHT)
-	tip_panel.offset_left = -390
+	tip_panel.offset_left = -410
 	tip_panel.offset_right = -16
 	tip_panel.offset_top = -62
 	tip_panel.offset_bottom = -14
 	var tstyle := StyleBoxFlat.new()
-	tstyle.bg_color = Color(0.04, 0.035, 0.03, 0.68)
+	tstyle.bg_color = Color(0.04, 0.035, 0.03, 0.70)
 	tstyle.border_color = Color(0.32, 0.26, 0.20, 0.65)
 	tstyle.set_border_width_all(1)
 	tstyle.set_corner_radius_all(0)
@@ -779,13 +642,15 @@ func _show_banner(msg: String, tint: Color = Color("#ffe2b8"), duration: float =
 
 
 # ---------------------------------------------------------------------------
-# 关卡精细构建（凹凸纹理地面 + 钢桁架顶棚 + 开阔赛道 + GLSL 熔岩深渊）
+# 关卡精细构建（起点交付区 + 2 座巨型大摆锤 + 熔岩断桥 + 对面夺宝祭坛）
 # ---------------------------------------------------------------------------
 func _clear_dynamic_fx() -> void:
 	_gadgets.clear()
 	_airdrops.clear()
 	_tracers.clear()
 	_obstacles.clear()
+	_dropped_items.clear()
+	_return_orbs.clear()
 	if is_instance_valid(_fx_root):
 		_fx_root.queue_free()
 	_fx_root = Node3D.new()
@@ -806,6 +671,10 @@ func _build_level() -> void:
 		elif is_instance_valid(v):
 			(v as Node).queue_free()
 	_scene.clear()
+	_pendulums.clear()
+	_pedestal_core = null
+	_start_beacon_mat = null
+	_start_pad_mat = null
 	_clear_dynamic_fx()
 
 	var half_w: float = _layout["lane_half_width"]
@@ -817,18 +686,18 @@ func _build_level() -> void:
 	var pipe_mat := _mp_tex_mat(MP_TEX_PIPES, Color(0.26, 0.20, 0.16), 0.48, 0.72, Vector3(0.4, 0.4, 0.4))
 	var roof_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.11, 0.10, 0.09), 0.68, 0.65, Vector3(0.22, 0.22, 0.22))
 	var hazard_mat := _pbr_mat(Color(0.84, 0.58, 0.12), 0.55, 0.20)
-	var red_strip_mat := _pbr_mat(Color(0.72, 0.18, 0.12), 0.55, 0.20)
+	var gold_strip_mat := _pbr_mat(Color(0.95, 0.76, 0.18), 0.38, 0.30, 0, 0.1, 1.0, Color(0.92, 0.68, 0.12), 1.1)
 
-	# 1. 官方材质混凝土地面（36~54m 镂空熔岩深渊）
+	# 1. 官方材质混凝土地面（26~38m 镂空熔岩深渊）
 	_scene["ground_ab"] = _box(self, Vector3(half_w * 2.0, 0.7, ZONE_B_END), Vector3(0.0, -0.35, ZONE_B_END * 0.5), ground_mat, "Ground_AB")
 	_scene["ground_d"] = _box(self, Vector3(half_w * 2.0, 0.7, TRACK_DEPTH - ZONE_C_END), Vector3(0.0, -0.35, (ZONE_C_END + TRACK_DEPTH) * 0.5), concrete_mat, "Ground_D")
 
 	# 地面工业标线与断崖警示带
 	var level_decor: Array = []
-	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.25), Vector3(0.0, 0.01, 4.5), hazard_mat))
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.32), Vector3(0.0, 0.012, START_RETURN_Z), hazard_mat))
 	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_B_END - 0.22), hazard_mat))
 	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.03, 0.45), Vector3(0.0, 0.015, ZONE_C_END + 0.22), hazard_mat))
-	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.32), Vector3(0.0, 0.01, DOOR_Z - 0.35), red_strip_mat))
+	level_decor.append(_box(self, Vector3(half_w * 2.0, 0.02, 0.32), Vector3(0.0, 0.012, ITEM_PEDESTAL_Z - 3.0), gold_strip_mat))
 	_scene["level_decor"] = level_decor
 
 	# 封闭重工业砖墙 + 管线 + 钢桁架龙门架 + 顶棚 + 暖白工矿灯管
@@ -841,15 +710,16 @@ func _build_level() -> void:
 			var pipe := _cyl(self, 0.14, 0.14, TRACK_DEPTH, Vector3(side * (half_w - 0.08), py, TRACK_DEPTH * 0.5), pipe_mat, "", 12)
 			pipe.rotation_degrees.x = 90.0
 			structure_nodes.append(pipe)
-	# 工厂顶棚（封闭室内纵深）
+	structure_nodes.append(_box(self, Vector3(half_w * 2.0 + 1.4, 7.2, 0.6), Vector3(0.0, 3.6, -0.4), wall_mat))
+	structure_nodes.append(_box(self, Vector3(half_w * 2.0 + 1.4, 7.2, 0.6), Vector3(0.0, 3.6, TRACK_DEPTH + 0.4), wall_mat))
 	structure_nodes.append(_box(self, Vector3(half_w * 2.0 + 1.4, 0.35, TRACK_DEPTH + 4.0), Vector3(0.0, 7.05, TRACK_DEPTH * 0.5), roof_mat))
 
-	for z_step in range(4, 68, 8):
+	for z_step in range(4, 48, 8):
 		var fz := float(z_step)
 		for side in [-1.0, 1.0]:
 			structure_nodes.append(_box(self, Vector3(0.55, 6.9, 0.55), Vector3(side * (half_w + 0.15), 3.45, fz), girder_mat))
 		structure_nodes.append(_box(self, Vector3(half_w * 2.0 + 0.8, 0.48, 0.48), Vector3(0.0, 6.65, fz), girder_mat))
-		if z_step == 12 or z_step == 28 or z_step == 44 or z_step == 60:
+		if z_step == 12 or z_step == 20 or z_step == 36 or z_step == 44:
 			structure_nodes.append(_box(self, Vector3(2.8, 0.12, 0.22), Vector3(0.0, 6.32, fz), tube_mat))
 			var fl := OmniLight3D.new()
 			fl.position = Vector3(0.0, 5.7, fz)
@@ -861,40 +731,121 @@ func _build_level() -> void:
 			structure_nodes.append(fl)
 	_scene["structures"] = structure_nodes
 
-	# 2. 侧边空投点与外墙装饰（赛道中央保持完全通畅，不放置固定掩体阻挡移动障碍）
+	_build_start_zone()
 	_build_covers_and_props()
-
-	# 3. 区域 C：GLSL 逼真熔岩深渊 + 工字钢断桥
+	_build_pendulums()
 	_build_bridges_and_lava()
+	_build_item_pedestal()
 
-	# 4. 区域 D：常开防爆门框 + 透明安全屋
-	_build_door()
 
-	# 5. 多管转轮加特林无人机（配合加特林扫射激光波演出）
-	_build_drones()
+func _build_start_zone() -> void:
+	var half_w: float = _layout["lane_half_width"]
+	var nodes: Array = []
+
+	_start_pad_mat = _pbr_mat(Color(0.14, 0.52, 0.34), 0.45, 0.25, 0, 0.1, 1.0, Color(0.12, 0.72, 0.42), 0.45)
+	nodes.append(_box(self, Vector3(half_w * 1.92, 0.04, 4.4), Vector3(0.0, 0.02, 2.5), _start_pad_mat, "StartReturnPad"))
+
+	var arch_mat := _pbr_mat(Color(0.18, 0.20, 0.22), 0.45, 0.82)
+	for s in [-1.0, 1.0]:
+		nodes.append(_box(self, Vector3(0.48, 4.1, 0.48), Vector3(s * (half_w - 0.35), 2.05, START_RETURN_Z), arch_mat))
+	_start_beacon_mat = _pbr_mat(Color(0.22, 0.92, 0.52), 0.22, 0.15, 0, 0.1, 1.0, Color(0.18, 0.95, 0.50), 1.4)
+	nodes.append(_box(self, Vector3(half_w * 1.92, 0.32, 0.38), Vector3(0.0, 3.95, START_RETURN_Z), _start_beacon_mat, "StartReturnBeacon"))
+
+	var lbl := Label3D.new()
+	lbl.text = "起点 · 携物返回此处胜利"
+	lbl.font_size = 56
+	lbl.pixel_size = 0.0085
+	lbl.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	lbl.modulate = Color("#7affb4")
+	lbl.outline_modulate = Color.BLACK
+	lbl.outline_size = 14
+	var font = _mp_opt(MP_FONT)
+	if font is Font:
+		lbl.font = font as Font
+	lbl.position = Vector3(0.0, 4.55, START_RETURN_Z + 0.1)
+	lbl.rotation_degrees.y = 0.0
+	add_child(lbl)
+	nodes.append(lbl)
+
+	_scene["start_zone"] = nodes
+
+
+func _build_pendulums() -> void:
+	var half_w: float = _layout["lane_half_width"]
+	var rod_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.18, 0.20), 0.42, 0.85, Vector3(0.4, 0.4, 0.4))
+	var head_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.44, 0.22, 0.15), 0.46, 0.78, Vector3(0.35, 0.35, 0.35))
+	var stripe_mat := _pbr_mat(Color(0.98, 0.56, 0.10), 0.32, 0.25, 0, 0.1, 1.0, Color(0.95, 0.42, 0.06), 1.4)
+	var strip_floor_mat := _pbr_mat(Color(0.85, 0.42, 0.10), 0.55, 0.20, 0, 0.1, 1.0, Color(0.75, 0.32, 0.06), 0.55, 0.65)
+
+	# 2 座巨型工业大摆锤：分布在中段机关区（13.5m, 21.5m）
+	var zs := [13.5, 21.5]
+	var speeds := [1.55, 1.85]
+	var phases := [0.0, 2.2]
+	var max_ang: float = deg_to_rad(52.0 if _mode == MODE_STANDARD else 62.0)
+	var head_w: float = 1.90 if _mode == MODE_STANDARD else 2.25
+	var head_h: float = 1.25
+	var head_d: float = 0.85
+	var decor_nodes: Array = []
+
+	for i in range(zs.size()):
+		var pz: float = float(zs[i])
+		decor_nodes.append(_box(self, Vector3(half_w * 1.86, 0.025, 0.55), Vector3(0.0, 0.015, pz), strip_floor_mat))
+
+		var pivot := Node3D.new()
+		pivot.name = "GiantPendulum_%d" % i
+		pivot.position = Vector3(0.0, PENDULUM_PIVOT_Y, pz)
+		add_child(pivot)
+
+		var hub := _cyl(pivot, 0.34, 0.34, 0.90, Vector3.ZERO, rod_mat, "", 16)
+		hub.rotation_degrees.x = 90.0
+
+		_cyl(pivot, 0.13, 0.15, PENDULUM_ARM_LEN, Vector3(0.0, -PENDULUM_ARM_LEN * 0.5, 0.0), rod_mat, "", 14)
+
+		var head_pos := Vector3(0.0, -PENDULUM_ARM_LEN, 0.0)
+		_box(pivot, Vector3(head_w, head_h, head_d), head_pos, head_mat)
+		_box(pivot, Vector3(head_w + 0.10, 0.18, head_d + 0.08), head_pos + Vector3(0.0, -head_h * 0.35, 0.0), stripe_mat)
+		_box(pivot, Vector3(head_w + 0.10, 0.18, head_d + 0.08), head_pos + Vector3(0.0, head_h * 0.35, 0.0), stripe_mat)
+		for side in [-1.0, 1.0]:
+			_box(pivot, Vector3(0.18, head_h * 0.82, head_d * 0.82), head_pos + Vector3(side * (head_w * 0.5 + 0.08), 0.0, 0.0), rod_mat)
+
+		_pendulums.append({
+			"node": pivot,
+			"z": pz,
+			"speed": float(speeds[i]),
+			"phase": float(phases[i]),
+			"max_angle": max_ang,
+			"arm_len": PENDULUM_ARM_LEN,
+			"half_w": head_w * 0.5 + 0.12,
+			"half_h": head_h * 0.5,
+			"half_z": head_d * 0.5,
+			"hx": 0.0,
+			"hy": PENDULUM_PIVOT_Y - PENDULUM_ARM_LEN,
+			"angle": 0.0,
+			"ang_vel": 0.0,
+		})
+	_scene["pendulum_marks"] = decor_nodes
+	_scene["pendulums"] = _pendulums
 
 
 func _build_covers_and_props() -> void:
 	var half_w: float = _layout["lane_half_width"]
 
-	# 空投补给靶点（分列两侧通道附近，工业黄铜标圈）
 	var pad_count: int = _layout["airdrop_count"]
 	var pad_mat := _pbr_mat(Color(0.88, 0.65, 0.20), 0.45, 0.35, 0, 0.1, 1.0, Color(0.85, 0.58, 0.14), 0.75, 0.88)
 	var pads: Array = []
 	for i in range(pad_count):
 		var side := -1.0 if (i % 2) == 0 else 1.0
 		var px: float = side * (half_w - 1.55)
-		var pz: float = lerpf(13.0, 32.0, float(i) / float(maxi(1, pad_count - 1)))
+		var pz: float = lerpf(9.5, 24.0, float(i) / float(maxi(1, pad_count - 1)))
 		pads.append(_cyl(self, 0.85, 0.85, 0.03, Vector3(px, 0.02, pz), pad_mat, "", 20))
 	_scene["airdrop_pads"] = pads
 
-	# 沿两侧围墙根部点缀倒下的机械狂欢工人（不挡主赛道，保留官方 GLB 氛围）
 	var dummy_packed := _mp_load_char_scene()
 	if dummy_packed != null:
 		var decor_nodes: Array = []
 		for i in range(4):
 			var side := -1.0 if (i % 2) == 0 else 1.0
-			var z: float = lerpf(11.0, 33.0, float(i) / 3.0)
+			var z: float = lerpf(9.5, 24.5, float(i) / 3.0)
 			var x: float = side * (half_w - 0.55)
 			var body := dummy_packed.instantiate() as Node3D
 			if body == null:
@@ -914,7 +865,6 @@ func _build_bridges_and_lava() -> void:
 	var bridge_len: float = ZONE_C_END - ZONE_B_END
 	var mid_z: float = (ZONE_B_END + ZONE_C_END) * 0.5
 
-	# 1. 高细分网格 + GLSL 实时龟裂熔岩深渊（Y = -3.4m）
 	_lava_mat = _create_lava_shader_mat()
 	var lava_mesh := PlaneMesh.new()
 	lava_mesh.size = Vector2(half_w * 2.6, bridge_len + 6.0)
@@ -928,9 +878,8 @@ func _build_bridges_and_lava() -> void:
 	add_child(lava_mi)
 	_scene["lava"] = lava_mi
 
-	# 熔岩下方暖橙泛光点光源
 	var lava_lights: Array = []
-	for lz in [ZONE_B_END + 4.5, mid_z, ZONE_C_END - 4.5]:
+	for lz in [ZONE_B_END + 3.0, mid_z, ZONE_C_END - 3.0]:
 		var ol := OmniLight3D.new()
 		ol.position = Vector3(0.0, -1.6, lz)
 		ol.light_color = Color(1.0, 0.36, 0.08)
@@ -941,10 +890,9 @@ func _build_bridges_and_lava() -> void:
 		lava_lights.append(ol)
 	_scene["lava_lights"] = lava_lights
 
-	# 熔渣上升火星粒子
 	var embers := CPUParticles3D.new()
 	embers.position = Vector3(0.0, -3.0, mid_z)
-	embers.amount = 55
+	embers.amount = 48
 	embers.lifetime = 2.8
 	embers.emission_shape = CPUParticles3D.EMISSION_SHAPE_BOX
 	embers.emission_box_extents = Vector3(half_w, 0.2, bridge_len * 0.48)
@@ -960,7 +908,6 @@ func _build_bridges_and_lava() -> void:
 	add_child(embers)
 	_scene["slag_embers"] = embers
 
-	# 2. 工业工字钢截面断桥（官方铁板与重锈材质）
 	var xs := _bridge_xs()
 	var steel_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.30, 0.29, 0.28), 0.48, 0.78, Vector3(0.35, 0.35, 0.35))
 	var edge_mat := _pbr_mat(Color(0.86, 0.58, 0.12), 0.52, 0.30)
@@ -985,89 +932,64 @@ func _build_bridges_and_lava() -> void:
 	_scene["bridges"] = bridges
 
 
-func _build_door() -> void:
+func _build_item_pedestal() -> void:
 	var half_w: float = _layout["lane_half_width"]
-	var door_mat := _pbr_mat(Color(0.24, 0.26, 0.28), 0.42, 0.82, 777, 0.16, 3.0)
-	var stripe_mat := _pbr_mat(Color(0.18, 0.92, 0.48), 0.35, 0.25, 0, 0.1, 1.0, Color(0.14, 0.88, 0.45), 1.4)
-
-	# 终点防爆门保持抬起常开，确保 90 秒内退回起点的玩家始终可冲线通关
-	var door := Node3D.new()
-	door.name = "BlastDoor"
-	door.position = Vector3(0.0, 0.0, DOOR_Z)
-	add_child(door)
-
-	var door_mesh := _box(door, Vector3(_layout["door_width"], 0.65, 0.75), Vector3(0.0, DOOR_OPEN_H + 0.32, 0.0), door_mat)
-	var lip_mesh := _box(door, Vector3(_layout["door_width"] + 0.1, 0.18, 0.82), Vector3(0.0, DOOR_OPEN_H + 0.02, 0.0), stripe_mat)
-	_scene["door"] = door
-	_scene["door_mesh"] = door_mesh
-	_scene["door_lip"] = lip_mesh
+	var nodes: Array = []
 
 	var frame_mat := _pbr_mat(Color(0.16, 0.16, 0.18), 0.45, 0.85)
 	var dw_half: float = float(_layout["door_width"]) * 0.5
-	var decor_extra: Array = _scene.get("level_decor", []) as Array
 	for s in [-1.0, 1.0]:
-		decor_extra.append(_box(self, Vector3(0.65, 4.0, 1.0), Vector3(s * (dw_half + 0.32), 2.0, DOOR_Z), frame_mat))
-	var top_light_mat := _pbr_mat(Color(0.20, 0.95, 0.50), 0.2, 0.1, 0, 0.1, 1.0, Color(0.18, 0.92, 0.46), 2.4)
-	_scene["door_beacon"] = _box(self, Vector3(_layout["door_width"], 0.28, 0.4), Vector3(0.0, 3.85, DOOR_Z - 0.3), top_light_mat)
+		nodes.append(_box(self, Vector3(0.60, 4.2, 0.90), Vector3(s * (dw_half + 0.35), 2.1, DOOR_Z + 0.6), frame_mat))
+	var top_light_mat := _pbr_mat(Color(1.0, 0.80, 0.18), 0.2, 0.15, 0, 0.1, 1.0, Color(1.0, 0.74, 0.14), 2.2)
+	nodes.append(_box(self, Vector3(_layout["door_width"] + 1.2, 0.30, 0.42), Vector3(0.0, 4.05, DOOR_Z + 0.4), top_light_mat))
 
-	# 终点安全屋（温暖翠绿灯光 + 防弹玻璃观察窗）
-	var safe_floor_mat := _pbr_mat(Color(0.14, 0.58, 0.36), 0.45, 0.2, 0, 0.1, 1.0, Color(0.12, 0.68, 0.40), 0.65)
-	decor_extra.append(_box(self, Vector3(half_w * 2.0, 0.05, 2.0), Vector3(0.0, 0.03, 67.0), safe_floor_mat))
-	_scene["level_decor"] = decor_extra
+	var ped_mat := _pbr_mat(Color(0.22, 0.20, 0.18), 0.42, 0.82, 777, 0.15, 2.5)
+	var ring_mat := _pbr_mat(Color(1.0, 0.78, 0.16), 0.25, 0.35, 0, 0.1, 1.0, Color(1.0, 0.72, 0.10), 1.8, 0.85)
+	var beam_mat := _pbr_mat(Color(1.0, 0.82, 0.22), 0.1, 0.0, 0, 0.1, 1.0, Color(1.0, 0.76, 0.16), 2.4, 0.20)
+	var core_mat := _pbr_mat(Color(1.0, 0.84, 0.18), 0.18, 0.65, 0, 0.1, 1.0, Color(1.0, 0.78, 0.12), 2.8)
+	var trim_mat := _pbr_mat(Color(0.18, 0.95, 0.85), 0.20, 0.75, 0, 0.1, 1.0, Color(0.15, 0.92, 0.82), 2.0)
 
-	var glass := _pbr_mat(Color(0.55, 0.86, 0.98), 0.10, 0.05, 0, 0.1, 1.0, Color(0.2, 0.65, 0.85), 0.3, 0.26)
-	_scene["safe_glass"] = _box(self, Vector3(half_w * 2.0, 3.2, 0.22), Vector3(0.0, 1.6, 67.8), glass, "SafeRoomGlass")
+	nodes.append(_cyl(self, ITEM_PICKUP_RADIUS, ITEM_PICKUP_RADIUS, 0.04, Vector3(0.0, 0.02, ITEM_PEDESTAL_Z), ring_mat, "ItemPickupRing", 32))
+	nodes.append(_box(self, Vector3(1.55, 0.46, 1.55), Vector3(0.0, 0.23, ITEM_PEDESTAL_Z), ped_mat, "ItemPedestalBase"))
+	nodes.append(_cyl(self, 0.95, 1.05, 5.8, Vector3(0.0, 3.0, ITEM_PEDESTAL_Z), beam_mat, "ItemBeaconBeam", 20))
 
+	_pedestal_core = Node3D.new()
+	_pedestal_core.name = "PedestalObjectiveCore"
+	_pedestal_core.position = Vector3(0.0, 1.48, ITEM_PEDESTAL_Z)
+	add_child(_pedestal_core)
+	_box(_pedestal_core, Vector3(0.62, 0.62, 0.62), Vector3.ZERO, core_mat)
+	_box(_pedestal_core, Vector3(0.84, 0.14, 0.84), Vector3.ZERO, trim_mat)
+	nodes.append(_pedestal_core)
 
-func _build_drones() -> void:
-	var half_w: float = _layout["lane_half_width"]
-	var count: int = _layout["drone_count"]
-	var drones: Array = []
+	var ped_light := OmniLight3D.new()
+	ped_light.position = Vector3(0.0, 2.2, ITEM_PEDESTAL_Z)
+	ped_light.light_color = Color(1.0, 0.82, 0.25)
+	ped_light.light_energy = 3.6
+	ped_light.omni_range = 12.0
+	ped_light.shadow_enabled = false
+	add_child(ped_light)
+	nodes.append(ped_light)
 
-	var body_mat := _pbr_mat(Color(0.14, 0.15, 0.17), 0.35, 0.85)
-	var gun_mat := _pbr_mat(Color(0.08, 0.09, 0.10), 0.28, 0.90)
-	var eye_mat := _pbr_mat(Color(1.0, 0.15, 0.08), 0.2, 0.0, 0, 0.1, 1.0, Color(1.0, 0.15, 0.08), 3.0)
+	var lbl := Label3D.new()
+	lbl.text = "目标物品放置点 · 拾取后免疫激光"
+	lbl.font_size = 54
+	lbl.pixel_size = 0.0085
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = Color("#ffe066")
+	lbl.outline_modulate = Color.BLACK
+	lbl.outline_size = 14
+	var font = _mp_opt(MP_FONT)
+	if font is Font:
+		lbl.font = font as Font
+	lbl.position = Vector3(0.0, 3.15, ITEM_PEDESTAL_Z)
+	add_child(lbl)
+	nodes.append(lbl)
 
-	for i in range(count):
-		var root := Node3D.new()
-		root.name = "Drone_%d" % i
-		var x: float = 0.0 if count == 1 else lerpf(-half_w * 0.55, half_w * 0.55, float(i) / float(count - 1))
-		root.position = Vector3(x, 5.4, DOOR_Z - 3.5)
-		add_child(root)
+	var wall_pad_mat := _pbr_mat(Color(0.28, 0.24, 0.20), 0.55, 0.45)
+	nodes.append(_box(self, Vector3(half_w * 2.0, 0.04, 3.2), Vector3(0.0, 0.02, ITEM_PEDESTAL_Z), wall_pad_mat))
 
-		# 无人机装甲机身 + 双旋翼支架 + 红色传感器眼
-		_box(root, Vector3(1.35, 0.48, 0.95), Vector3.ZERO, body_mat)
-		_box(root, Vector3(2.2, 0.10, 0.22), Vector3(0.0, 0.28, 0.0), body_mat)
-		_box(root, Vector3(0.32, 0.18, 0.12), Vector3(0.0, -0.05, -0.48), eye_mat)
-
-		# 真实六管旋转加特林机炮组（面向 -Z 赛道方向）
-		var barrel_cluster := Node3D.new()
-		barrel_cluster.position = Vector3(0.0, -0.35, -0.25)
-		barrel_cluster.rotation_degrees.x = -76.0
-		root.add_child(barrel_cluster)
-		for b_idx in range(6):
-			var ba := float(b_idx) * TAU / 6.0
-			_cyl(barrel_cluster, 0.032, 0.032, 1.35, Vector3(cos(ba) * 0.10, 0.0, sin(ba) * 0.10), gun_mat, "", 8)
-		_cyl(barrel_cluster, 0.14, 0.14, 0.12, Vector3(0.0, 0.45, 0.0), body_mat, "", 12)
-
-		var spot := SpotLight3D.new()
-		spot.position = Vector3(0.0, -0.3, -0.3)
-		spot.rotation_degrees.x = -58.0
-		spot.light_color = Color(1.0, 0.25, 0.14)
-		spot.light_energy = 5.0
-		spot.spot_range = 16.0
-		spot.spot_angle = 32.0
-		spot.shadow_enabled = false
-		root.add_child(spot)
-
-		drones.append({
-			"node": root,
-			"barrel": barrel_cluster,
-			"spot": spot,
-			"base_x": x,
-			"phase": float(i) * 2.15,
-		})
-	_scene["drones"] = drones
+	_scene["item_pedestal"] = nodes
 
 
 # ---------------------------------------------------------------------------
@@ -1087,6 +1009,19 @@ func _is_bot_peer(pid: int, is_local_player: bool) -> bool:
 	return false
 
 
+func _build_carry_badge(parent: Node3D) -> Node3D:
+	var carry := Node3D.new()
+	carry.name = "CarryObjectiveVisual"
+	carry.position = Vector3(0.0, 2.02, 0.0)
+	carry.visible = false
+	var core_mat := _pbr_mat(Color(1.0, 0.84, 0.16), 0.20, 0.60, 0, 0.1, 1.0, Color(1.0, 0.76, 0.12), 2.5)
+	var trim_mat := _pbr_mat(Color(0.20, 0.96, 0.85), 0.22, 0.70, 0, 0.1, 1.0, Color(0.16, 0.92, 0.80), 1.8)
+	_box(carry, Vector3(0.42, 0.42, 0.42), Vector3.ZERO, core_mat)
+	_box(carry, Vector3(0.58, 0.09, 0.58), Vector3.ZERO, trim_mat)
+	parent.add_child(carry)
+	return carry
+
+
 @rpc("authority", "call_local", "reliable")
 func start_round(roster: Array) -> void:
 	for a in _actors.values():
@@ -1097,7 +1032,6 @@ func start_round(roster: Array) -> void:
 	_scores.clear()
 	_remote_inputs.clear()
 	_pending_jump = false
-	_pending_slide = false
 	_pending_shove = false
 	_pending_gadget = false
 	_prev_action_bits = 0
@@ -1114,17 +1048,14 @@ func start_round(roster: Array) -> void:
 	_active = true
 	_countdown = 2.8
 	_lmb_shove_queued = false
-	_obs_spawn_timer = 0.8
+	_obs_spawn_timer = 2.6
 	_obs_seq = 0
-	_last_obs_type = ""
+	_drop_seq = 0
 	_airdrop_timer = 6.0
 	_shake_trauma = 0.0
 
-	_fp_yaw = 0.0
-	_fp_pitch = -0.05
-	_fp_eye_offset = 1.52
-	_fp_roll = 0.0
-	_fp_last_gadget = "__init__"
+	_cam_yaw = 0.0
+	_cam_pitch = -0.26
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
@@ -1145,21 +1076,17 @@ func start_round(roster: Array) -> void:
 		var pt: Dictionary = points[i % maxi(1, points.size())]
 		var is_local_player := (pid == local_id)
 
-		# 角色放大至 0.36（约 1.75m 身高），第一人称下周围队友极具视觉冲击力
+		# 第三人称视角下所有玩家（含本地玩家自身）均完整显示角色模型与持物特效
 		var built: Dictionary = _mp_build_character(i, nick, 180.0, 0.36, cust)
 		var actor: Node3D = built["root"]
 		actor.position = Vector3(pt["x"], 0.0, pt["z"])
 		add_child(actor)
 
-		# 本地玩家第一人称视角隐藏自身第三人称身体与头顶名字牌，避免遮挡镜头，并同步第一人称服装涂装
+		var carry_node := _build_carry_badge(actor)
+
 		if is_local_player:
 			actor.add_to_group("mpm_local_player")
 			actor.set_meta("mpm_local_player", true)
-			(built["visual"] as Node3D).visible = false
-			(built["label"] as Label3D).visible = false
-			if actor.get_child_count() > 0:
-				(actor.get_child(0) as Node3D).visible = false
-			_apply_fp_suit_customization(i, cust)
 
 		var warn_lbl := Label3D.new()
 		warn_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1168,7 +1095,7 @@ func start_round(roster: Array) -> void:
 		warn_lbl.pixel_size = 0.0085
 		warn_lbl.outline_size = 12
 		warn_lbl.outline_modulate = Color.BLACK
-		warn_lbl.position = Vector3(0.0, 2.45, 0.0)
+		warn_lbl.position = Vector3(0.0, 2.58, 0.0)
 		warn_lbl.visible = false
 		actor.add_child(warn_lbl)
 
@@ -1191,11 +1118,14 @@ func start_round(roster: Array) -> void:
 			"alive": true,
 			"disconnected": false,
 			"escaped": false,
-			"slide_timer": 0.0,
-			"slide_standup": 0.0,
-			"slide_cd": 0.0,
-			"slide_dir": Vector2(0.0, 1.0),
+			"has_item": false,
+			"shove_hits": 0,
+			"laser_shield": 0,
+			"laser_shield_obs_id": -1,
+			"pendulum_cd": 0.0,
+			"crouching": false,
 			"oil_slide": 0.0,
+			"oil_dir": Vector2(0.0, 1.0),
 			"invuln": 0.0,
 			"shove_cd": 0.0,
 			"gadget": GADGET_KEYS[i % GADGET_KEYS.size()],
@@ -1206,6 +1136,7 @@ func start_round(roster: Array) -> void:
 			"tag": built["label"],
 			"anim": built["anim"],
 			"warn_lbl": warn_lbl,
+			"carry_node": carry_node,
 			"is_local": is_local_player,
 			"is_bot": _is_bot_peer(pid, is_local_player),
 			"yaw": 0.0,
@@ -1214,33 +1145,41 @@ func start_round(roster: Array) -> void:
 		}
 
 	_spawn_airdrop_crates()
-	_show_banner("60秒障碍冲刺！Space跳 · Shift/C滑铲 · 左键推人", Color("#f2d29b"), 3.0)
+	_show_banner("按 Ctrl 蹲躲高位激光！拿物品后免疫激光，躲开大摆锤跑回起点获胜！", Color("#ffe082"), 3.8)
 
 
 func player_disconnected(network_id: int) -> void:
 	if _meta.has(network_id):
-		_meta[network_id]["disconnected"] = true
-	if _meta.has(network_id) and bool(_meta[network_id]["alive"]):
-		_meta[network_id]["alive"] = false
-		var tag := _meta[network_id]["tag"] as Label3D
-		if tag != null:
-			tag.visible = false
-		var warn_lbl := _meta[network_id]["warn_lbl"] as Label3D
-		if warn_lbl != null:
-			warn_lbl.visible = false
-		var actor := _actors.get(network_id) as Node3D
-		if actor != null:
-			actor.visible = false
+		var m: Dictionary = _meta[network_id]
+		m["disconnected"] = true
+		if bool(m.get("has_item", false)):
+			_spawn_item_return_orb(Vector3(float(m["x"]), float(m["y"]) + 1.4, float(m["z"])))
+			m["has_item"] = false
+			m["shove_hits"] = 0
+		if bool(m["alive"]):
+			m["alive"] = false
+			var tag := m["tag"] as Label3D
+			if tag != null:
+				tag.visible = false
+			var warn_lbl := m["warn_lbl"] as Label3D
+			if warn_lbl != null:
+				warn_lbl.visible = false
+			var carry_node := m.get("carry_node", null) as Node3D
+			if carry_node != null:
+				carry_node.visible = false
+			var actor := _actors.get(network_id) as Node3D
+			if actor != null:
+				actor.visible = false
 
 
 # ---------------------------------------------------------------------------
-# 主物理帧循环
+# 主物理帧循环与网络同步
 # ---------------------------------------------------------------------------
 func _read_local_input(delta: float) -> Dictionary:
 	if Input.is_key_pressed(KEY_LEFT):
-		_fp_yaw += delta * 2.2
+		_cam_yaw += delta * 2.2
 	if Input.is_key_pressed(KEY_RIGHT):
-		_fp_yaw -= delta * 2.2
+		_cam_yaw -= delta * 2.2
 
 	var fwd_in := 0.0
 	var right_in := 0.0
@@ -1258,19 +1197,19 @@ func _read_local_input(delta: float) -> Dictionary:
 	fwd_in -= pad.y
 
 	var local_in := Vector2(right_in, fwd_in).limit_length(1.0)
-	var fwd_vec := Vector2(sin(_fp_yaw), cos(_fp_yaw))
-	var right_vec := Vector2(-cos(_fp_yaw), sin(_fp_yaw))
+	var fwd_vec := Vector2(sin(_cam_yaw), cos(_cam_yaw))
+	var right_vec := Vector2(-cos(_cam_yaw), sin(_cam_yaw))
 	var move_world := fwd_vec * local_in.y + right_vec * local_in.x
 
 	var want_jump := Input.is_key_pressed(KEY_SPACE)
-	var want_slide := Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_C)
+	var want_crouch := Input.is_key_pressed(KEY_CTRL)
 	var want_shove := Input.is_key_pressed(KEY_E) or _lmb_shove_queued or (Input.mouse_mode == Input.MOUSE_MODE_CAPTURED and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT))
 	_lmb_shove_queued = false
 	var want_gadget := Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	return {
 		"dir": move_world,
 		"jump": want_jump,
-		"slide": want_slide,
+		"crouch": want_crouch,
 		"shove": want_shove,
 		"gadget": want_gadget,
 	}
@@ -1288,8 +1227,7 @@ func _rpc_client_input(move_x: float, move_z: float, yaw: float, flags: int) -> 
 	entry["yaw"] = yaw
 	if (flags & 1) != 0:
 		entry["jump"] = true
-	if (flags & 2) != 0:
-		entry["slide"] = true
+	entry["crouch"] = (flags & 2) != 0
 	if (flags & 4) != 0:
 		entry["shove"] = true
 	if (flags & 8) != 0:
@@ -1298,10 +1236,24 @@ func _rpc_client_input(move_x: float, move_z: float, yaw: float, flags: int) -> 
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_spawn_obstacle(obs_id: int, pick: String, base_speed: float, gap_x: float, gap_width: float) -> void:
+func _rpc_spawn_obstacle(obs_id: int, base_speed: float) -> void:
 	if _is_server_sim:
 		return
-	_create_obstacle_visual(obs_id, pick, base_speed, gap_x, gap_width)
+	_create_obstacle_visual(obs_id, base_speed)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_drop_item(drop_id: int, dx: float, dz: float) -> void:
+	if _is_server_sim:
+		return
+	_create_dropped_item_visual(drop_id, dx, dz, -1)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_remove_dropped_item(drop_id: int) -> void:
+	if _is_server_sim:
+		return
+	_remove_dropped_item_by_id(drop_id)
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
@@ -1316,12 +1268,17 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, players
 		if not _meta.has(pid):
 			continue
 		var st_raw = players_state[pid_raw]
-		if not (st_raw is Array) or (st_raw as Array).size() < 16:
+		if not (st_raw is Array) or (st_raw as Array).size() < 19:
 			continue
 		var st: Array = st_raw as Array
 		var m: Dictionary = _meta[pid]
 		var prev_respawns: int = int(m.get("respawns", 0))
 		var prev_escaped: bool = bool(m.get("escaped", false))
+		var prev_has_item: bool = bool(m.get("has_item", false))
+		var prev_shove_hits: int = int(m.get("shove_hits", 0))
+		var prev_shield: int = int(m.get("laser_shield", 0))
+		var prev_pos := Vector3(float(m["x"]), float(m["y"]) + 1.4, float(m["z"]))
+
 		m["net_x"] = float(st[0])
 		m["net_y"] = float(st[1])
 		m["net_z"] = float(st[2])
@@ -1332,7 +1289,7 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, players
 			m["y"] = float(st[1])
 			m["z"] = float(st[2])
 		m["yaw"] = float(st[5])
-		m["slide_timer"] = float(st[6])
+		m["crouching"] = bool(st[6])
 		m["invuln"] = float(st[7])
 		m["shove_cd"] = float(st[8])
 		m["alive"] = bool(st[9])
@@ -1340,17 +1297,44 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, players
 		m["respawns"] = int(st[11])
 		m["gadget"] = str(st[12])
 		m["grounded"] = bool(st[13])
+		m["has_item"] = bool(st[16])
+		m["shove_hits"] = int(st[17])
+		m["laser_shield"] = int(st[18])
+
+		var pendulum_hit_detected: bool = (int(m["laser_shield"]) > prev_shield)
+		if prev_has_item and not bool(m["has_item"]) and not bool(m["escaped"]) and not pendulum_hit_detected:
+			_spawn_item_return_orb(prev_pos)
+
 		if not bool(m.get("is_local", false)):
 			m["dir"] = Vector2(float(st[14]), float(st[15]))
 		else:
 			if int(m["respawns"]) > prev_respawns:
 				_shake_trauma = maxf(_shake_trauma, 0.48)
-				_fp_yaw = 0.0
-				_fp_eye_offset = 1.52
-				_fp_roll = 0.0
-				_show_banner("撞到障碍或掉落深渊，已退回起点！", Color("#ff6b5b"), 2.2)
+				_cam_yaw = 0.0
+				if prev_has_item:
+					_show_banner("掉落熔岩深渊，退回起点且物品已飞回对面！", Color("#ff6b5b"), 2.5)
+				else:
+					_show_banner("被激光击中或掉落深渊，已退回起点！", Color("#ff6b5b"), 2.2)
+			elif pendulum_hit_detected:
+				_shake_trauma = maxf(_shake_trauma, 0.45)
+				if prev_has_item and not bool(m["has_item"]):
+					_show_banner("被大摆锤击退！物品掉落身旁，且获得 1 次激光免疫保护！", Color("#ff8a47"), 2.8)
+				else:
+					_show_banner("被大摆锤击退！获得 1 次首道激光免疫保护！", Color("#5ef2ff"), 2.4)
+			elif prev_shield > 0 and int(m["laser_shield"]) == 0 and not bool(m["has_item"]) and not bool(m["escaped"]):
+				_show_banner("保护生效：已免疫第一道激光！后续激光请按 Ctrl 下蹲躲避！", Color("#5ef2ff"), 2.4)
+			elif prev_has_item and not bool(m["has_item"]) and not bool(m["escaped"]):
+				_shake_trauma = maxf(_shake_trauma, 0.52)
+				_show_banner("已被推搡5次！物品掉落并飞回对面放置点！", Color("#ff5a4a"), 2.8)
+			elif not prev_has_item and bool(m["has_item"]):
+				_spawn_burst(Vector3(float(m["x"]), 1.2, float(m["z"])), Color(1.0, 0.85, 0.2), 16)
+				_show_banner("已拿到物品（回程免疫激光）！快躲开大摆锤跑回起点！", Color("#ffe066"), 2.8)
+			elif bool(m["has_item"]) and int(m["shove_hits"]) > prev_shove_hits:
+				_shake_trauma = maxf(_shake_trauma, 0.30)
+				var hits: int = int(m["shove_hits"])
+				_show_banner("被推搡！（%d/%d 次，满5次物品飞回对面）" % [hits, ITEM_DROP_SHOVES], Color("#ff9d47"), 1.8)
 			if bool(m["escaped"]) and not prev_escaped:
-				_show_banner("冲线通关成功（用时 %.1fs）！可在安全屋隔窗观战！" % _elapsed, Color("#6effa8"), 3.2)
+				_show_banner("成功带回物品胜利（用时 %.1fs）！" % _elapsed, Color("#6effa8"), 3.4)
 		if not bool(m["alive"]):
 			var actor := _actors.get(pid) as Node3D
 			if actor != null:
@@ -1374,7 +1358,7 @@ func _broadcast_state_snapshot() -> void:
 	for pid in _meta:
 		var m: Dictionary = _meta[pid]
 		var d: Vector2 = m.get("dir", Vector2.ZERO)
-		var yaw: float = _fp_yaw if bool(m.get("is_local", false)) else float(m.get("yaw", 0.0))
+		var yaw: float = _cam_yaw if bool(m.get("is_local", false)) else float(m.get("yaw", 0.0))
 		players_state[int(pid)] = [
 			float(m["x"]),
 			float(m["y"]),
@@ -1382,7 +1366,7 @@ func _broadcast_state_snapshot() -> void:
 			float(m["vx"]),
 			float(m["vz"]),
 			yaw,
-			float(m["slide_timer"]),
+			bool(m.get("crouching", false)),
 			float(m["invuln"]),
 			float(m["shove_cd"]),
 			bool(m["alive"]),
@@ -1392,6 +1376,9 @@ func _broadcast_state_snapshot() -> void:
 			bool(m["grounded"]),
 			d.x,
 			d.y,
+			bool(m.get("has_item", false)),
+			int(m.get("shove_hits", 0)),
+			int(m.get("laser_shield", 0)),
 		]
 	_rpc_sync_state.rpc(_elapsed, _time_left, _countdown, players_state)
 
@@ -1407,14 +1394,16 @@ func _physics_process(delta: float) -> void:
 		return
 	if _countdown > 0.0:
 		_countdown -= delta
-		_update_fp_camera(delta, Vector2.ZERO, false)
+		for pid in _meta:
+			_update_visual(pid, delta)
+		_update_tp_camera(delta)
 		return
 
 	if not _is_server_sim:
 		var loc_in: Dictionary = _read_local_input(delta)
 		var action_bits: int = (
 			(1 if bool(loc_in["jump"]) else 0)
-			| (2 if bool(loc_in["slide"]) else 0)
+			| (2 if bool(loc_in["crouch"]) else 0)
 			| (4 if bool(loc_in["shove"]) else 0)
 			| (8 if bool(loc_in["gadget"]) else 0)
 		)
@@ -1422,34 +1411,30 @@ func _physics_process(delta: float) -> void:
 		_prev_action_bits = action_bits
 		if (newly_pressed & 1) != 0:
 			_pending_jump = true
-		if (newly_pressed & 2) != 0:
-			_pending_slide = true
 		if (newly_pressed & 4) != 0:
 			_pending_shove = true
-			_fp_kick_anim = 1.0
 		if (newly_pressed & 8) != 0:
 			_pending_gadget = true
 		var move_v: Vector2 = loc_in["dir"]
 		if _meta.has(_local_pid):
 			_meta[_local_pid]["dir"] = move_v
 		_input_send_accum += delta
-		var has_new_action: bool = _pending_jump or _pending_slide or _pending_shove or _pending_gadget
+		var has_new_action: bool = _pending_jump or _pending_shove or _pending_gadget
 		var inp_iv: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
 		if has_new_action or _input_send_accum >= inp_iv:
 			_input_send_accum = 0.0
 			var flags: int = (
 				(1 if (_pending_jump or bool(loc_in["jump"])) else 0)
-				| (2 if (_pending_slide or bool(loc_in["slide"])) else 0)
+				| (2 if bool(loc_in["crouch"]) else 0)
 				| (4 if (_pending_shove or bool(loc_in["shove"])) else 0)
 				| (8 if (_pending_gadget or bool(loc_in["gadget"])) else 0)
 			)
 			_pending_jump = false
-			_pending_slide = false
 			_pending_shove = false
 			_pending_gadget = false
 			if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
-				_rpc_client_input.rpc_id(1, move_v.x, move_v.y, _fp_yaw, flags)
-		_step_drones(delta)
+				_rpc_client_input.rpc_id(1, move_v.x, move_v.y, _cam_yaw, flags)
+		_step_pendulums(delta)
 		_advance_obstacles(delta)
 		var lerp_t: float = clampf(delta * 18.0, 0.0, 1.0)
 		for pid in _meta:
@@ -1460,11 +1445,8 @@ func _physics_process(delta: float) -> void:
 			pm["x"] = lerpf(float(pm["x"]), nx, lerp_t)
 			pm["y"] = lerpf(float(pm["y"]), ny, lerp_t)
 			pm["z"] = lerpf(float(pm["z"]), nz, lerp_t)
-		var local_sliding: bool = _meta.has(_local_pid) and float(_meta[_local_pid].get("slide_timer", 0.0)) > 0.0
-		_update_fp_camera(delta, move_v, local_sliding)
-		for pid in _meta:
-			if not bool(_meta[pid].get("is_local", false)):
-				_update_visual(pid, delta)
+			_update_visual(pid, delta)
+		_update_tp_camera(delta)
 		return
 
 	_elapsed += delta
@@ -1475,8 +1457,9 @@ func _physics_process(delta: float) -> void:
 		_airdrop_timer = 14.0
 		_spawn_airdrop_crates()
 
-	_step_drones(delta)
+	_step_pendulums(delta)
 	_step_obstacles(delta)
+	_step_dropped_items(delta)
 	_step_players(delta)
 	_step_gadgets(delta)
 	_check_obstacle_hits()
@@ -1500,7 +1483,7 @@ func _update_hud(delta: float) -> void:
 	var secs := rem_secs % 60
 	if _timer_label != null:
 		_timer_label.text = "%02d:%02d" % [mins, secs]
-		_timer_label.add_theme_color_override("font_color", Color("#ff5544") if _time_left <= 10.0 else Color.WHITE)
+		_timer_label.add_theme_color_override("font_color", Color("#ff5544") if _time_left <= 15.0 else Color.WHITE)
 
 	var local_m: Dictionary = {}
 	for pid in _meta:
@@ -1508,12 +1491,49 @@ func _update_hud(delta: float) -> void:
 			local_m = _meta[pid]
 			break
 
-	var dist_door := maxf(0.0, DOOR_Z - float(local_m.get("z", 0.0)))
 	var escaped_n := _escaped_count()
 	var total_n := _meta.size()
+	var local_z := float(local_m.get("z", 0.0))
+	var local_has_item := bool(local_m.get("has_item", false))
+	var local_escaped := bool(local_m.get("escaped", false))
+	var local_hits := int(local_m.get("shove_hits", 0))
+	var local_shield := int(local_m.get("laser_shield", 0))
 
 	if _hud_label != null:
-		_hud_label.text = "距终点 %.0fm  |  通关 %d/%d" % [dist_door, escaped_n, total_n]
+		if local_escaped:
+			_hud_label.text = "已带回物品胜利！  |  已胜利 %d/%d" % [escaped_n, total_n]
+			_hud_label.add_theme_color_override("font_color", Color("#7affb4"))
+		elif local_has_item:
+			var dist_start := maxf(0.0, local_z - START_RETURN_Z)
+			_hud_label.text = "目标：携物返回起点（免疫激光·距起点 %.0fm） |  已胜利 %d/%d" % [dist_start, escaped_n, total_n]
+			_hud_label.add_theme_color_override("font_color", Color("#ffe066"))
+		else:
+			var dist_item := maxf(0.0, ITEM_PEDESTAL_Z - local_z)
+			_hud_label.text = "目标：跑到尽头拿物品 (距物品 %.0fm)  |  已胜利 %d/%d" % [dist_item, escaped_n, total_n]
+			_hud_label.add_theme_color_override("font_color", Color("#e8dfd2"))
+
+	if _shield_label != null:
+		_shield_label.visible = (local_shield > 0) and not local_has_item and not local_escaped and bool(local_m.get("alive", false))
+
+	if _start_beacon_mat != null:
+		_start_beacon_mat.emission_energy_multiplier = 3.2 + sin(_elapsed * 7.0) * 0.8 if local_has_item else 1.2
+	if _start_pad_mat != null:
+		_start_pad_mat.emission_energy_multiplier = 1.25 if local_has_item else 0.35
+
+	# 持物被推搡 5 次稳固度条
+	if _carry_box != null and _carry_bar != null and _carry_label != null:
+		_carry_box.visible = local_has_item and not local_escaped and bool(local_m.get("alive", false))
+		if _carry_box.visible:
+			var remain := maxi(0, ITEM_DROP_SHOVES - local_hits)
+			_carry_bar.value = (float(remain) / float(ITEM_DROP_SHOVES)) * 100.0
+			_carry_label.text = "携物中（免疫激光）· 被推搡 %d/%d 次（满5次飞回对面）" % [local_hits, ITEM_DROP_SHOVES]
+			if _carry_fill_sb != null:
+				if remain <= 1:
+					_carry_fill_sb.bg_color = Color(1.0, 0.24, 0.18)
+				elif remain <= 2:
+					_carry_fill_sb.bg_color = Color(1.0, 0.56, 0.14)
+				else:
+					_carry_fill_sb.bg_color = Color(0.98, 0.78, 0.18)
 
 	# 受击红闪 / 无敌微光全屏晕影
 	if _danger_vignette != null:
@@ -1524,24 +1544,15 @@ func _update_hud(delta: float) -> void:
 			target_col = Color(0.95, 0.72, 0.25, 0.08)
 		_danger_vignette.color = _danger_vignette.color.lerp(target_col, clampf(delta * 10.0, 0.0, 1.0))
 
-	# 滑铲进度条与右下角简洁按键提示
+	# 右下角简洁按键提示
 	if not local_m.is_empty():
-		var s_timer: float = float(local_m.get("slide_timer", 0.0))
-		var can_show_slide := bool(local_m.get("alive", false)) and not bool(local_m.get("escaped", false))
-		if _breath_box != null and _breath_bar != null:
-			_breath_box.visible = can_show_slide and s_timer > 0.0
-			if _breath_box.visible:
-				_breath_bar.value = clampf((s_timer / SLIDE_DURATION) * 100.0, 0.0, 100.0)
-				if _slide_label != null:
-					_slide_label.text = "滑铲"
-
 		var g: String = str(local_m.get("gadget", ""))
-		_refresh_fp_held_item(g)
 		if _gadget_label != null:
 			var g_txt: String = str(GADGET_NAMES.get(g, "空"))
 			var cd: float = float(local_m.get("shove_cd", 0.0))
 			var kick_txt := "推人" if cd <= 0.0 else "推人 %.1fs" % cd
-			_gadget_label.text = "[WASD] 移动  [SPACE] 跳  [SHIFT/C] 滑铲\n[左键/E] %s  [F/右键] 道具：%s" % [kick_txt, g_txt]
+			_gadget_label.text = "[WASD] 移动  [SPACE] 跳  [CTRL] 蹲躲激光
+[左键/E] %s  [F/右键] 道具：%s" % [kick_txt, g_txt]
 
 
 func _escaped_count() -> int:
@@ -1573,23 +1584,23 @@ func _spawn_airdrop_crates() -> void:
 
 
 # ---------------------------------------------------------------------------
-# 迎面移动障碍系统（从终点向起点推进，随时间加速）
+# 机关系统：2 座高空巨型大摆锤 + 高位推进激光（需按 Ctrl 下蹲躲避；持物免疫）
 # ---------------------------------------------------------------------------
-func _step_drones(delta: float) -> void:
-	var half_w: float = _layout["lane_half_width"]
-	var drones: Array = _scene.get("drones", [])
-	for d in drones:
-		var dnode: Node3D = d["node"]
-		if not is_instance_valid(dnode):
-			continue
-		var phase: float = float(d["phase"]) + _elapsed * 1.15
-		var target_x: float = float(d["base_x"]) + sin(phase) * half_w * 0.48
-		var target_z: float = DOOR_Z - 3.5 + cos(phase * 0.7) * 2.2
-		dnode.position.x = lerpf(dnode.position.x, target_x, delta * 3.0)
-		dnode.position.z = lerpf(dnode.position.z, target_z, delta * 3.0)
-		var barrel := d["barrel"] as Node3D
-		if barrel != null:
-			barrel.rotation.y += delta * 26.0
+func _step_pendulums(_delta: float) -> void:
+	for p in _pendulums:
+		var spd: float = float(p["speed"])
+		var ph: float = float(p["phase"])
+		var max_a: float = float(p["max_angle"])
+		var ang: float = sin(_elapsed * spd + ph) * max_a
+		var ang_vel: float = cos(_elapsed * spd + ph) * max_a * spd
+		var arm: float = float(p["arm_len"])
+		p["angle"] = ang
+		p["ang_vel"] = ang_vel
+		p["hx"] = sin(ang) * arm
+		p["hy"] = PENDULUM_PIVOT_Y - cos(ang) * arm
+		var node := p["node"] as Node3D
+		if is_instance_valid(node):
+			node.rotation.z = ang
 
 
 func _advance_obstacles(delta: float) -> void:
@@ -1623,29 +1634,13 @@ func _step_obstacles(delta: float) -> void:
 func _spawn_obstacle(base_speed: float) -> void:
 	if _fx_root == null:
 		return
-	var types: Array[String] = ["low_bar", "high_beam", "gap_wall"]
-	var pick: String = types[randi() % types.size()]
-	if pick == _last_obs_type:
-		pick = types[(types.find(pick) + 1 + (randi() % 2)) % types.size()]
-	_last_obs_type = pick
 	_obs_seq += 1
-
-	var half_w: float = _layout["lane_half_width"]
-	var gap_x := 0.0
-	if pick == "gap_wall":
-		var xs := _bridge_xs()
-		var main_xs: Array = xs["main"]
-		if randf() < 0.45 and not main_xs.is_empty():
-			gap_x = clampf(float(main_xs[randi() % main_xs.size()]), -half_w + 1.5, half_w - 1.5)
-		else:
-			gap_x = randf_range(-half_w + 1.5, half_w - 1.5)
-
-	_create_obstacle_visual(_obs_seq, pick, base_speed, gap_x, OBS_GAP_WIDTH)
+	_create_obstacle_visual(_obs_seq, base_speed)
 	if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
-		_rpc_spawn_obstacle.rpc(_obs_seq, pick, base_speed, gap_x, OBS_GAP_WIDTH)
+		_rpc_spawn_obstacle.rpc(_obs_seq, base_speed)
 
 
-func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float, gap_x: float, gap_width: float) -> void:
+func _create_obstacle_visual(obs_id: int, base_speed: float) -> void:
 	if _fx_root == null:
 		return
 	var half_w: float = _layout["lane_half_width"]
@@ -1653,78 +1648,164 @@ func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float, gap_x
 	root.position = Vector3(0.0, 0.0, OBS_SPAWN_Z)
 	_fx_root.add_child(root)
 
-	var min_y := 0.0
-	var max_y := 1.0
-	var half_z := 0.32
-	var speed := base_speed
-	var has_gap := false
+	# 高位激光束（y: 0.95 ~ 2.40m）：站立会命中，按 Ctrl 下蹲（身高 0.80m）可完美钻过
+	if not _mat_cache.has("laser_core"):
+		_mat_cache["laser_core"] = _pbr_mat(Color(1.0, 0.16, 0.10), 0.12, 0.0, 0, 0.1, 1.0, Color(1.0, 0.12, 0.06), 3.6)
+	if not _mat_cache.has("laser_glow"):
+		_mat_cache["laser_glow"] = _pbr_mat(Color(1.0, 0.36, 0.14), 0.20, 0.0, 0, 0.1, 1.0, Color(1.0, 0.24, 0.08), 2.2, 0.38)
+	if not _mat_cache.has("laser_emitter"):
+		_mat_cache["laser_emitter"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.17, 0.16), 0.45, 0.85, Vector3(0.4, 0.4, 0.4))
 
-	if pick == "low_bar":
-		min_y = 0.0
-		max_y = 0.90
-		half_z = 0.30
-		if not _mat_cache.has("obs_bar"):
-			_mat_cache["obs_bar"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.55, 0.24, 0.14), 0.48, 0.72, Vector3(0.5, 0.5, 0.5))
-		if not _mat_cache.has("obs_warn"):
-			_mat_cache["obs_warn"] = _pbr_mat(Color(0.95, 0.62, 0.12), 0.32, 0.20, 0, 0.1, 1.0, Color(0.95, 0.50, 0.08), 1.4)
-		if not _mat_cache.has("obs_post"):
-			_mat_cache["obs_post"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.20, 0.18, 0.17), 0.50, 0.80, Vector3(0.4, 0.4, 0.4))
-		var bar_mat: Material = _mat_cache["obs_bar"]
-		var warn_tube: Material = _mat_cache["obs_warn"]
-		var post_mat: Material = _mat_cache["obs_post"]
-		_box(root, Vector3(half_w * 2.0, 0.18, 0.26), Vector3(0.0, 0.30, 0.0), bar_mat)
-		_box(root, Vector3(half_w * 2.0, 0.14, 0.22), Vector3(0.0, 0.76, 0.0), warn_tube)
-		for sx in [-half_w + 0.15, half_w - 0.15]:
-			_box(root, Vector3(0.32, 1.05, 0.42), Vector3(sx, 0.52, 0.0), post_mat)
+	var core_mat: Material = _mat_cache["laser_core"]
+	var glow_mat: Material = _mat_cache["laser_glow"]
+	var emit_mat: Material = _mat_cache["laser_emitter"]
 
-	elif pick == "high_beam":
-		min_y = 0.95
-		max_y = 2.60
-		half_z = 0.35
-		if not _mat_cache.has("obs_beam"):
-			_mat_cache["obs_beam"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.30, 0.20, 0.15), 0.55, 0.75, Vector3(0.35, 0.35, 0.35))
-		if not _mat_cache.has("obs_strip"):
-			_mat_cache["obs_strip"] = _pbr_mat(Color(0.90, 0.58, 0.12), 0.42, 0.25, 0, 0.1, 1.0, Color(0.85, 0.46, 0.08), 0.85)
-		var beam_mat: Material = _mat_cache["obs_beam"]
-		var strip_mat: Material = _mat_cache["obs_strip"]
-		_box(root, Vector3(half_w * 2.0, 1.45, 0.56), Vector3(0.0, 1.85, 0.0), beam_mat)
-		_box(root, Vector3(half_w * 2.0, 0.14, 0.60), Vector3(0.0, 1.04, 0.0), strip_mat)
-
-	else: # gap_wall
-		min_y = 0.0
-		max_y = 2.80
-		half_z = 0.42
-		has_gap = true
-		if not _mat_cache.has("obs_wall"):
-			_mat_cache["obs_wall"] = _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.26, 0.23, 0.21), 0.56, 0.72, Vector3(0.32, 0.32, 0.32))
-		if not _mat_cache.has("obs_edge"):
-			_mat_cache["obs_edge"] = _pbr_mat(Color(0.22, 0.78, 0.42), 0.35, 0.2, 0, 0.1, 1.0, Color(0.18, 0.72, 0.36), 1.3)
-		var wall_mat: Material = _mat_cache["obs_wall"]
-		var edge_mat: Material = _mat_cache["obs_edge"]
-		var gap_l := gap_x - gap_width * 0.5
-		var gap_r := gap_x + gap_width * 0.5
-		var left_w := gap_l - (-half_w)
-		if left_w > 0.12:
-			_box(root, Vector3(left_w, 2.8, 0.72), Vector3((-half_w + gap_l) * 0.5, 1.4, 0.0), wall_mat)
-		var right_w := half_w - gap_r
-		if right_w > 0.12:
-			_box(root, Vector3(right_w, 2.8, 0.72), Vector3((gap_r + half_w) * 0.5, 1.4, 0.0), wall_mat)
-		_box(root, Vector3(0.14, 2.8, 0.80), Vector3(gap_l, 1.4, 0.0), edge_mat)
-		_box(root, Vector3(0.14, 2.8, 0.80), Vector3(gap_r, 1.4, 0.0), edge_mat)
+	# 三道平行高位激光束 + 柔和光晕带，视觉高度清晰（底部距地约 1.0m）
+	for ly in [1.08, 1.48, 1.88]:
+		var beam := _cyl(root, 0.055, 0.055, half_w * 2.0, Vector3(0.0, ly, 0.0), core_mat, "", 10)
+		beam.rotation_degrees.z = 90.0
+	_box(root, Vector3(half_w * 2.0, 1.05, 0.20), Vector3(0.0, 1.48, 0.0), glow_mat)
+	for sx in [-half_w + 0.14, half_w - 0.14]:
+		_box(root, Vector3(0.28, 1.35, 0.34), Vector3(sx, 1.48, 0.0), emit_mat)
 
 	_obstacles.append({
 		"id": obs_id,
 		"node": root,
-		"type": pick,
+		"type": "high_laser",
 		"z": OBS_SPAWN_Z,
-		"speed": speed,
-		"min_y": min_y,
-		"max_y": max_y,
-		"half_z": half_z,
-		"has_gap": has_gap,
-		"gap_x": gap_x,
-		"gap_width": gap_width,
+		"speed": base_speed,
+		"min_y": 0.95,
+		"max_y": 2.40,
+		"half_z": 0.30,
 	})
+
+
+# ---------------------------------------------------------------------------
+# 地面掉落物品系统（被大摆锤击中后掉落在身旁，其他玩家可直接捡起跑回起点胜利）
+# ---------------------------------------------------------------------------
+func _create_dropped_item_visual(drop_id: int, dx: float, dz: float, dropper_pid: int) -> void:
+	if _fx_root == null:
+		return
+	var root := Node3D.new()
+	root.name = "DroppedItem_%d" % drop_id
+	root.position = Vector3(dx, 0.55, dz)
+	_fx_root.add_child(root)
+
+	var core_mat := _pbr_mat(Color(1.0, 0.84, 0.16), 0.18, 0.65, 0, 0.1, 1.0, Color(1.0, 0.76, 0.12), 3.0)
+	var trim_mat := _pbr_mat(Color(0.20, 0.96, 0.85), 0.22, 0.70, 0, 0.1, 1.0, Color(0.16, 0.92, 0.80), 2.0)
+	var ring_mat := _pbr_mat(Color(1.0, 0.82, 0.18), 0.25, 0.30, 0, 0.1, 1.0, Color(1.0, 0.74, 0.12), 1.8, 0.72)
+	_box(root, Vector3(0.52, 0.52, 0.52), Vector3.ZERO, core_mat)
+	_box(root, Vector3(0.72, 0.11, 0.72), Vector3.ZERO, trim_mat)
+	_cyl(root, 1.15, 1.15, 0.03, Vector3(0.0, -0.52, 0.0), ring_mat, "", 24)
+
+	var lbl := Label3D.new()
+	lbl.text = "掉落物品 · 触碰拾取"
+	lbl.font_size = 38
+	lbl.pixel_size = 0.0085
+	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	lbl.no_depth_test = true
+	lbl.modulate = Color("#ffe066")
+	lbl.outline_modulate = Color.BLACK
+	lbl.outline_size = 12
+	var font = _mp_opt(MP_FONT)
+	if font is Font:
+		lbl.font = font as Font
+	lbl.position = Vector3(0.0, 1.15, 0.0)
+	root.add_child(lbl)
+
+	_dropped_items.append({
+		"id": drop_id,
+		"node": root,
+		"x": dx,
+		"z": dz,
+		"dropper_pid": dropper_pid,
+		"lock_timer": 0.55,
+	})
+
+
+func _spawn_dropped_item_nearby(dropper_pid: int, px: float, pz: float) -> void:
+	var half_w: float = _layout["lane_half_width"]
+	var side_off: float = 1.35 if px <= 0.0 else -1.35
+	var dx: float = clampf(px + side_off, -half_w + 1.0, half_w - 1.0)
+	var dz: float = clampf(pz + randf_range(-0.6, 0.6), START_RETURN_Z + 1.2, ITEM_PEDESTAL_Z - 1.5)
+	# 若在熔岩断桥段，吸附到最近主桥面上确保可拾取
+	if dz >= ZONE_B_END and dz <= ZONE_C_END:
+		dx = _nearest_bridge_x(dx)
+	_drop_seq += 1
+	_create_dropped_item_visual(_drop_seq, dx, dz, dropper_pid)
+	if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+		_rpc_drop_item.rpc(_drop_seq, dx, dz)
+
+
+func _remove_dropped_item_by_id(drop_id: int) -> void:
+	for i in range(_dropped_items.size() - 1, -1, -1):
+		if int(_dropped_items[i]["id"]) == drop_id:
+			var n := _dropped_items[i]["node"] as Node3D
+			if is_instance_valid(n):
+				n.queue_free()
+			_dropped_items.remove_at(i)
+			break
+
+
+func _step_dropped_items(delta: float) -> void:
+	for item in _dropped_items:
+		if float(item["lock_timer"]) > 0.0:
+			item["lock_timer"] = maxf(0.0, float(item["lock_timer"]) - delta)
+
+
+func _check_dropped_item_pickup(pid: int, m: Dictionary) -> void:
+	if bool(m.get("has_item", false)) or bool(m.get("escaped", false)):
+		return
+	var px: float = float(m["x"])
+	var pz: float = float(m["z"])
+	for i in range(_dropped_items.size() - 1, -1, -1):
+		var item: Dictionary = _dropped_items[i]
+		if int(item["dropper_pid"]) == pid and float(item["lock_timer"]) > 0.0:
+			continue
+		if Vector2(px - float(item["x"]), pz - float(item["z"])).length() <= DROPPED_PICKUP_RADIUS:
+			var drop_id: int = int(item["id"])
+			m["has_item"] = true
+			m["shove_hits"] = 0
+			m["laser_shield"] = 0
+			m["laser_shield_obs_id"] = -1
+			_remove_dropped_item_by_id(drop_id)
+			if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+				_rpc_remove_dropped_item.rpc(drop_id)
+			_spawn_burst(Vector3(px, 1.2, pz), Color(1.0, 0.85, 0.2), 18)
+			if bool(m["is_local"]):
+				_show_banner("捡起掉落物品（免疫激光）！快跑回起点获胜！", Color("#ffe066"), 2.8)
+			break
+
+
+func _on_pendulum_hit(pid: int, m: Dictionary, p: Dictionary) -> void:
+	m["pendulum_cd"] = PENDULUM_HIT_CD
+	var pz: float = float(m["z"])
+	var pend_z: float = float(p["z"])
+	var had_item: bool = bool(m.get("has_item", false))
+
+	# 向后倒退几步（若正在回程 -Z 则往 +Z 击退；若正在去程 +Z 则往 -Z 击退）
+	var knock_z_dir: float = 1.0 if (had_item or pz >= pend_z) else -1.0
+	var swing_dir: float = 1.0 if float(p.get("ang_vel", 0.0)) >= 0.0 else -1.0
+	m["vz"] = knock_z_dir * 12.0
+	m["vx"] = float(m["vx"]) + swing_dir * 4.5
+	m["crouching"] = false
+
+	# 触发首道激光免疫保护：被大摆锤打到后，紧接着的第一道激光可自动免疫，随后失效
+	m["laser_shield"] = 1
+	m["laser_shield_obs_id"] = -1
+
+	if had_item:
+		m["has_item"] = false
+		m["shove_hits"] = 0
+		_spawn_dropped_item_nearby(pid, float(m["x"]), pz)
+
+	_spawn_burst(Vector3(float(m["x"]), float(m["y"]) + 1.1, pz), Color(1.0, 0.55, 0.16), 16)
+	if bool(m["is_local"]):
+		_shake_trauma = maxf(_shake_trauma, 0.45)
+		if had_item:
+			_show_banner("被大摆锤击退！物品掉落身旁，且获得 1 次首道激光免疫保护！", Color("#ff8a47"), 2.8)
+		else:
+			_show_banner("被大摆锤击退！获得 1 次首道激光免疫保护！", Color("#5ef2ff"), 2.4)
 
 
 func _check_obstacle_hits() -> void:
@@ -1737,31 +1818,48 @@ func _check_obstacle_hits() -> void:
 		var px: float = float(m["x"])
 		var pz: float = float(m["z"])
 		var p_min_y: float = float(m["y"])
-		var p_h: float = PLAYER_SLIDE_HEIGHT if float(m["slide_timer"]) > 0.0 else PLAYER_STAND_HEIGHT
+		var p_h: float = PLAYER_CROUCH_HEIGHT if bool(m.get("crouching", false)) else PLAYER_STAND_HEIGHT
 		var p_max_y: float = p_min_y + p_h
 
+		# 1. 高空巨型大摆锤：击退几步 + 物品掉落身旁 + 赋予 1 次首道激光免疫
+		if float(m.get("pendulum_cd", 0.0)) <= 0.0:
+			for p in _pendulums:
+				if absf(pz - float(p["z"])) <= float(p["half_z"]) + player_r:
+					var hx: float = float(p["hx"])
+					var hy: float = float(p["hy"])
+					var h_min_y: float = hy - float(p["half_h"])
+					var h_max_y: float = hy + float(p["half_h"])
+					if absf(px - hx) <= float(p["half_w"]) + player_r * 0.75:
+						if p_max_y > h_min_y and p_min_y < h_max_y:
+							_on_pendulum_hit(pid, m, p)
+							break
+
+		# 2. 高位推进激光：持物者全程免疫！无物品者站立命中会退回起点（但首道激光保护可抵挡 1 次）
+		if bool(m.get("has_item", false)):
+			continue
 		for obs in _obstacles:
 			var oz: float = float(obs["z"])
 			if absf(pz - oz) > float(obs["half_z"]) + player_r:
 				continue
 			if p_max_y <= float(obs["min_y"]) or p_min_y >= float(obs["max_y"]):
 				continue
-			var hit := false
-			if bool(obs["has_gap"]):
-				var gx: float = float(obs["gap_x"])
-				var gw_half: float = float(obs["gap_width"]) * 0.5
-				if absf(px - gx) > gw_half - player_r * 0.85:
-					hit = true
-			else:
-				if px + player_r > -half_w and px - player_r < half_w:
-					hit = true
-			if hit:
-				_respawn_at_start(pid, "撞到障碍，已退回起点！")
+			if px + player_r > -half_w and px - player_r < half_w:
+				var obs_id: int = int(obs["id"])
+				if int(m.get("laser_shield_obs_id", -1)) == obs_id:
+					continue
+				if int(m.get("laser_shield", 0)) > 0:
+					m["laser_shield"] = 0
+					m["laser_shield_obs_id"] = obs_id
+					_spawn_burst(Vector3(px, p_min_y + 1.1, pz), Color(0.25, 0.92, 1.0), 14)
+					if bool(m["is_local"]):
+						_show_banner("保护生效：已免疫第一道激光！后续激光请按 Ctrl 下蹲躲避！", Color("#5ef2ff"), 2.4)
+					continue
+				_respawn_at_start(pid, "被激光击中")
 				break
 
 
 # ---------------------------------------------------------------------------
-# 玩家移动（第一人称视线相对 WASD）、跳跃、滑铲、飞踹与道具
+# 玩家移动、跳跃、下蹲、夺宝拾取、返程胜利与推搡（无推人粒子）
 # ---------------------------------------------------------------------------
 func _step_players(delta: float) -> void:
 	var half_w: float = _layout["lane_half_width"]
@@ -1773,23 +1871,11 @@ func _step_players(delta: float) -> void:
 
 		m["shove_cd"] = maxf(0.0, float(m["shove_cd"]) - delta)
 		m["invuln"] = maxf(0.0, float(m["invuln"]) - delta)
-
-		if float(m["slide_timer"]) > 0.0:
-			var next_st: float = float(m["slide_timer"]) - delta
-			if next_st <= 0.0:
-				m["slide_timer"] = 0.0
-				m["slide_standup"] = SLIDE_STANDUP_TIME
-			else:
-				m["slide_timer"] = next_st
-		else:
-			if float(m.get("slide_standup", 0.0)) > 0.0:
-				m["slide_standup"] = maxf(0.0, float(m["slide_standup"]) - delta)
-			if float(m["slide_cd"]) > 0.0:
-				m["slide_cd"] = maxf(0.0, float(m["slide_cd"]) - delta)
+		m["pendulum_cd"] = maxf(0.0, float(m.get("pendulum_cd", 0.0)) - delta)
 
 		var move_world := Vector2.ZERO
 		var want_jump := false
-		var want_slide := false
+		var want_crouch := false
 		var want_shove := false
 		var want_gadget := false
 
@@ -1797,14 +1883,14 @@ func _step_players(delta: float) -> void:
 			var loc := _read_local_input(delta)
 			move_world = loc["dir"]
 			want_jump = bool(loc["jump"])
-			want_slide = bool(loc["slide"])
+			want_crouch = bool(loc["crouch"])
 			want_shove = bool(loc["shove"])
 			want_gadget = bool(loc["gadget"])
 		elif bool(m.get("is_bot", false)):
 			var bot := _bot_think(pid, m, delta)
 			move_world = bot["dir"]
 			want_jump = bot["jump"]
-			want_slide = bot["slide"]
+			want_crouch = bot["crouch"]
 			want_shove = bot["shove"]
 			want_gadget = bot["gadget"]
 		else:
@@ -1812,82 +1898,58 @@ func _step_players(delta: float) -> void:
 			move_world = r_in.get("dir", Vector2.ZERO)
 			m["yaw"] = float(r_in.get("yaw", float(m.get("yaw", 0.0))))
 			want_jump = bool(r_in.get("jump", false))
-			want_slide = bool(r_in.get("slide", false))
+			want_crouch = bool(r_in.get("crouch", false))
 			want_shove = bool(r_in.get("shove", false))
 			want_gadget = bool(r_in.get("gadget", false))
 			if not r_in.is_empty():
 				r_in["jump"] = false
-				r_in["slide"] = false
 				r_in["shove"] = false
 				r_in["gadget"] = false
 				_remote_inputs[pid] = r_in
 
-		# 已通关进入安全屋后可自由散步隔窗观战
+		# 已完成夺宝胜利后可在起点安全区自由观战
 		if bool(m["escaped"]):
-			m["z"] = clampf(float(m["z"]) + move_world.y * 3.2 * delta, DOOR_Z + 0.5, TRACK_DEPTH - 0.5)
-			m["x"] = clampf(float(m["x"]) + move_world.x * 3.2 * delta, -half_w + 0.7, half_w - 0.7)
+			m["crouching"] = false
+			m["z"] = clampf(float(m["z"]) + move_world.y * 3.5 * delta, 0.6, START_RETURN_Z - 0.3)
+			m["x"] = clampf(float(m["x"]) + move_world.x * 3.5 * delta, -half_w + 0.7, half_w - 0.7)
 			m["dir"] = move_world
-			if bool(m["is_local"]):
-				_update_fp_camera(delta, move_world, false)
-			else:
-				_update_visual(pid, delta)
+			_update_visual(pid, delta)
 			continue
 
-		if want_shove and float(m["shove_cd"]) <= 0.0 and float(m["slide_timer"]) <= 0.0:
+		if want_shove and float(m["shove_cd"]) <= 0.0:
 			_do_shove(pid, m)
-			if bool(m["is_local"]):
-				_fp_kick_anim = 1.0
 		if want_gadget and not str(m.get("gadget", "")).is_empty():
 			_use_gadget(pid, m)
 
-		# 触发滑铲：必须处于地面且已经完全起身（slide_standup == 0 且本地镜头高度恢复）
-		var can_slide_pose := bool(m["grounded"]) and float(m["slide_timer"]) <= 0.0 and float(m.get("slide_standup", 0.0)) <= 0.0 and float(m["slide_cd"]) <= 0.0
-		if bool(m["is_local"]) and _fp_eye_offset < 1.40:
-			can_slide_pose = false
-		if want_slide and can_slide_pose:
-			m["slide_timer"] = SLIDE_DURATION
-			var sdir := move_world
-			if sdir.length_squared() < 0.05:
-				var is_human: bool = bool(m["is_local"]) or not bool(m.get("is_bot", false))
-				var yaw: float = _fp_yaw if bool(m["is_local"]) else float(m.get("yaw", 0.0))
-				sdir = Vector2(sin(yaw), cos(yaw)) if is_human else Vector2(0.0, 1.0)
-			m["slide_dir"] = sdir.normalized()
-
-		# 触发跳跃（地面即可起跳，跳跃会取消当前滑铲）
+		# 空格跳跃 / Ctrl 按住下蹲
 		if want_jump and bool(m["grounded"]):
 			m["vy"] = JUMP_VELOCITY
 			m["grounded"] = false
-			if float(m["slide_timer"]) > 0.0:
-				m["slide_timer"] = 0.0
-				m["slide_standup"] = 0.0
-				m["slide_cd"] = SLIDE_COOLDOWN
+			m["crouching"] = false
+		else:
+			m["crouching"] = want_crouch and bool(m["grounded"])
 
 		m["dir"] = move_world
-		var is_sliding := float(m["slide_timer"]) > 0.0
+		var is_crouching := bool(m["crouching"])
+		var carrying := bool(m.get("has_item", false))
+		var cur_spd: float = (CARRY_CROUCH_SPEED if carrying else CROUCH_RUN_SPEED) if is_crouching else (CARRY_RUN_SPEED if carrying else BASE_RUN_SPEED)
 
-		var dx: float = 0.0
-		var dz: float = 0.0
-		if is_sliding:
-			var sdir_v: Vector2 = m.get("slide_dir", Vector2(0.0, 1.0))
-			dx = (sdir_v.x * SLIDE_SPEED + move_world.x * 1.4) * delta
-			dz = (sdir_v.y * SLIDE_SPEED + move_world.y * 1.4) * delta
-		else:
-			dx = move_world.x * BASE_RUN_SPEED * delta
-			dz = move_world.y * BASE_RUN_SPEED * delta
+		var dx: float = move_world.x * cur_spd * delta
+		var dz: float = move_world.y * cur_spd * delta
 
 		if float(m["oil_slide"]) > 0.0:
-			var odir: Vector2 = m.get("slide_dir", Vector2(0.0, 1.0))
+			var odir: Vector2 = m.get("oil_dir", Vector2(0.0, 1.0))
 			dx += odir.x * float(m["oil_slide"]) * delta
 			dz += odir.y * float(m["oil_slide"]) * delta
 			m["oil_slide"] = maxf(0.0, float(m["oil_slide"]) - delta * 3.5)
 
 		dx += float(m["vx"]) * delta
 		dz += float(m["vz"]) * delta
-		m["vx"] = lerpf(float(m["vx"]), 0.0, delta * 6.5)
-		m["vz"] = lerpf(float(m["vz"]), 0.0, delta * 6.5)
+		m["vx"] = lerpf(float(m["vx"]), 0.0, delta * 5.8)
+		m["vz"] = lerpf(float(m["vz"]), 0.0, delta * 5.8)
 
 		m["x"] = clampf(float(m["x"]) + dx, -half_w + 0.55, half_w - 0.55)
-		m["z"] = clampf(float(m["z"]) + dz, 0.0, TRACK_DEPTH)
+		m["z"] = clampf(float(m["z"]) + dz, 0.5, TRACK_DEPTH - 0.7)
 
 		# 垂直重力与地面/断桥支撑
 		m["vy"] = float(m["vy"]) + GRAVITY * delta
@@ -1901,90 +1963,152 @@ func _step_players(delta: float) -> void:
 			if float(m["y"]) < 0.0:
 				m["grounded"] = false
 			if float(m["y"]) <= -1.8:
-				_respawn_at_start(pid, "掉落深渊，已退回起点！")
+				_respawn_at_start(pid, "掉落熔岩深渊")
 				continue
 
 		_check_airdrop_pickup(m)
+		_check_dropped_item_pickup(pid, m)
+		_check_item_pickup(pid, m)
+		_check_start_delivery(pid, m)
 
-		if float(m["z"]) >= DOOR_Z - 0.35:
-			var dw_half: float = float(_layout["door_width"]) * 0.5
-			if absf(float(m["x"])) <= dw_half:
-				_escape(pid)
-			else:
-				m["z"] = DOOR_Z - 0.40
-				m["vz"] = -2.0
+		_update_visual(pid, delta)
 
+	_update_tp_camera(delta)
+
+
+func _check_item_pickup(_pid: int, m: Dictionary) -> void:
+	if bool(m.get("has_item", false)) or bool(m.get("escaped", false)):
+		return
+	var dist := Vector2(float(m["x"]), float(m["z"]) - ITEM_PEDESTAL_Z).length()
+	if dist <= ITEM_PICKUP_RADIUS:
+		m["has_item"] = true
+		m["shove_hits"] = 0
+		m["laser_shield"] = 0
+		m["laser_shield_obs_id"] = -1
+		_spawn_burst(Vector3(0.0, 1.4, ITEM_PEDESTAL_Z), Color(1.0, 0.85, 0.18), 20)
 		if bool(m["is_local"]):
-			_update_fp_camera(delta, move_world, is_sliding)
-		else:
-			_update_visual(pid, delta)
+			_show_banner("已拿到物品（回程免疫激光）！躲开大摆锤与推搡跑回起点！", Color("#ffe066"), 2.8)
+
+
+func _check_start_delivery(pid: int, m: Dictionary) -> void:
+	if not bool(m.get("has_item", false)) or bool(m.get("escaped", false)):
+		return
+	if float(m["z"]) <= START_RETURN_Z:
+		_complete_delivery(pid)
 
 
 func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 	var x: float = float(m["x"])
 	var z: float = float(m["z"])
-	var dir := Vector2(0.0, 1.0)
+	var has_item: bool = bool(m.get("has_item", false))
+	var dir := Vector2(0.0, -1.0 if has_item else 1.0)
 	var want_jump := false
-	var want_slide := false
+	var want_crouch := false
 
-	# 断桥区域对准最近的主桥；临近终点对准大门中心
-	if z >= 31.0 and z <= ZONE_C_END:
-		var bx: float = float(m.get("bot_target_bx", 0.0))
-		if absf(x - bx) > 0.35:
-			dir.x = clampf((bx - x) * 1.8, -1.0, 1.0)
-	elif z >= DOOR_Z - 6.0:
-		var dw_half: float = float(_layout["door_width"]) * 0.42
-		if absf(x) > dw_half:
-			dir.x = clampf(-x * 1.6, -1.0, 1.0)
+	# 1. 无物品时优先检查附近是否有大摆锤打落的地面物品可直接捡起
+	var chasing_drop := false
+	if not has_item and not _dropped_items.is_empty():
+		var best_d := 14.0
+		var best_pos := Vector2.ZERO
+		for item in _dropped_items:
+			if int(item["dropper_pid"]) == pid and float(item["lock_timer"]) > 0.0:
+				continue
+			var d := Vector2(float(item["x"]) - x, float(item["z"]) - z).length()
+			if d < best_d:
+				best_d = d
+				best_pos = Vector2(float(item["x"]), float(item["z"]))
+				chasing_drop = true
+		if chasing_drop and (z < ZONE_B_END - 1.0 or z > ZONE_C_END + 1.0):
+			dir = (best_pos - Vector2(x, z)).normalized()
 
-	# 扫描前方 6.0m 内最近的迎面障碍物
-	var nearest_obs: Dictionary = {}
-	var nearest_dz: float = 999.0
-	for obs in _obstacles:
-		var dz: float = float(obs["z"]) - z
-		if dz >= -0.35 and dz <= 6.0 and dz < nearest_dz:
-			nearest_dz = dz
-			nearest_obs = obs
+	# 2. 常规目标点对齐（去程对准对面物品祭坛，回程对准起点）
+	if not chasing_drop:
+		if not has_item:
+			if z >= 22.0 and z <= ZONE_C_END + 1.0:
+				var bx: float = float(m.get("bot_target_bx", 0.0))
+				if absf(x - bx) > 0.35:
+					dir.x = clampf((bx - x) * 1.9, -1.0, 1.0)
+			elif z >= 39.5:
+				if absf(x) > 0.6:
+					dir.x = clampf(-x * 1.8, -1.0, 1.0)
+		else:
+			if z >= ZONE_B_END - 1.5 and z <= 41.5:
+				var bx_ret: float = float(m.get("bot_target_bx", 0.0))
+				if absf(x - bx_ret) > 0.35:
+					dir.x = clampf((bx_ret - x) * 1.9, -1.0, 1.0)
+			elif z < ZONE_B_END - 1.5:
+				var sx: float = float(m.get("spawn_x", 0.0))
+				if absf(x - sx) > 0.8:
+					dir.x = clampf((sx - x) * 0.7, -0.6, 0.6)
 
-	if not nearest_obs.is_empty():
-		if bool(nearest_obs["has_gap"]):
-			var gx: float = float(nearest_obs["gap_x"])
-			if absf(gx - x) > 0.30:
-				dir.x = clampf((gx - x) * 2.4, -1.0, 1.0)
-		elif float(nearest_obs["max_y"]) <= 0.95:
-			if nearest_dz <= 4.0 and bool(m["grounded"]):
-				want_jump = true
-		elif float(nearest_obs["min_y"]) >= 0.90:
-			if nearest_dz <= 4.6 and bool(m["grounded"]) and float(m["slide_timer"]) <= 0.0 and float(m.get("slide_standup", 0.0)) <= 0.0 and float(m["slide_cd"]) <= 0.0:
-				want_slide = true
+	# 3. 无物品时下蹲躲避迎面高位激光（持物者免疫激光，直接全速回程）
+	if not has_item:
+		for obs in _obstacles:
+			var dz: float = float(obs["z"]) - z
+			if dz >= -0.45 and dz <= 3.6 and bool(m["grounded"]):
+				want_crouch = true
+				break
 
+	# 4. 躲避 2 座巨型大摆锤（预测 0.25s 后锤头位置）
+	var half_w: float = _layout["lane_half_width"]
+	for p in _pendulums:
+		var pdz: float = float(p["z"]) - z
+		var approaching := (not has_item and pdz > -0.5 and pdz < 4.4) or (has_item and pdz < 0.5 and pdz > -4.4)
+		if approaching:
+			var pred_ang: float = sin((_elapsed + 0.25) * float(p["speed"]) + float(p["phase"])) * float(p["max_angle"])
+			var pred_hx: float = sin(pred_ang) * float(p["arm_len"])
+			var pred_hy: float = PENDULUM_PIVOT_Y - cos(pred_ang) * float(p["arm_len"])
+			if pred_hy < 2.25 and absf(x - pred_hx) < float(p["half_w"]) + 1.05:
+				var evade_side := 1.0 if (x >= pred_hx and pred_hx < half_w - 2.0) or (pred_hx <= -half_w + 2.0) else -1.0
+				dir.x = clampf(evade_side * 1.0, -1.0, 1.0)
+				break
+
+	# 5. 道具使用
 	m["bot_gadget_timer"] = float(m["bot_gadget_timer"]) - delta
 	var want_gadget := false
-	if float(m["bot_gadget_timer"]) <= 0.0 and z > 12.0 and not str(m.get("gadget", "")).is_empty():
+	if float(m["bot_gadget_timer"]) <= 0.0 and z > 10.0 and not str(m.get("gadget", "")).is_empty():
 		want_gadget = true
 
+	# 6. 推搡策略：遇到持物对手积极追击推搡
 	var want_shove := false
-	if float(m["shove_cd"]) <= 0.0 and not want_slide and randf() < 0.022:
+	if float(m["shove_cd"]) <= 0.0:
 		for opid in _meta:
 			if opid == pid:
 				continue
 			var om: Dictionary = _meta[opid]
-			if bool(om["alive"]) and not bool(om["escaped"]):
-				if Vector2(x - float(om["x"]), z - float(om["z"])).length() < 1.55:
+			if not bool(om["alive"]) or bool(om["escaped"]) or float(om.get("invuln", 0.0)) > 0.0:
+				continue
+			var d_vec := Vector2(float(om["x"]) - x, float(om["z"]) - z)
+			var dist := d_vec.length()
+			var opp_carry := bool(om.get("has_item", false))
+			if opp_carry and dist <= SHOVE_RANGE - 0.1:
+				if randf() < 0.45:
 					want_shove = true
 					break
+			elif not has_item and not chasing_drop and opp_carry and dist < 4.2 and (z < ZONE_B_END - 1.5 or z > ZONE_C_END + 1.5):
+				dir = d_vec.normalized()
+			elif dist <= 1.75 and randf() < 0.035:
+				want_shove = true
+				break
 
-	return {"dir": dir.limit_length(1.0), "jump": want_jump, "slide": want_slide, "shove": want_shove, "gadget": want_gadget}
+	return {"dir": dir.limit_length(1.0), "jump": want_jump, "crouch": want_crouch, "shove": want_shove, "gadget": want_gadget}
 
 
-func _respawn_at_start(pid: int, reason_msg: String = "撞到障碍，已退回起点！") -> void:
+func _respawn_at_start(pid: int, reason_msg: String = "被激光击中") -> void:
 	if not _meta.has(pid):
 		return
 	var m: Dictionary = _meta[pid]
 	if not bool(m["alive"]) or bool(m["escaped"]):
 		return
 
-	_spawn_burst(Vector3(float(m["x"]), maxf(0.4, float(m["y"]) + 0.8), float(m["z"])), Color(1.0, 0.35, 0.12), 20)
+	var prev_pos := Vector3(float(m["x"]), maxf(0.4, float(m["y"]) + 0.8), float(m["z"]))
+	var had_item: bool = bool(m.get("has_item", false))
+	_spawn_burst(prev_pos, Color(1.0, 0.35, 0.12), 20)
+	if had_item:
+		m["has_item"] = false
+		m["shove_hits"] = 0
+		_spawn_item_return_orb(prev_pos + Vector3(0.0, 0.6, 0.0))
+
 	m["x"] = float(m["spawn_x"])
 	m["z"] = float(m["spawn_z"])
 	m["y"] = 0.0
@@ -1992,23 +2116,22 @@ func _respawn_at_start(pid: int, reason_msg: String = "撞到障碍，已退回�
 	m["vz"] = 0.0
 	m["vy"] = 0.0
 	m["grounded"] = true
-	m["slide_timer"] = 0.0
-	m["slide_standup"] = 0.0
-	m["slide_cd"] = 0.0
+	m["crouching"] = false
 	m["oil_slide"] = 0.0
+	m["laser_shield"] = 0
+	m["laser_shield_obs_id"] = -1
+	m["pendulum_cd"] = 0.0
 	m["invuln"] = INVULN_DURATION
 	m["respawns"] = int(m["respawns"]) + 1
 	_spawn_burst(Vector3(float(m["x"]), 0.9, float(m["z"])), Color(0.25, 0.85, 1.0), 12)
 
+	_update_visual(pid, 0.016)
 	if bool(m["is_local"]):
 		_shake_trauma = maxf(_shake_trauma, 0.48)
-		_fp_yaw = 0.0
-		_fp_eye_offset = 1.52
-		_fp_roll = 0.0
-		_show_banner(reason_msg, Color("#ff6b5b"), 2.2)
-		_update_fp_camera(0.016, Vector2.ZERO, false)
-	else:
-		_update_visual(pid, 0.016)
+		_cam_yaw = 0.0
+		var full_msg := "%s，退回起点且物品已飞回对面！" % reason_msg if had_item else "%s，已退回起点！" % reason_msg
+		_show_banner(full_msg, Color("#ff6b5b"), 2.4)
+		_update_tp_camera(0.016)
 
 
 func _do_shove(pid: int, m: Dictionary) -> void:
@@ -2016,30 +2139,60 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 	var sx: float = float(m["x"])
 	var sz: float = float(m["z"])
 	var is_human: bool = bool(m["is_local"]) or not bool(m.get("is_bot", false))
-	var yaw: float = _fp_yaw if bool(m["is_local"]) else float(m.get("yaw", 0.0))
+	var yaw: float = _cam_yaw if bool(m["is_local"]) else float(m.get("yaw", 0.0))
 	var aim_dir: Vector2 = Vector2(sin(yaw), cos(yaw)) if is_human else m.get("dir", Vector2(0.0, 1.0))
 	if aim_dir.length_squared() < 0.05:
 		aim_dir = Vector2(0.0, 1.0)
 	aim_dir = aim_dir.normalized()
 
 	var hit_any := false
+	var attacker_feedback := ""
+	var attacker_tint := Color("#ffe2b8")
+
 	for opid in _meta:
 		if opid == pid:
 			continue
 		var om: Dictionary = _meta[opid]
-		if not bool(om["alive"]) or bool(om["escaped"]):
+		if not bool(om["alive"]) or bool(om["escaped"]) or float(om.get("invuln", 0.0)) > 0.0:
 			continue
 		var delta_p := Vector2(float(om["x"]) - sx, float(om["z"]) - sz)
-		if delta_p.length() <= 1.95:
-			var push := delta_p.normalized() if delta_p.length() > 0.1 else aim_dir
-			om["vx"] = float(om["vx"]) + push.x * 9.0
-			om["vz"] = float(om["vz"]) + push.y * 9.0
-			om["slide_timer"] = 0.0
+		var dist := delta_p.length()
+		if dist <= SHOVE_RANGE:
+			var push := delta_p.normalized() if dist > 0.1 else aim_dir
+			if is_human and dist > 1.1 and push.dot(aim_dir) < -0.15:
+				continue
+			om["vx"] = float(om["vx"]) + push.x * SHOVE_FORCE
+			om["vz"] = float(om["vz"]) + push.y * SHOVE_FORCE
 			hit_any = true
-			_spawn_burst(Vector3(float(om["x"]), float(om["y"]) + 1.0, float(om["z"])), Color(1.0, 0.85, 0.3), 12)
+
+			# 核心规则：持物者被推搡累计 5 次，物品掉落并飞回最初对面放置点（推人时不产生粒子特效）
+			if bool(om.get("has_item", false)):
+				var hits: int = int(om.get("shove_hits", 0)) + 1
+				om["shove_hits"] = hits
+				if hits >= ITEM_DROP_SHOVES:
+					om["has_item"] = false
+					om["shove_hits"] = 0
+					_spawn_item_return_orb(Vector3(float(om["x"]), float(om["y"]) + 1.5, float(om["z"])))
+					if bool(om["is_local"]):
+						_shake_trauma = maxf(_shake_trauma, 0.55)
+						_show_banner("已被推搡5次！物品掉落并飞回对面放置点！", Color("#ff5a4a"), 2.8)
+					attacker_feedback = "成功打落对手物品！物品已飞回对面！"
+					attacker_tint = Color("#6effa8")
+				else:
+					if bool(om["is_local"]):
+						_shake_trauma = maxf(_shake_trauma, 0.32)
+						_show_banner("被推搡！（%d/%d 次，满5次物品飞回对面）" % [hits, ITEM_DROP_SHOVES], Color("#ff9d47"), 1.8)
+					if attacker_feedback.is_empty():
+						attacker_feedback = "推中持物者！（%d/%d 次）" % [hits, ITEM_DROP_SHOVES]
+						attacker_tint = Color("#ffe066")
+			else:
+				if bool(om["is_local"]):
+					_shake_trauma = maxf(_shake_trauma, 0.20)
 
 	if hit_any and bool(m["is_local"]):
 		_shake_trauma = maxf(_shake_trauma, 0.22)
+		if not attacker_feedback.is_empty():
+			_show_banner(attacker_feedback, attacker_tint, 1.8)
 
 
 func _use_gadget(pid: int, m: Dictionary) -> void:
@@ -2050,8 +2203,11 @@ func _use_gadget(pid: int, m: Dictionary) -> void:
 	var px: float = float(m["x"])
 	var pz: float = float(m["z"])
 	var is_human: bool = bool(m["is_local"]) or not bool(m.get("is_bot", false))
-	var yaw: float = _fp_yaw if bool(m["is_local"]) else float(m.get("yaw", 0.0))
-	var aim_dir: Vector2 = Vector2(sin(yaw), cos(yaw)) if is_human else Vector2(0.0, 1.0)
+	var yaw: float = _cam_yaw if bool(m["is_local"]) else float(m.get("yaw", 0.0))
+	var aim_dir: Vector2 = Vector2(sin(yaw), cos(yaw)) if is_human else m.get("dir", Vector2(0.0, 1.0))
+	if aim_dir.length_squared() < 0.05:
+		aim_dir = Vector2(0.0, 1.0)
+	aim_dir = aim_dir.normalized()
 
 	if gtype == "chicken":
 		var mat := _pbr_mat(Color(1.0, 0.88, 0.1), 0.3, 0.1, 0, 0.08, 2.0, Color(1.0, 0.8, 0.0), 1.5)
@@ -2074,7 +2230,7 @@ func _use_gadget(pid: int, m: Dictionary) -> void:
 
 	elif gtype == "plunger":
 		var best_pid: int = -1
-		var best_score: float = 11.0
+		var best_score: float = 11.5
 		for opid in _meta:
 			if opid == pid:
 				continue
@@ -2083,14 +2239,13 @@ func _use_gadget(pid: int, m: Dictionary) -> void:
 				continue
 			var to_target := Vector2(float(om["x"]) - px, float(om["z"]) - pz)
 			var dist := to_target.length()
-			if dist > 0.5 and dist < best_score and to_target.normalized().dot(aim_dir) > 0.72:
+			if dist > 0.5 and dist < best_score and to_target.normalized().dot(aim_dir) > 0.70:
 				best_score = dist
 				best_pid = opid
 		if best_pid != -1:
 			var target_m: Dictionary = _meta[best_pid]
 			target_m["vx"] = -aim_dir.x * 11.5
 			target_m["vz"] = -aim_dir.y * 11.5
-			target_m["slide_timer"] = 0.0
 			_spawn_tracer(Vector3(px, 1.1, pz), Vector3(float(target_m["x"]), 1.1, float(target_m["z"])), Color(0.95, 0.32, 0.22))
 		else:
 			var end_p := Vector2(px, pz) + aim_dir * 8.5
@@ -2125,7 +2280,7 @@ func _step_gadgets(delta: float) -> void:
 						m["oil_slide"] = maxf(float(m["oil_slide"]), SLIDE_OIL)
 						var d: Vector2 = m.get("dir", Vector2(0.0, 1.0))
 						if d.length_squared() > 0.05:
-							m["slide_dir"] = d.normalized()
+							m["oil_dir"] = d.normalized()
 			if float(g["timer"]) >= 9.0:
 				if is_instance_valid(node):
 					node.queue_free()
@@ -2139,10 +2294,10 @@ func _step_gadgets(delta: float) -> void:
 				var m: Dictionary = _meta[pid]
 				if bool(m["alive"]) and not bool(m["escaped"]):
 					if absf(float(m["x"]) - gx) < 0.85 and absf(float(m["z"]) - gz) < 0.85 and float(m["y"]) <= 0.6:
-						m["slide_timer"] = 0.0
+						m["crouching"] = false
 						m["vy"] = 10.5
 						m["grounded"] = false
-						m["vz"] = 7.5
+						m["vz"] = -7.5 if bool(m.get("has_item", false)) else 7.5
 						m["vx"] = randf_range(-4.0, 4.0)
 						_spawn_burst(Vector3(gx, 0.4, gz), Color(1.0, 0.6, 0.15), 14)
 						triggered = true
@@ -2185,9 +2340,9 @@ func _on_bridge_or_ground(m: Dictionary) -> bool:
 
 
 # ---------------------------------------------------------------------------
-# 第一人称相机更新 & 其余玩家第三人称姿态更新
+# 第三人称跟随相机（以本地玩家自身为中心）& 全员第三人称姿态更新
 # ---------------------------------------------------------------------------
-func _update_fp_camera(delta: float, move_world: Vector2, is_sliding: bool) -> void:
+func _update_tp_camera(delta: float) -> void:
 	if _cam == null:
 		return
 	var local_m: Dictionary = {}
@@ -2198,40 +2353,37 @@ func _update_fp_camera(delta: float, move_world: Vector2, is_sliding: bool) -> v
 	if local_m.is_empty():
 		return
 
+	var half_w: float = _layout["lane_half_width"]
 	var px := float(local_m["x"])
 	var py := float(local_m.get("y", 0.0))
 	var pz := float(local_m["z"])
-	var alive := bool(local_m["alive"])
-	var grounded := bool(local_m.get("grounded", true))
+	var is_crouching := bool(local_m.get("crouching", false))
 
-	var target_eye_offset := 3.6 if not alive else (0.62 if is_sliding else 1.52)
-	_fp_eye_offset = lerpf(_fp_eye_offset, target_eye_offset, clampf(delta * 16.0, 0.0, 1.0))
+	var look_y := py + (0.95 if is_crouching else 1.42)
+	var focus := Vector3(px, look_y, pz)
 
-	var speed_ratio := move_world.length()
-	if alive and grounded and not is_sliding and speed_ratio > 0.1:
-		_fp_bob += delta * 12.5
-	var bob_y := sin(_fp_bob) * 0.045 * speed_ratio if (alive and grounded and not is_sliding) else 0.0
+	# 沿 _cam_yaw 反方向拉出第三人称相机，带轻微俯仰角与防穿墙夹紧
+	var horiz_dist: float = TP_CAM_DIST * cos(_cam_pitch)
+	var vert_off: float = TP_CAM_HEIGHT - sin(_cam_pitch) * TP_CAM_DIST * 0.72
+	var fwd := Vector3(sin(_cam_yaw), 0.0, cos(_cam_yaw))
+	var desired := Vector3(
+		px - fwd.x * horiz_dist,
+		py + vert_off,
+		pz - fwd.z * horiz_dist
+	)
+	desired.x = clampf(desired.x, -half_w + 0.55, half_w - 0.55)
+	desired.y = clampf(desired.y, 1.05, 6.25)
+	desired.z = clampf(desired.z, 0.25, TRACK_DEPTH - 0.25)
 
 	_shake_trauma = maxf(0.0, _shake_trauma - delta * 1.45)
 	var shake := Vector3.ZERO
 	if _shake_trauma > 0.0:
-		var mag := _shake_trauma * _shake_trauma * 0.42
+		var mag := _shake_trauma * _shake_trauma * 0.36
 		shake = Vector3(randf_range(-mag, mag), randf_range(-mag, mag), 0.0)
 
-	_cam.position = Vector3(px, py + _fp_eye_offset + bob_y, pz) + shake
-	var target_roll := deg_to_rad(-8.0) if (alive and is_sliding) else 0.0
-	_fp_roll = lerpf(_fp_roll, target_roll, clampf(delta * 12.0, 0.0, 1.0))
-	_cam.rotation = Vector3(_fp_pitch, PI + _fp_yaw, _fp_roll)
-
-	var target_fov := 83.0 if is_sliding else (78.0 if (not grounded or speed_ratio > 0.2) else 73.0)
-	_cam.fov = lerpf(_cam.fov, target_fov, clampf(delta * 9.0, 0.0, 1.0))
-
-	if _fp_hands != null:
-		_fp_hands.visible = alive
-		_fp_kick_anim = maxf(0.0, _fp_kick_anim - delta * 4.5)
-		var hand_y := -0.22 + (sin(_fp_bob) * 0.015 * speed_ratio if grounded else -0.03) - (0.06 if is_sliding else 0.0)
-		var hand_z := -0.36 - _fp_kick_anim * 0.22
-		_fp_hands.position = Vector3(0.0, hand_y, hand_z)
+	_cam.position = _cam.position.lerp(desired, clampf(delta * 14.0, 0.0, 1.0)) + shake
+	if _cam.position.distance_to(focus) > 0.15:
+		_cam.look_at(focus, Vector3.UP)
 
 
 func _update_visual(pid: int, delta: float) -> void:
@@ -2241,64 +2393,116 @@ func _update_visual(pid: int, delta: float) -> void:
 	var actor := _actors[pid] as Node3D
 	actor.position = Vector3(float(m["x"]), float(m["y"]), float(m["z"]))
 
-	var is_sliding := float(m["slide_timer"]) > 0.0
+	var is_crouching := bool(m.get("crouching", false))
 	var is_invuln := float(m["invuln"]) > 0.0
+	var has_item := bool(m.get("has_item", false))
+	var shove_hits := int(m.get("shove_hits", 0))
+	var has_shield := int(m.get("laser_shield", 0)) > 0
 	var visual := m["visual"] as Node3D
 	if visual != null:
-		if not bool(m["is_local"]):
-			visual.visible = (int(floor(_elapsed * 16.0)) % 2) == 0 if is_invuln else true
+		visual.visible = (int(floor(_elapsed * 16.0)) % 2) == 0 if is_invuln else true
 
-		var target_pitch: float = deg_to_rad(72.0) if is_sliding else 0.0
-		var target_y: float = 0.32 if is_sliding else 0.0
-		visual.rotation.x = lerp_angle(visual.rotation.x, target_pitch, clampf(delta * 14.0, 0.0, 1.0))
-		visual.position.y = lerpf(visual.position.y, target_y, clampf(delta * 14.0, 0.0, 1.0))
+		var target_scale_y: float = 0.56 if is_crouching else 1.0
+		var target_pitch: float = deg_to_rad(14.0) if is_crouching else 0.0
+		visual.scale.y = lerpf(visual.scale.y, target_scale_y, clampf(delta * 16.0, 0.0, 1.0))
+		visual.rotation.x = lerp_angle(visual.rotation.x, target_pitch, clampf(delta * 16.0, 0.0, 1.0))
+		visual.position.y = 0.0
 		visual.position.x = 0.0
 
 		var dir: Vector2 = m.get("dir", Vector2.ZERO)
 		if dir.length_squared() > 0.01:
 			var yaw := atan2(dir.x, dir.y)
 			visual.rotation.y = lerp_angle(visual.rotation.y, yaw, clampf(delta * 12.0, 0.0, 1.0))
+		elif bool(m.get("is_local", false)):
+			visual.rotation.y = lerp_angle(visual.rotation.y, _cam_yaw, clampf(delta * 8.0, 0.0, 1.0))
 
 		var ap = m.get("anim", null)
 		if ap is AnimationPlayer and is_instance_valid(ap):
 			var player_ap := ap as AnimationPlayer
-			var want_run := (dir.length_squared() > 0.02 and bool(m["grounded"]) and not is_sliding)
+			var want_run := (dir.length_squared() > 0.02 and bool(m["grounded"]))
 			var target_anim := &"mp_mod/run" if (want_run and player_ap.has_animation(&"mp_mod/run")) else &"mp_mod/idle"
 			if player_ap.has_animation(target_anim) and player_ap.current_animation != target_anim:
 				player_ap.play(target_anim)
 
+	var carry_node := m.get("carry_node", null) as Node3D
+	if carry_node != null:
+		carry_node.visible = has_item and not bool(m["escaped"])
+		if carry_node.visible:
+			carry_node.position.y = (1.28 if is_crouching else 2.02) + sin(_elapsed * 5.0 + float(pid)) * 0.08
+			carry_node.rotation.y += delta * (2.8 + float(shove_hits) * 1.2)
+
 	var tag := m["tag"] as Label3D
 	if tag != null:
-		tag.position.y = 1.20 if is_sliding else 2.15
+		tag.position.y = 1.35 if is_crouching else 2.15
 
 	var warn_lbl := m["warn_lbl"] as Label3D
 	if warn_lbl != null:
+		warn_lbl.position.y = 1.75 if is_crouching else 2.58
 		if is_invuln:
 			warn_lbl.visible = true
 			warn_lbl.text = "无敌保护"
 			warn_lbl.modulate = Color(0.35, 0.90, 1.0)
+		elif has_item and not bool(m["escaped"]):
+			warn_lbl.visible = true
+			warn_lbl.text = "携物(免激光) 被推 %d/%d" % [shove_hits, ITEM_DROP_SHOVES]
+			if shove_hits >= 4:
+				warn_lbl.modulate = Color(1.0, 0.28, 0.20)
+			elif shove_hits >= 2:
+				warn_lbl.modulate = Color(1.0, 0.65, 0.18)
+			else:
+				warn_lbl.modulate = Color(1.0, 0.88, 0.25)
+		elif has_shield and not bool(m["escaped"]):
+			warn_lbl.visible = true
+			warn_lbl.text = "免疫1道激光"
+			warn_lbl.modulate = Color(0.36, 0.95, 1.0)
+		elif bool(m["escaped"]):
+			warn_lbl.visible = true
+			warn_lbl.text = "已胜利"
+			warn_lbl.modulate = Color(0.45, 1.0, 0.65)
 		else:
 			warn_lbl.visible = false
 
 
-func _escape(pid: int) -> void:
+func _complete_delivery(pid: int) -> void:
 	if not _meta.has(pid) or bool(_meta[pid]["escaped"]):
 		return
-	_meta[pid]["escaped"] = true
-	_meta[pid]["finish_time"] = _elapsed
-	_meta[pid]["z"] = DOOR_Z + 1.0
-	_meta[pid]["y"] = 0.0
-	_meta[pid]["vy"] = 0.0
-	_meta[pid]["grounded"] = true
-	_meta[pid]["slide_timer"] = 0.0
-	_spawn_burst(Vector3(float(_meta[pid]["x"]), 1.2, DOOR_Z + 1.0), Color(0.25, 1.0, 0.55), 18)
-	if bool(_meta[pid]["is_local"]):
-		_show_banner("冲线通关成功（用时 %.1fs）！可在安全屋隔窗观战！" % _elapsed, Color("#6effa8"), 3.2)
+	var m: Dictionary = _meta[pid]
+	m["escaped"] = true
+	m["has_item"] = false
+	m["shove_hits"] = 0
+	m["laser_shield"] = 0
+	m["laser_shield_obs_id"] = -1
+	m["crouching"] = false
+	m["finish_time"] = _elapsed
+	m["z"] = clampf(float(m["z"]), 1.2, START_RETURN_Z - 0.5)
+	m["y"] = 0.0
+	m["vy"] = 0.0
+	m["grounded"] = true
+	_spawn_burst(Vector3(float(m["x"]), 1.2, float(m["z"])), Color(0.25, 1.0, 0.55), 24)
+	if bool(m["is_local"]):
+		_show_banner("成功带回物品胜利（用时 %.1fs）！" % _elapsed, Color("#6effa8"), 3.5)
 
 
 # ---------------------------------------------------------------------------
-# 特效系统
+# 特效系统（含掉落物品悬浮旋转 & 物品飞回对面祭坛抛物线动画）
 # ---------------------------------------------------------------------------
+func _spawn_item_return_orb(from_pos: Vector3) -> void:
+	if _fx_root == null:
+		return
+	var orb := Node3D.new()
+	orb.position = from_pos
+	var core_mat := _pbr_mat(Color(1.0, 0.84, 0.16), 0.18, 0.65, 0, 0.1, 1.0, Color(1.0, 0.72, 0.10), 3.0)
+	_box(orb, Vector3(0.48, 0.48, 0.48), Vector3.ZERO, core_mat)
+	_fx_root.add_child(orb)
+	_return_orbs.append({
+		"node": orb,
+		"from": from_pos,
+		"to": Vector3(0.0, 1.48, ITEM_PEDESTAL_Z),
+		"t": 0.0,
+		"dur": 0.95,
+	})
+
+
 func _spawn_tracer(from_p: Vector3, to_p: Vector3, col: Color) -> void:
 	if _fx_root == null:
 		return
@@ -2337,6 +2541,35 @@ func _spawn_burst(pos: Vector3, col: Color, count: int) -> void:
 
 
 func _step_fx(delta: float) -> void:
+	if is_instance_valid(_pedestal_core):
+		_pedestal_core.rotation.y += delta * 2.2
+		_pedestal_core.position.y = 1.48 + sin(_elapsed * 3.0) * 0.14
+
+	for item in _dropped_items:
+		var dn := item["node"] as Node3D
+		if is_instance_valid(dn):
+			dn.rotation.y += delta * 2.8
+			dn.position.y = 0.58 + sin(_elapsed * 4.0 + float(item["id"])) * 0.10
+
+	for i in range(_return_orbs.size() - 1, -1, -1):
+		var item: Dictionary = _return_orbs[i]
+		item["t"] = float(item["t"]) + delta
+		var frac: float = clampf(float(item["t"]) / float(item["dur"]), 0.0, 1.0)
+		var node := item["node"] as Node3D
+		if is_instance_valid(node):
+			var p_from: Vector3 = item["from"]
+			var p_to: Vector3 = item["to"]
+			var pos := p_from.lerp(p_to, frac)
+			pos.y += sin(frac * PI) * 4.2
+			node.position = pos
+			node.rotation.y += delta * 11.0
+			node.rotation.x += delta * 7.0
+		if frac >= 1.0:
+			_spawn_burst(Vector3(0.0, 1.48, ITEM_PEDESTAL_Z), Color(1.0, 0.82, 0.20), 14)
+			if is_instance_valid(node):
+				node.queue_free()
+			_return_orbs.remove_at(i)
+
 	for i in range(_tracers.size() - 1, -1, -1):
 		var item: Dictionary = _tracers[i]
 		item["life"] = float(item["life"]) - delta
@@ -2353,8 +2586,15 @@ func _step_fx(delta: float) -> void:
 
 
 # ---------------------------------------------------------------------------
-# 结算（结束时恢复鼠标光标）
+# 结算（按胜利时间 -> 携物回程进度 -> 去程距离排名）
 # ---------------------------------------------------------------------------
+func _progress_score(m: Dictionary) -> float:
+	var z: float = clampf(float(m.get("z", 0.0)), 0.0, ITEM_PEDESTAL_Z)
+	if bool(m.get("has_item", false)):
+		return ITEM_PEDESTAL_Z + (ITEM_PEDESTAL_Z - z)
+	return z
+
+
 func _check_end() -> void:
 	if _time_left <= 0.0:
 		_finish_round()
@@ -2387,7 +2627,7 @@ func _rankings() -> Array:
 			return float(ma["finish_time"]) < float(mb["finish_time"])
 		if bool(ma["alive"]) != bool(mb["alive"]):
 			return bool(ma["alive"])
-		return float(ma["z"]) > float(mb["z"])
+		return _progress_score(ma) > _progress_score(mb)
 	)
 	var out: Array = []
 	var n: int = pids.size()
@@ -2403,7 +2643,7 @@ func _rankings() -> Array:
 				and bool(ma["alive"]) == bool(mb["alive"])
 				and (
 					(bool(ma["escaped"]) and absf(float(ma["finish_time"]) - float(mb["finish_time"])) < 0.05)
-					or (not bool(ma["escaped"]) and absf(float(ma["z"]) - float(mb["z"])) < 0.05)
+					or (not bool(ma["escaped"]) and absf(_progress_score(ma) - _progress_score(mb)) < 0.05)
 				)
 			)
 			if not same_tie:

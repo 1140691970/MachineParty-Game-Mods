@@ -663,68 +663,80 @@ fn expected_stamp() -> String {
     format!("{LOADER_VERSION}:{}", &boot_hash[..16])
 }
 
+fn collect_dynamic_sidecar_paths(pck_dir: &Path) -> Vec<(PathBuf, String)> {
+    let mut out = Vec::new();
+    let mut known_lower: std::collections::BTreeSet<String> = KNOWN_EXTERNAL_SIDECARS
+        .iter()
+        .map(|(f, _)| f.to_ascii_lowercase())
+        .collect();
+    known_lower.insert("machine party.pck".to_string());
+    known_lower.insert(LOADER_SIDECAR.to_ascii_lowercase());
+
+    let Ok(entries) = fs::read_dir(pck_dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().to_string();
+        let lower = name.to_ascii_lowercase();
+        if known_lower.contains(&lower) {
+            continue;
+        }
+        if lower.ends_with(".pck")
+            || lower.ends_with(".pck.bak")
+            || lower.ends_with(".restore.dat")
+            || lower.ends_with(".modloader.json")
+        {
+            out.push((path, format!("External Mod File ({name})")));
+        }
+    }
+    out.sort_by(|a, b| a.1.cmp(&b.1));
+    out
+}
+
 fn scan_external_sidecars(pck_dir: &Path) -> Vec<String> {
-    KNOWN_EXTERNAL_SIDECARS
+    let mut out: Vec<String> = KNOWN_EXTERNAL_SIDECARS
         .iter()
         .filter(|(filename, _)| pck_dir.join(filename).is_file())
         .map(|(filename, label)| format!("{label} ({filename})"))
-        .collect()
+        .collect();
+    for (_, label) in collect_dynamic_sidecar_paths(pck_dir) {
+        out.push(label);
+    }
+    out
 }
 
 pub fn remove_external_sidecars(pck_dir: &Path) -> Result<Vec<String>, String> {
+    remove_external_sidecars_safe(pck_dir, false)
+}
+
+pub fn remove_external_sidecars_safe(
+    pck_dir: &Path,
+    preserve_overtime_restore: bool,
+) -> Result<Vec<String>, String> {
     let mut removed = Vec::new();
     for (filename, label) in KNOWN_EXTERNAL_SIDECARS {
+        if preserve_overtime_restore
+            && (*filename == "overtime_restore.dat" || *filename == "mp8_restore.dat")
+        {
+            continue;
+        }
         let path = pck_dir.join(filename);
         if path.is_file() {
             fs::remove_file(&path).map_err(|_| "fileWriteError".to_string())?;
             removed.push(format!("{label} ({filename})"));
         }
     }
-    Ok(removed)
-}
-
-pub fn is_clean_vanilla_pck_file(pck_path: &Path) -> bool {
-    let Ok(pck) = PckArchive::open(pck_path) else {
-        return false;
-    };
-    let Some(entries) = pck
-        .read_file(PROJECT_BINARY_RES)
-        .ok()
-        .flatten()
-        .and_then(|pb| ecfg_parse(&pb).ok())
-    else {
-        return false;
-    };
-    let has_autoload_modloader = entries.iter().any(|(k, _)| k == AUTOLOAD_KEY);
-    let has_stamp = pck.read_file(STAMP_RES).ok().flatten().is_some();
-    let has_overtime_marker = [NETWORK_MANAGER_RES, NETWORK_MANAGER_GDC_RES]
-        .iter()
-        .any(|res| {
-            pck.read_file(res).ok().flatten().is_some_and(|bytes| {
-                bytes
-                    .windows(OVERTIME_MARKER.len())
-                    .any(|window| window == OVERTIME_MARKER)
-            })
-        });
-    !has_autoload_modloader && !has_stamp && !has_overtime_marker
-}
-
-pub fn restore_pck_from_clean_backup(pck_dir: &Path, backup_pck: &Path) -> Result<bool, String> {
-    if !backup_pck.is_file() || !is_clean_vanilla_pck_file(backup_pck) {
-        return Ok(false);
+    for (path, label) in collect_dynamic_sidecar_paths(pck_dir) {
+        if path.is_file() {
+            fs::remove_file(&path).map_err(|_| "fileWriteError".to_string())?;
+            removed.push(label);
+        }
     }
-    let pck_path = pck_dir.join("Machine Party.pck");
-    let candidate = tempfile::NamedTempFile::new_in(pck_dir)
-        .map_err(|_| "fileWriteError".to_string())?
-        .into_temp_path();
-    let fp = copy_and_hash(backup_pck, &candidate)?;
-    invalidate_fingerprint(&pck_path);
-    candidate
-        .persist(&pck_path)
-        .map_err(|_| "fileWriteError".to_string())?;
-    let _ = fs::remove_file(sidecar_path(pck_dir));
-    cache_fingerprint(&pck_path, &fp);
-    Ok(true)
+    Ok(removed)
 }
 
 pub fn inspect_pck(pck_dir: &Path) -> PckInspection {
@@ -800,7 +812,6 @@ pub fn inspect_pck(pck_dir: &Path) -> PckInspection {
         Ok(Some(state)) => {
             let live_size = fs::metadata(&pck_path).map(|m| m.len()).unwrap_or(0);
             if live_size == state.patched_size
-                && !has_overtime_marker
                 && has_autoload_modloader
                 && stamp_matches_mpgm
                 && file_fingerprint_cached(&pck_path).is_ok_and(|fp| {
@@ -808,9 +819,11 @@ pub fn inspect_pck(pck_dir: &Path) -> PckInspection {
                         && fp.sha256.eq_ignore_ascii_case(&state.patched_sha256)
                 })
             {
+                let mut findings = pck_findings;
+                findings.extend(sidecar_findings);
                 return PckInspection {
                     integrity: PckIntegrity::MpgmInstalled,
-                    findings: sidecar_findings,
+                    findings,
                     pck_is_clean_vanilla: false,
                     error_key: None,
                 };
@@ -918,13 +931,10 @@ pub fn ensure_loader_installed(
     }
 
     let precheck = inspect_pck(pck_dir);
-    if matches!(
-        precheck.integrity,
-        PckIntegrity::OtherModDetected | PckIntegrity::MismatchOrModified
-    ) {
+    if precheck.integrity == PckIntegrity::MismatchOrModified {
         return Err(precheck
             .error_key
-            .unwrap_or_else(|| "otherModsDetected".to_string()));
+            .unwrap_or_else(|| "gameUpdatedOrModified".to_string()));
     }
 
     let vanilla = current;
@@ -1189,7 +1199,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_detects_overtime_pck_and_blocks_install() {
+    fn inspect_detects_overtime_pck_and_coexists_on_install() {
         let dir = tempfile::tempdir().unwrap();
         let pck = write_vanilla_pck(dir.path());
         let backup = dir.path().join("backup.pck");
@@ -1200,6 +1210,7 @@ mod tests {
             b"extends Node\nconst MP8_VERSION_TAG := \"overtime-1.7\"\n".to_vec(),
         );
         archive.append_patch_v3().unwrap();
+        let pre_install = file_fingerprint(&pck).unwrap();
 
         let inspection = inspect_pck(dir.path());
         assert_eq!(inspection.integrity, PckIntegrity::OtherModDetected);
@@ -1212,12 +1223,18 @@ mod tests {
                 .any(|f| f == "MachineParty-Overtime (PCK)")
         );
 
-        let err = ensure_loader_installed(dir.path(), &backup).unwrap_err();
-        assert_eq!(err, "otherModsDetected");
+        let state = ensure_loader_installed(dir.path(), &backup).unwrap();
+        assert_eq!(state.vanilla_sha256, pre_install.sha256);
+        assert_eq!(
+            inspect_pck(dir.path()).integrity,
+            PckIntegrity::MpgmInstalled
+        );
+        let restored = restore_managed_loader(dir.path(), &backup).unwrap();
+        assert_eq!(restored, pre_install);
     }
 
     #[test]
-    fn inspect_detects_foreign_modloader_and_blocks_install() {
+    fn inspect_detects_foreign_modloader_and_coexists_on_install() {
         let dir = tempfile::tempdir().unwrap();
         let pck = write_vanilla_pck(dir.path());
         let backup = dir.path().join("backup.pck");
@@ -1234,6 +1251,7 @@ mod tests {
         );
         archive.put(PROJECT_BINARY_RES, ecfg_build(&entries));
         archive.append_patch_v3().unwrap();
+        let pre_install = file_fingerprint(&pck).unwrap();
 
         let inspection = inspect_pck(dir.path());
         assert_eq!(inspection.integrity, PckIntegrity::OtherModDetected);
@@ -1249,8 +1267,13 @@ mod tests {
                 .any(|f| f == "External ModLoader (PCK)")
         );
 
-        let err = ensure_loader_installed(dir.path(), &backup).unwrap_err();
-        assert_eq!(err, "externalLoaderPresent");
+        ensure_loader_installed(dir.path(), &backup).unwrap();
+        assert_eq!(
+            inspect_pck(dir.path()).integrity,
+            PckIntegrity::MpgmInstalled
+        );
+        let restored = restore_managed_loader(dir.path(), &backup).unwrap();
+        assert_eq!(restored, pre_install);
     }
 
     #[test]
@@ -1346,7 +1369,7 @@ mod tests {
     }
 
     #[test]
-    fn inspect_detects_overtime_gdc_in_pck() {
+    fn inspect_detects_overtime_gdc_in_pck_and_coexists() {
         let dir = tempfile::tempdir().unwrap();
         let pck = write_vanilla_pck(dir.path());
         let backup = dir.path().join("backup.pck");
@@ -1367,9 +1390,10 @@ mod tests {
                 .iter()
                 .any(|f| f == "MachineParty-Overtime (PCK)")
         );
+        ensure_loader_installed(dir.path(), &backup).unwrap();
         assert_eq!(
-            ensure_loader_installed(dir.path(), &backup).unwrap_err(),
-            "otherModsDetected"
+            inspect_pck(dir.path()).integrity,
+            PckIntegrity::MpgmInstalled
         );
     }
 }

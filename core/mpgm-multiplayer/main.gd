@@ -116,6 +116,9 @@ var _watch_accum: float = 0.0
 var _seats_synced_target: int = 0
 var _syncing_seats: bool = false
 var _last_connected_sig: String = ""
+var _active_minigame: Node = null
+var _minigame_load_started_msec: int = 0
+var _load_gate_accum: float = 0.0
 
 
 func _mod_init(loader) -> void:
@@ -153,8 +156,79 @@ func _install_ui_overrides(loader) -> void:
 func _mod_ready(_loader) -> void:
 	_apply_network_capacity()
 	var net = _network()
-	if net != null and net.has_signal("on_server_created") and not net.on_server_created.is_connected(_on_server_created):
-		net.on_server_created.connect(_on_server_created)
+	if net != null:
+		if net.has_signal("on_server_created") and not net.on_server_created.is_connected(_on_server_created):
+			net.on_server_created.connect(_on_server_created)
+		if net.has_signal("on_peer_disconnected") and not net.on_peer_disconnected.is_connected(_on_peer_disconnected):
+			net.on_peer_disconnected.connect(_on_peer_disconnected)
+
+
+func _on_peer_disconnected(network_id: int) -> void:
+	if not _is_connected_server():
+		return
+	if _active_minigame == null or not is_instance_valid(_active_minigame):
+		return
+	if bool(_active_minigame.get("is_all_player_loaded")):
+		return
+	if "players_loaded" in _active_minigame and _active_minigame.players_loaded is Array:
+		(_active_minigame.players_loaded as Array).erase(network_id)
+	_recheck_minigame_load_gate(_active_minigame, false)
+
+
+static func _is_bot_peer_id(nid: int) -> bool:
+	if nid >= 2147480000 or nid < 0:
+		return true
+	if Engine.has_meta(&"mpgm_bots"):
+		var bm = Engine.get_meta(&"mpgm_bots")
+		if bm is Dictionary:
+			var bots_dict = (bm as Dictionary).get("bots", null)
+			if bots_dict is Dictionary and (bots_dict as Dictionary).has(nid):
+				return true
+	return false
+
+
+func _recheck_minigame_load_gate(mg: Node, force_timeout: bool = false) -> void:
+	if not _is_connected_server():
+		return
+	if mg == null or not is_instance_valid(mg) or not mg.is_inside_tree():
+		return
+	if bool(mg.get("is_all_player_loaded")) or not mg.has_method("all_players_loaded"):
+		return
+	if not ("players_loaded" in mg) or not (mg.players_loaded is Array):
+		return
+	var pm = get_node_or_null("/root/PlayerManager")
+	if pm == null or not ("player_presences" in pm) or not (pm.player_presences is Dictionary):
+		return
+	var presences: Dictionary = pm.player_presences as Dictionary
+	var loaded: Array = mg.players_loaded as Array
+	var active_peers := {1: true}
+	if multiplayer != null and multiplayer.has_multiplayer_peer():
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
+	var missing_humans: int = 0
+	for raw_id in presences.keys():
+		var nid: int = int(raw_id)
+		var pres = presences[raw_id]
+		if pres != null and is_instance_valid(pres) and bool(pres.get("debug_player")):
+			continue
+		if _is_bot_peer_id(nid):
+			if not loaded.has(raw_id) and not loaded.has(nid):
+				loaded.append(raw_id)
+			continue
+		if not active_peers.has(nid):
+			continue
+		if not loaded.has(raw_id) and not loaded.has(nid):
+			missing_humans += 1
+	if missing_humans == 0 or (force_timeout and not loaded.is_empty()):
+		if force_timeout and missing_humans > 0:
+			for raw_id in presences.keys():
+				var nid2: int = int(raw_id)
+				var pres2 = presences[raw_id]
+				if pres2 != null and is_instance_valid(pres2) and bool(pres2.get("debug_player")):
+					continue
+				if not loaded.has(raw_id) and not loaded.has(nid2):
+					loaded.append(raw_id)
+		mg.call("all_players_loaded")
 
 
 func _on_server_created() -> void:
@@ -390,6 +464,19 @@ func _desired_visual_seats(requested_min: int = 0) -> int:
 
 
 func _process(delta: float) -> void:
+	if _active_minigame != null and is_instance_valid(_active_minigame) and _active_minigame.is_inside_tree():
+		if _net_perf != null and _net_perf.has_method("sample_fps_and_adapt"):
+			_net_perf.call("sample_fps_and_adapt", _active_minigame, delta)
+		if _is_connected_server() and not bool(_active_minigame.get("is_all_player_loaded")):
+			_load_gate_accum += delta
+			if _load_gate_accum >= 0.5:
+				_load_gate_accum = 0.0
+				var elapsed_ms: int = Time.get_ticks_msec() - _minigame_load_started_msec
+				_recheck_minigame_load_gate(_active_minigame, elapsed_ms >= 12000)
+	elif _active_minigame != null:
+		_active_minigame = null
+		_load_gate_accum = 0.0
+
 	if _lobby == null or not is_instance_valid(_lobby):
 		return
 	_watch_accum += delta
@@ -444,6 +531,9 @@ func _on_node_added(node: Node) -> void:
 		if node.has_meta(&"mpgm_minigame_hooked"):
 			return
 		node.set_meta(&"mpgm_minigame_hooked", true)
+		_active_minigame = node
+		_minigame_load_started_msec = Time.get_ticks_msec()
+		_load_gate_accum = 0.0
 		if _spawn_topup != null:
 			_spawn_topup.unlock_spawners_now(node)
 			_spawn_topup.ensure_minigame_spawns.call_deferred(node)
@@ -659,9 +749,11 @@ func _restore_vanilla_chairs() -> void:
 			(c as Node3D).visible = false
 
 
-func _disable_chair_physics(node: Node) -> void:
+func _disable_chair_physics(node: Node, disable_shadows: bool = false) -> void:
 	if node == null or not is_instance_valid(node):
 		return
+	if disable_shadows and node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if node is RigidBody3D:
 		var rb: RigidBody3D = node as RigidBody3D
 		rb.freeze_mode = RigidBody3D.FREEZE_MODE_KINEMATIC
@@ -675,7 +767,7 @@ func _disable_chair_physics(node: Node) -> void:
 		co.collision_layer = 0
 		co.collision_mask = 0
 	for ch in node.get_children():
-		_disable_chair_physics(ch)
+		_disable_chair_physics(ch, disable_shadows)
 
 
 func _is_upright_chair(node: Node3D) -> bool:
@@ -999,6 +1091,9 @@ func _sync_staggered_chairs(players_parent: Node, handler, slots: Array) -> void
 	var env: Node = _find_lobby_env(players_parent)
 	if env == null or _orig_chairs.is_empty():
 		return
+	var mp8_row := env.get_node_or_null("MP8ChairRow")
+	if mp8_row is Node3D:
+		(mp8_row as Node3D).visible = false
 	_resolve_seat_chairs(handler)
 	if _seat_chairs.is_empty():
 		return
@@ -1024,7 +1119,7 @@ func _sync_staggered_chairs(players_parent: Node, handler, slots: Array) -> void
 		if dup == null:
 			break
 		dup.name = "MpgmChairStagger_%d" % seat_i
-		_disable_chair_physics(dup)
+		_disable_chair_physics(dup, true)
 		env.add_child(dup)
 		_stagger_chairs.append(dup)
 
@@ -1151,13 +1246,22 @@ func _sync_lobby_3d_seats(refresh_list: bool = true, requested_visual: int = 0) 
 	_syncing_seats = true
 
 	if _base_positions.is_empty():
-		_base_seat_count = handler.players.size()
+		var base_list: Array = []
+		for p_node in handler.players:
+			if p_node is Node and is_instance_valid(p_node):
+				var pname := str((p_node as Node).name)
+				if pname.begins_with("MP8Slot") or pname.begins_with("MpgmSlot"):
+					continue
+			base_list.append(p_node)
+		if base_list.is_empty():
+			base_list = handler.players.duplicate()
+		_base_seat_count = base_list.size()
 		_base_positions.clear()
 		_base_rotations.clear()
 		_base_scales.clear()
 		_base_global_xforms.clear()
 		for i in range(_base_seat_count):
-			var bp = handler.players[i]
+			var bp = base_list[i]
 			if bp is Node3D:
 				var b3: Node3D = bp as Node3D
 				_base_positions.append(b3.position)
@@ -1302,10 +1406,12 @@ func _adjust_lobby_camera(players_parent: Node, total_seats: int) -> void:
 	var cam := players_parent.get_parent().get_node_or_null("Camera3D") as Camera3D
 	if cam == null:
 		return
-	if not _cam_saved:
-		_orig_cam_pos = cam.position
-		_orig_cam_fov = cam.fov
-		_cam_saved = true
+	if not cam.has_meta(&"_mpgm_orig_cam_pos"):
+		cam.set_meta(&"_mpgm_orig_cam_pos", cam.position)
+		cam.set_meta(&"_mpgm_orig_cam_fov", cam.fov)
+	_orig_cam_pos = cam.get_meta(&"_mpgm_orig_cam_pos") as Vector3
+	_orig_cam_fov = float(cam.get_meta(&"_mpgm_orig_cam_fov"))
+	_cam_saved = true
 	# Keep camera anchored at the comfortable 8P position so it never pulls behind walls.
 	cam.position = Vector3(_orig_cam_pos.x, _orig_cam_pos.y * 1.08, _orig_cam_pos.z * 1.22)
 	if total_seats <= 8:

@@ -34,7 +34,7 @@ test("catalog/games.json schema & required core modules", () => {
   assert.ok(coreIds.includes("mpm-core"));
   assert.ok(coreIds.includes("mpgm-multiplayer"));
   assert.ok(coreIds.includes("mpgm-bots"));
-  assert.ok(catalog.games.length >= 2, "Expected at least 2 starter template games");
+  assert.ok(catalog.games.length >= 1, "Expected at least 1 bundled game in catalog");
 });
 
 test("every mod has valid mod.json, entry script, and README.md", () => {

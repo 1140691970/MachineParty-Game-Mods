@@ -49,7 +49,7 @@
 | 文件路径 | 来源 | 权利归属与说明 |
 | --- | --- | --- |
 | `apps/desktop/ui/covers/bomb-cart.png`<br>`apps/desktop/ui/covers/bonus-standoff.png`<br>`apps/desktop/ui/covers/bubble-blitz.png`<br>`apps/desktop/ui/covers/core-heist.png`<br>`apps/desktop/ui/covers/roller-carnival.png`<br>`apps/desktop/ui/covers/spike-ring.png`<br>`apps/desktop/ui/covers/voltage-greed.png` | `JamesGZM/machine-party-mod-manager` | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》游戏内角色、材质与环境资产版权归原游戏开发者与发行商所有。 |
-| `apps/desktop/ui/covers/play-dead-gatling.png`<br>`apps/desktop/ui/covers/template-sprint.png`<br>`apps/desktop/ui/covers/template-arena.png` | 本仓库实机预览自截图 | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》官方人物模型等游戏资产版权归原游戏开发者与发行商所有。 |
+| `apps/desktop/ui/covers/play-dead-gatling.png` | 本仓库实机预览自截图 | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》官方人物模型等游戏资产版权归原游戏开发者与发行商所有。 |
 
 ---
 

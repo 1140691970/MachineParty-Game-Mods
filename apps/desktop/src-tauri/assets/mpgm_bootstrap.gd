@@ -11,9 +11,12 @@ const STATE_FILE := ".mpgm-state.json"
 const LOBBY_SCENE_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 const MAIN_MENU_SCRIPT := "res://scenes/main_menu/scripts/main_menu.gd"
 
-## Legacy mod IDs superseded by MPGM built-in modules to prevent double-override crashes.
+## Legacy or mutually-exclusive mod IDs superseded by MPGM built-in modules to prevent double-override crashes.
 const SUPERSEDED_BY := {
 	"lobby-bots": "mpgm-bots",
+	"overtime": "mpgm-multiplayer",
+	"machineparty-overtime": "mpgm-multiplayer",
+	"mp8": "mpgm-multiplayer",
 }
 
 const API_NAMES := [

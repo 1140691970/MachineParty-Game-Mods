@@ -14,6 +14,11 @@ const META_ORIG_PARTICLE_AMT := &"_mpgm_orig_particle_amount"
 
 static var _cached_count: int = 4
 static var _cached_at_msec: int = -10000
+static var _fps_accum_time: float = 0.0
+static var _fps_frames: int = 0
+static var _low_fps_streak: int = 0
+static var _adaptive_boost: int = 0
+static var _sampled_minigame_iid: int = 0
 
 
 static func live_player_count() -> int:
@@ -49,6 +54,10 @@ static func live_player_count() -> int:
 
 static func reset_cache() -> void:
 	_cached_at_msec = -10000
+	_fps_accum_time = 0.0
+	_fps_frames = 0
+	_low_fps_streak = 0
+	_adaptive_boost = 0
 
 
 static func tier_for_count(count: int) -> int:
@@ -59,19 +68,29 @@ static func tier_for_count(count: int) -> int:
 	return 2
 
 
+static func effective_tier(count: int = -1) -> int:
+	var c: int = count if count > 0 else live_player_count()
+	var base: int = tier_for_count(c)
+	if base <= 0:
+		return 0
+	return mini(3, base + _adaptive_boost)
+
+
 static func get_snapshot_interval(base_interval: float = 0.05) -> float:
-	var tier: int = tier_for_count(live_player_count())
+	var tier: int = effective_tier()
 	match tier:
 		0:
 			return base_interval
 		1:
 			return maxf(base_interval, 0.045)
-		_:
+		2:
 			return maxf(base_interval, 0.066)
+		_:
+			return maxf(base_interval, 0.075)
 
 
 static func get_input_interval(base_interval: float = 0.033) -> float:
-	var tier: int = tier_for_count(live_player_count())
+	var tier: int = effective_tier()
 	match tier:
 		0:
 			return base_interval
@@ -82,14 +101,16 @@ static func get_input_interval(base_interval: float = 0.033) -> float:
 
 
 static func get_bot_sync_interval(base_interval: float = 0.066) -> float:
-	var tier: int = tier_for_count(live_player_count())
+	var tier: int = effective_tier()
 	match tier:
 		0:
 			return base_interval
 		1:
 			return maxf(base_interval, 0.080)
-		_:
+		2:
 			return maxf(base_interval, 0.095)
+		_:
+			return maxf(base_interval, 0.110)
 
 
 static func _is_player_synchronizer(sync: MultiplayerSynchronizer) -> bool:
@@ -110,7 +131,7 @@ static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int =
 	if sync == null or not is_instance_valid(sync):
 		return
 	var count: int = player_count if player_count > 0 else live_player_count()
-	var tier: int = tier_for_count(count)
+	var tier: int = effective_tier(count)
 
 	if not sync.has_meta(META_ORIG_INTERVAL):
 		sync.set_meta(META_ORIG_INTERVAL, float(sync.replication_interval))
@@ -162,15 +183,48 @@ static func tune_particles(gp: GPUParticles3D, tier: int) -> void:
 	if tier <= 1 or orig_amt <= 12:
 		gp.amount = orig_amt
 		return
-	gp.amount = maxi(8, int(round(float(orig_amt) * 0.65)))
+	var ratio: float = 0.50 if tier >= 3 else 0.65
+	var min_amt: int = 6 if tier >= 3 else 8
+	gp.amount = maxi(min_amt, int(round(float(orig_amt) * ratio)))
+
+
+static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
+	if minigame_root == null or not is_instance_valid(minigame_root):
+		return
+	var iid: int = minigame_root.get_instance_id()
+	if iid != _sampled_minigame_iid:
+		_sampled_minigame_iid = iid
+		reset_cache()
+	if _adaptive_boost >= 1:
+		return
+	_fps_accum_time += delta
+	_fps_frames += 1
+	if _fps_accum_time < 1.0:
+		return
+	var avg_fps: float = float(_fps_frames) / maxf(_fps_accum_time, 0.001)
+	_fps_accum_time = 0.0
+	_fps_frames = 0
+	var count: int = live_player_count()
+	if count >= 5 and avg_fps < 40.0:
+		_low_fps_streak += 1
+		if _low_fps_streak >= 2:
+			_adaptive_boost = 1
+			_apply_subtree_tuning(minigame_root, count, effective_tier(count))
+	else:
+		_low_fps_streak = 0
 
 
 static func tune_minigame_subtree(root: Node) -> void:
 	if root == null or not is_instance_valid(root):
 		return
 	reset_cache()
+	_sampled_minigame_iid = root.get_instance_id()
 	var count: int = live_player_count()
-	var tier: int = tier_for_count(count)
+	var tier: int = effective_tier(count)
+	_apply_subtree_tuning(root, count, tier)
+
+
+static func _apply_subtree_tuning(root: Node, count: int, tier: int) -> void:
 	var max_shadow_lights: int = 999 if tier <= 1 else (3 if tier == 2 else 2)
 	var shadow_lights_seen: int = 0
 
