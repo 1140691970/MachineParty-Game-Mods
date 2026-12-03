@@ -19,10 +19,32 @@ var _mpgm_hidden_others: Array[Node3D] = []
 var _mpgm_local_hidden_mask: int = 0
 var _mpgm_lights_saved: bool = false
 var _mpgm_light_orig: Dictionary = {}
+var _mpgm_spectate_pos_saved: bool = false
+var _mpgm_spectate_pos: Vector3 = Vector3.ZERO
 
 
 func _ready() -> void:
 	super()
+	if spectate_camera != null and is_instance_valid(spectate_camera):
+		spectate_camera.top_level = true
+
+
+func _mpgm_restore_spectate_camera() -> void:
+	if spectate_camera != null and is_instance_valid(spectate_camera):
+		spectate_camera.top_level = true
+		if _mpgm_spectate_pos_saved:
+			spectate_camera.global_position = _mpgm_spectate_pos
+			spectate_camera.global_rotation = Vector3.ZERO
+
+
+@rpc("any_peer", "call_local", "reliable")
+func set_spectate_position_rpc(_position: Vector3):
+	_mpgm_spectate_pos = _position
+	_mpgm_spectate_pos_saved = true
+	if spectate_camera != null and is_instance_valid(spectate_camera):
+		spectate_camera.top_level = true
+	super(_position)
+	_mpgm_restore_spectate_camera()
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -30,6 +52,8 @@ func set_spectator_rpc():
 	if not _mpgm_is_local_view():
 		spectating = true
 		return
+	_mpgm_hide_others(false)
+	_mpgm_restore_spectate_camera()
 	super()
 
 
@@ -88,6 +112,7 @@ func zz_mpgm_set_radial_offset_rpc(delta_r: float) -> void:
 		global_position += global_transform.basis * Vector3(0.0, 0.0, -diff)
 	if _mpgm_delta_r > 0.001:
 		_mpgm_adjust_player_lights(_mpgm_delta_r)
+	_mpgm_restore_spectate_camera()
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -98,6 +123,7 @@ func teleport_rpc(_position: Vector3, _rotation: Vector3):
 		scale = Vector3.ONE
 		global_position += global_transform.basis * Vector3(0.0, 0.0, -_mpgm_delta_r)
 		_mpgm_adjust_player_lights(_mpgm_delta_r)
+	_mpgm_restore_spectate_camera()
 
 
 func _mpgm_adjust_player_lights(delta_r: float) -> void:

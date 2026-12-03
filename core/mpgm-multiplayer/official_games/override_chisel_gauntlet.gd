@@ -333,11 +333,12 @@ func _setup_seats_9_16(want: int) -> void:
 	# Widen existing light range to reach the expanded ring without altering colors, energies, or WorldEnvironment.
 	_expand_lighting(r_n, _mpgm_scale_xz)
 
-	# Scale spectate camera distance cleanly to match expanded ring.
+	# Scale spectate camera distance cleanly to match expanded ring without clipping walls.
 	var spectate_cam := get_node_or_null("DeadLobby/SubViewport/CameraPivot/Camera3D") as Node3D
 	if spectate_cam != null:
-		spectate_cam.position.x *= _mpgm_scale_xz
-		spectate_cam.position.z *= _mpgm_scale_xz
+		var cam_scale: float = minf(_mpgm_scale_xz, wall_scale_xz * 0.85)
+		spectate_cam.position.x *= cam_scale
+		spectate_cam.position.z *= cam_scale
 
 
 func _expand_lighting(r_n: float, scale_xz: float) -> void:
