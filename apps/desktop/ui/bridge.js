@@ -119,3 +119,13 @@ export async function openExternalUrl(url) {
   window.open(url, "_blank", "noopener,noreferrer");
   return null;
 }
+
+export async function onInstallProgress(handler) {
+  const listen = window.__TAURI__?.event?.listen;
+  if (typeof listen !== "function") {
+    return () => {};
+  }
+  return listen("install-progress", (event) => {
+    if (event?.payload) handler(event.payload);
+  });
+}

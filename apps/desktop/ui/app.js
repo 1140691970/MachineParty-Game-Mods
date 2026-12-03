@@ -13,7 +13,29 @@ const state = {
   category: "all",
   showCovers: localStorage.getItem("mpgm-show-covers") !== "0",
   busy: false,
+  progressText: "",
 };
+
+function formatProgressText(payload) {
+  const m = t();
+  const pct = Math.max(0, Math.min(100, Number(payload?.percent ?? 0)));
+  switch (payload?.stage) {
+    case "checking":
+      return m.progressChecking;
+    case "backup":
+      return m.progressBackup(pct);
+    case "patching":
+      return m.progressPatching;
+    case "verifying":
+      return m.progressVerifying(pct);
+    case "syncingMods":
+      return m.progressSyncingMods(pct);
+    case "finishing":
+      return m.progressFinishing;
+    default:
+      return m.working;
+  }
+}
 
 const REPAIRABLE_ERRORS = new Set([
   "gameUpdatedOrModified",
@@ -135,7 +157,7 @@ function renderStatus() {
   $("btnAlertSteamRepair").disabled = repairDisabled;
   $("btnAlertRecheck").disabled = state.busy;
   $("btnInstallText").textContent = state.busy
-    ? m.working
+    ? state.progressText || m.working
     : s?.installed
       ? m.reinstallBtn
       : m.installBtn;
@@ -528,6 +550,7 @@ async function boot() {
     if (!state.gameRoot) return;
     clearBanner();
     state.busy = true;
+    state.progressText = t().progressChecking;
     renderStatus();
     try {
       state.status = await bridge.installGameSuite(
@@ -547,6 +570,7 @@ async function boot() {
       showBanner("error", translateError(e));
     } finally {
       state.busy = false;
+      state.progressText = "";
       renderCoreModules();
       renderGames();
       renderStatus();
@@ -613,6 +637,15 @@ async function boot() {
     state.showCovers = !state.showCovers;
     localStorage.setItem("mpgm-show-covers", state.showCovers ? "1" : "0");
     syncCoverToggleUi();
+  });
+
+  await bridge.onInstallProgress((payload) => {
+    if (!state.busy) return;
+    state.progressText = formatProgressText(payload);
+    const installBtnText = $("btnInstallText");
+    if (installBtnText) {
+      installBtnText.textContent = state.progressText;
+    }
   });
 
   if (state.gameRoot) {

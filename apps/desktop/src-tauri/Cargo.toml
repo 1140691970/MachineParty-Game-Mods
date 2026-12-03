@@ -23,3 +23,6 @@ zip = { version = "2", default-features = false, features = ["deflate"] }
 [target.'cfg(windows)'.dependencies]
 sysinfo = { version = "0.37", default-features = false, features = ["system"] }
 windows-sys = { version = "0.61", features = ["Win32_System_Threading", "Win32_UI_WindowsAndMessaging"] }
+
+[profile.dev.package.sha2]
+opt-level = 3

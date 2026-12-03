@@ -1,6 +1,13 @@
 use crate::{game, suite};
+use serde::Serialize;
 use std::{fs, path::PathBuf};
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
+
+#[derive(Serialize, Clone)]
+struct InstallProgressPayload {
+    stage: String,
+    percent: u8,
+}
 
 fn config_dir(app: &AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -62,13 +69,23 @@ pub async fn install_game_suite(
 ) -> Result<suite::SuiteStatus, String> {
     let payload_root = suite::resolve_payload_root().ok_or_else(|| "payloadMissing".to_string())?;
     let backups = backup_dir(&app)?;
+    let app_for_emit = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        suite::install_suite(
+        suite::install_suite_with_progress(
             &PathBuf::from(game_root),
             &payload_root,
             &backups,
             max_players,
             &disabled_ids,
+            &|stage, percent| {
+                let _ = app_for_emit.emit(
+                    "install-progress",
+                    InstallProgressPayload {
+                        stage: stage.to_string(),
+                        percent,
+                    },
+                );
+            },
         )
     })
     .await

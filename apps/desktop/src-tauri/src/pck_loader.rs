@@ -122,6 +122,13 @@ pub fn invalidate_fingerprint(path: &Path) {
 }
 
 pub fn file_fingerprint(path: &Path) -> Result<FileFingerprint, String> {
+    file_fingerprint_with_progress(path, &|_| {})
+}
+
+pub fn file_fingerprint_with_progress(
+    path: &Path,
+    on_progress: &dyn Fn(u8),
+) -> Result<FileFingerprint, String> {
     let mut file = File::open(path).map_err(|_| "fileReadError".to_string())?;
     let size = file
         .metadata()
@@ -129,6 +136,8 @@ pub fn file_fingerprint(path: &Path) -> Result<FileFingerprint, String> {
         .len();
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; IO_BUF_SIZE];
+    let mut processed: u64 = 0;
+    let mut next_report: u64 = 16 * 1024 * 1024;
     loop {
         let n = file
             .read(&mut buf)
@@ -137,7 +146,14 @@ pub fn file_fingerprint(path: &Path) -> Result<FileFingerprint, String> {
             break;
         }
         hasher.update(&buf[..n]);
+        processed += n as u64;
+        if size > 0 && processed >= next_report {
+            let pct = ((processed.saturating_mul(100)) / size).min(100) as u8;
+            on_progress(pct);
+            next_report = processed.saturating_add(16 * 1024 * 1024);
+        }
     }
+    on_progress(100);
     let fp = FileFingerprint {
         size,
         sha256: hex::encode(hasher.finalize()),
@@ -162,11 +178,24 @@ pub fn file_fingerprint_cached(path: &Path) -> Result<FileFingerprint, String> {
 }
 
 pub fn copy_and_hash(src: &Path, dst: &Path) -> Result<FileFingerprint, String> {
+    copy_and_hash_with_progress(src, dst, &|_| {})
+}
+
+pub fn copy_and_hash_with_progress(
+    src: &Path,
+    dst: &Path,
+    on_progress: &dyn Fn(u8),
+) -> Result<FileFingerprint, String> {
     let mut reader = File::open(src).map_err(|_| "fileReadError".to_string())?;
+    let total_size = reader
+        .metadata()
+        .map_err(|_| "fileReadError".to_string())?
+        .len();
     let mut writer = File::create(dst).map_err(|_| "fileWriteError".to_string())?;
     let mut hasher = Sha256::new();
     let mut buf = vec![0u8; IO_BUF_SIZE];
     let mut total: u64 = 0;
+    let mut next_report: u64 = 16 * 1024 * 1024;
     loop {
         let n = reader
             .read(&mut buf)
@@ -179,8 +208,14 @@ pub fn copy_and_hash(src: &Path, dst: &Path) -> Result<FileFingerprint, String> 
             .write_all(&buf[..n])
             .map_err(|_| "fileWriteError".to_string())?;
         total += n as u64;
+        if total_size > 0 && total >= next_report {
+            let pct = ((total.saturating_mul(100)) / total_size).min(100) as u8;
+            on_progress(pct);
+            next_report = total.saturating_add(16 * 1024 * 1024);
+        }
     }
     writer.flush().map_err(|_| "fileWriteError".to_string())?;
+    on_progress(100);
     let fp = FileFingerprint {
         size: total,
         sha256: hex::encode(hasher.finalize()),
@@ -189,23 +224,23 @@ pub fn copy_and_hash(src: &Path, dst: &Path) -> Result<FileFingerprint, String> 
     Ok(fp)
 }
 
-fn copy_buffered(src: &Path, dst: &Path) -> Result<(), String> {
-    let mut reader = File::open(src).map_err(|_| "fileReadError".to_string())?;
-    let mut writer = File::create(dst).map_err(|_| "fileWriteError".to_string())?;
-    let mut buf = vec![0u8; IO_BUF_SIZE];
-    loop {
-        let n = reader
-            .read(&mut buf)
-            .map_err(|_| "fileReadError".to_string())?;
-        if n == 0 {
-            break;
+pub fn cleanup_orphan_temp_files(pck_dir: &Path) {
+    let Ok(entries) = fs::read_dir(pck_dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() {
+            continue;
         }
-        writer
-            .write_all(&buf[..n])
-            .map_err(|_| "fileWriteError".to_string())?;
+        let name = entry.file_name().to_string_lossy().to_string();
+        if let Some(suffix) = name.strip_prefix(".tmp")
+            && suffix.len() >= 3
+            && suffix.bytes().all(|b| b.is_ascii_alphanumeric())
+        {
+            let _ = fs::remove_file(path);
+        }
     }
-    writer.flush().map_err(|_| "fileWriteError".to_string())?;
-    Ok(())
 }
 
 pub fn md5_digest(input: &[u8]) -> [u8; 16] {
@@ -779,8 +814,6 @@ pub fn inspect_pck(pck_dir: &Path) -> PckInspection {
     let has_autoload_modloader = entries.iter().any(|(k, _)| k == AUTOLOAD_KEY);
     let stamp_bytes = pck.read_file(STAMP_RES).ok().flatten();
     let has_stamp = stamp_bytes.is_some();
-    let expected = expected_stamp();
-    let stamp_matches_mpgm = stamp_bytes.as_deref() == Some(expected.as_bytes());
     let has_overtime_marker = [NETWORK_MANAGER_RES, NETWORK_MANAGER_GDC_RES]
         .iter()
         .any(|res| {
@@ -813,7 +846,6 @@ pub fn inspect_pck(pck_dir: &Path) -> PckInspection {
             let live_size = fs::metadata(&pck_path).map(|m| m.len()).unwrap_or(0);
             if live_size == state.patched_size
                 && has_autoload_modloader
-                && stamp_matches_mpgm
                 && file_fingerprint_cached(&pck_path).is_ok_and(|fp| {
                     fp.size == state.patched_size
                         && fp.sha256.eq_ignore_ascii_case(&state.patched_sha256)
@@ -901,23 +933,43 @@ pub fn read_managed_marker(pck_dir: &Path) -> Result<Option<ManagedLoaderState>,
     Ok(Some(state))
 }
 
+#[cfg(test)]
 pub fn ensure_loader_installed(
     pck_dir: &Path,
     backup_pck: &Path,
 ) -> Result<ManagedLoaderState, String> {
+    ensure_loader_installed_with_progress(pck_dir, backup_pck, &|_, _| {})
+}
+
+pub fn ensure_loader_installed_with_progress(
+    pck_dir: &Path,
+    backup_pck: &Path,
+    on_progress: &dyn Fn(&str, u8),
+) -> Result<ManagedLoaderState, String> {
+    cleanup_orphan_temp_files(pck_dir);
     let pck_path = pck_dir.join("Machine Party.pck");
-    let mut current = file_fingerprint_cached(&pck_path)?;
+    let expected = expected_stamp();
+    let live_size = fs::metadata(&pck_path)
+        .map_err(|_| "fileReadError".to_string())?
+        .len();
 
     if let Some(existing) = read_managed_marker(pck_dir)? {
+        let current = file_fingerprint_cached(&pck_path)?;
         if current.size == existing.patched_size
             && current
                 .sha256
                 .eq_ignore_ascii_case(&existing.patched_sha256)
-            && existing.loader_version == LOADER_VERSION
         {
-            return Ok(existing);
-        }
-        if (current.size == existing.vanilla_size
+            let stamp_ok = PckArchive::open(&pck_path)
+                .ok()
+                .and_then(|arc| arc.read_file(STAMP_RES).ok().flatten())
+                .is_some_and(|b| b == expected.as_bytes());
+            if existing.loader_version == LOADER_VERSION && stamp_ok {
+                return Ok(existing);
+            }
+            // Loader version or bootstrap stamp changed: cleanly restore vanilla before re-patching.
+            let _ = restore_managed_loader(pck_dir, backup_pck)?;
+        } else if (current.size == existing.vanilla_size
             && current
                 .sha256
                 .eq_ignore_ascii_case(&existing.vanilla_sha256))
@@ -925,8 +977,7 @@ pub fn ensure_loader_installed(
         {
             let _ = fs::remove_file(sidecar_path(pck_dir));
         } else {
-            // Restore cleanly before re-patching if loader version changed.
-            current = restore_managed_loader(pck_dir, backup_pck)?;
+            return Err("gameUpdatedOrModified".into());
         }
     }
 
@@ -937,26 +988,41 @@ pub fn ensure_loader_installed(
             .unwrap_or_else(|| "gameUpdatedOrModified".to_string()));
     }
 
-    let vanilla = current;
     if let Some(parent) = backup_pck.parent() {
         fs::create_dir_all(parent).map_err(|_| "fileWriteError".to_string())?;
     }
-    let backup_matches = backup_pck.is_file()
-        && fs::metadata(backup_pck).is_ok_and(|m| m.len() == vanilla.size)
-        && file_fingerprint_cached(backup_pck).is_ok_and(|fp| fp == vanilla);
-    if !backup_matches {
-        let copied_fp = copy_and_hash(&pck_path, backup_pck)?;
-        if copied_fp != vanilla {
-            return Err("fileWriteError".into());
+
+    // Back up Machine Party.pck and compute its SHA-256 in a single pass when backup is absent or stale.
+    let backup_size = fs::metadata(backup_pck).ok().map(|m| m.len());
+    let vanilla = if backup_size == Some(live_size) {
+        let pck_fp = file_fingerprint_with_progress(&pck_path, &|pct| {
+            on_progress("backup", 10 + (pct / 5));
+        })?;
+        let bak_fp = file_fingerprint_with_progress(backup_pck, &|pct| {
+            on_progress("backup", 30 + (pct / 4));
+        })?;
+        if bak_fp == pck_fp {
+            pck_fp
+        } else {
+            let copied_fp = copy_and_hash_with_progress(&pck_path, backup_pck, &|pct| {
+                on_progress("backup", 10 + ((pct as u16 * 45) / 100) as u8);
+            })?;
+            if copied_fp != pck_fp {
+                return Err("fileWriteError".into());
+            }
+            cache_fingerprint(&pck_path, &copied_fp);
+            copied_fp
         }
-    }
+    } else {
+        let copied_fp = copy_and_hash_with_progress(&pck_path, backup_pck, &|pct| {
+            on_progress("backup", 10 + ((pct as u16 * 45) / 100) as u8);
+        })?;
+        cache_fingerprint(&pck_path, &copied_fp);
+        copied_fp
+    };
 
-    let candidate = tempfile::NamedTempFile::new_in(pck_dir)
-        .map_err(|_| "fileWriteError".to_string())?
-        .into_temp_path();
-    copy_buffered(&pck_path, &candidate)?;
-
-    let mut pck = PckArchive::open(&candidate)?;
+    on_progress("patching", 60);
+    let mut pck = PckArchive::open(&pck_path)?;
     let Some(pb) = pck.read_file(PROJECT_BINARY_RES)? else {
         return Err("gameUpdatedOrModified".into());
     };
@@ -972,17 +1038,30 @@ pub fn ensure_loader_installed(
     let dir_field = pck.dir_field;
     let dir_field_base = pck.dir_field_base;
 
-    let stamp = expected_stamp();
     pck.put(PROJECT_BINARY_RES, ecfg_build(&new_entries));
     pck.put(BOOTSTRAP_RES, BOOTSTRAP_SRC.as_bytes().to_vec());
-    pck.put(STAMP_RES, stamp.into_bytes());
-    pck.append_patch_v3()?;
+    pck.put(STAMP_RES, expected.into_bytes());
 
-    let verify = PckArchive::open(&candidate)?;
-    if verify.read_file(BOOTSTRAP_RES)? != Some(BOOTSTRAP_SRC.as_bytes().to_vec()) {
+    if let Err(err) = pck.append_patch_v3() {
+        let _ = copy_and_hash(backup_pck, &pck_path);
+        invalidate_fingerprint(&pck_path);
+        return Err(err);
+    }
+
+    let verify_ok = PckArchive::open(&pck_path)
+        .ok()
+        .and_then(|v| v.read_file(BOOTSTRAP_RES).ok().flatten())
+        .is_some_and(|b| b == BOOTSTRAP_SRC.as_bytes());
+    if !verify_ok {
+        let _ = copy_and_hash(backup_pck, &pck_path);
+        invalidate_fingerprint(&pck_path);
         return Err("installFailed".into());
     }
-    let patched = file_fingerprint(&candidate)?;
+
+    invalidate_fingerprint(&pck_path);
+    let patched = file_fingerprint_with_progress(&pck_path, &|pct| {
+        on_progress("verifying", 65 + ((pct as u16 * 17) / 100) as u8);
+    })?;
     let state = ManagedLoaderState {
         managed_by: MANAGED_BY.into(),
         loader_version: LOADER_VERSION.into(),
@@ -996,10 +1075,6 @@ pub fn ensure_loader_installed(
     };
     let state_bytes = serde_json::to_vec_pretty(&state).map_err(|_| "fileWriteError")?;
     fs::write(sidecar_path(pck_dir), state_bytes).map_err(|_| "fileWriteError")?;
-    invalidate_fingerprint(&pck_path);
-    candidate
-        .persist(&pck_path)
-        .map_err(|_| "fileWriteError".to_string())?;
     cache_fingerprint(&pck_path, &patched);
     Ok(state)
 }
@@ -1395,5 +1470,49 @@ mod tests {
             inspect_pck(dir.path()).integrity,
             PckIntegrity::MpgmInstalled
         );
+    }
+
+    #[test]
+    fn cleans_orphan_temp_files_and_upgrades_changed_stamp_smoothly() {
+        let dir = tempfile::tempdir().unwrap();
+        let pck = write_vanilla_pck(dir.path());
+        let backup = dir.path().join("backup.pck");
+        let original = file_fingerprint(&pck).unwrap();
+
+        let orphan_tmp = dir.path().join(".tmpIOJSKs");
+        fs::write(&orphan_tmp, b"leftover").unwrap();
+        assert!(orphan_tmp.is_file());
+
+        ensure_loader_installed(dir.path(), &backup).unwrap();
+        assert!(!orphan_tmp.exists());
+
+        // Simulate an older MPGM bootstrap stamp inside the installed PCK and update sidecar hash.
+        let mut archive = PckArchive::open(&pck).unwrap();
+        archive.put(STAMP_RES, b"3:oldstamp00000000".to_vec());
+        archive.append_patch_v3().unwrap();
+        let old_patched = file_fingerprint(&pck).unwrap();
+        let mut state = read_managed_marker(dir.path()).unwrap().unwrap();
+        state.patched_size = old_patched.size;
+        state.patched_sha256 = old_patched.sha256;
+        fs::write(
+            sidecar_path(dir.path()),
+            serde_json::to_vec_pretty(&state).unwrap(),
+        )
+        .unwrap();
+
+        assert_eq!(
+            inspect_pck(dir.path()).integrity,
+            PckIntegrity::MpgmInstalled
+        );
+
+        ensure_loader_installed(dir.path(), &backup).unwrap();
+        let upgraded_archive = PckArchive::open(&pck).unwrap();
+        assert_eq!(
+            upgraded_archive.read_file(STAMP_RES).unwrap(),
+            Some(expected_stamp().into_bytes())
+        );
+
+        let restored = restore_managed_loader(dir.path(), &backup).unwrap();
+        assert_eq!(restored, original);
     }
 }

@@ -430,6 +430,7 @@ pub fn inspect_status(game_root: &Path) -> Result<SuiteStatus, String> {
     })
 }
 
+#[cfg(test)]
 pub fn install_suite(
     game_root: &Path,
     payload_root: &Path,
@@ -437,6 +438,25 @@ pub fn install_suite(
     max_players: u32,
     disabled_ids: &[String],
 ) -> Result<SuiteStatus, String> {
+    install_suite_with_progress(
+        game_root,
+        payload_root,
+        backup_dir,
+        max_players,
+        disabled_ids,
+        &|_, _| {},
+    )
+}
+
+pub fn install_suite_with_progress(
+    game_root: &Path,
+    payload_root: &Path,
+    backup_dir: &Path,
+    max_players: u32,
+    disabled_ids: &[String],
+    on_progress: &dyn Fn(&str, u8),
+) -> Result<SuiteStatus, String> {
+    on_progress("checking", 5);
     let pck_dir = game::resolve_pck_dir(game_root).ok_or_else(|| "invalidGame".to_string())?;
     if game::is_game_running(&pck_dir)? {
         return Err("gameRunning".into());
@@ -458,7 +478,7 @@ pub fn install_suite(
 
     let catalog = load_catalog()?;
     let backup_pck = backup_dir.join("Machine Party.pck.vanilla");
-    pck_loader::ensure_loader_installed(&pck_dir, &backup_pck)?;
+    pck_loader::ensure_loader_installed_with_progress(&pck_dir, &backup_pck, on_progress)?;
 
     let mods_dir = pck_dir.join("mods");
     fs::create_dir_all(&mods_dir).map_err(|_| "fileWriteError".to_string())?;
@@ -472,6 +492,8 @@ pub fn install_suite(
     }
     let existing_state = read_state(&mods_dir);
 
+    let total_mods = catalog.core_modules.len() + catalog.games.len();
+    let mut synced_mods = 0usize;
     let mut managed_mods = Vec::new();
     for core in &catalog.core_modules {
         let src = payload_root.join(&core.source_dir);
@@ -480,6 +502,10 @@ pub fn install_suite(
         }
         copy_mod_dir(&src, &mods_dir.join(&core.id))?;
         managed_mods.push(core.id.clone());
+        synced_mods += 1;
+        if let Some(step) = (synced_mods * 11).checked_div(total_mods) {
+            on_progress("syncingMods", 85 + step as u8);
+        }
     }
     for g in &catalog.games {
         let src = payload_root.join(&g.source_dir);
@@ -488,8 +514,13 @@ pub fn install_suite(
         }
         copy_mod_dir(&src, &mods_dir.join(&g.id))?;
         managed_mods.push(g.id.clone());
+        synced_mods += 1;
+        if let Some(step) = (synced_mods * 11).checked_div(total_mods) {
+            on_progress("syncingMods", 85 + step as u8);
+        }
     }
 
+    on_progress("finishing", 98);
     let clamped_players = max_players.clamp(8, 12);
     write_multiplayer_config(&mods_dir, clamped_players)?;
 
@@ -522,7 +553,9 @@ pub fn install_suite(
     fs::write(mods_dir.join(MANIFEST_FILE), manifest_bytes)
         .map_err(|_| "fileWriteError".to_string())?;
 
-    inspect_status(game_root)
+    let status = inspect_status(game_root)?;
+    on_progress("finishing", 100);
+    Ok(status)
 }
 
 pub fn restore_vanilla(game_root: &Path, backup_dir: &Path) -> Result<SuiteStatus, String> {
