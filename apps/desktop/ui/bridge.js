@@ -109,7 +109,7 @@ export async function removeExternalMod(gameRoot, modId) {
 
 export async function openAuthorUrl() {
   if (hasTauri()) return invoke("open_author_url");
-  window.open("https://github.com/1140691970", "_blank", "noopener,noreferrer");
+  window.open("https://github.com/1140691970/MachineParty-Game-Mods", "_blank", "noopener,noreferrer");
   return null;
 }
 
@@ -125,7 +125,11 @@ export async function onInstallProgress(handler) {
   if (typeof listen !== "function") {
     return () => {};
   }
-  return listen("install-progress", (event) => {
-    if (event?.payload) handler(event.payload);
-  });
+  try {
+    return await listen("install-progress", (event) => {
+      if (event?.payload) handler(event.payload);
+    });
+  } catch {
+    return () => {};
+  }
 }

@@ -24,10 +24,10 @@
             <a
               id="authorLink"
               class="footer-link"
-              href="https://github.com/1140691970"
+              href="https://github.com/1140691970/MachineParty-Game-Mods"
               target="_blank"
               rel="noopener noreferrer"
-            >https://github.com/1140691970</a>
+            >https://github.com/1140691970/MachineParty-Game-Mods</a>
           </span>
           <span class="topbar-version" id="suiteVersionLabel">v0.0.2</span>
         </div>
@@ -69,17 +69,17 @@
           </div>
 
           <div class="cta-group">
-            <button class="btn btn-primary btn-lg" id="btnInstall">
+            <button class="btn btn-primary btn-lg" id="btnInstall" disabled>
               <span id="btnInstallText">一键安装</span>
             </button>
-            <button class="btn btn-danger btn-lg" id="btnRestore">
+            <button class="btn btn-danger btn-lg" id="btnRestore" disabled>
               <span id="btnRestoreText">一键还原</span>
             </button>
-            <button class="btn btn-warning btn-lg" id="btnSteamRepair" type="button">
-              <span id="btnSteamRepairText">一键修复 (Steam)</span>
-            </button>
-            <button class="btn btn-launch btn-lg" id="btnLaunch">
+            <button class="btn btn-launch btn-lg" id="btnLaunch" disabled>
               <span id="btnLaunchText">一键启动</span>
+            </button>
+            <button class="btn btn-warning btn-lg" id="btnSteamRepair" type="button" disabled>
+              <span id="btnSteamRepairText">一键修复 (Steam)</span>
             </button>
           </div>
         </div>
@@ -122,7 +122,7 @@
           </div>
           <div class="library-controls">
             <button class="btn btn-ghost btn-sm" id="btnToggleCovers" type="button" aria-pressed="false">隐藏封面</button>
-            <button class="btn btn-ghost btn-sm" id="btnImportMod">+ 导入外部模组 (.zip)</button>
+            <button class="btn btn-ghost btn-sm" id="btnImportMod" disabled>+ 导入外部模组 (.zip)</button>
             <input
               type="search"
               id="gameSearch"

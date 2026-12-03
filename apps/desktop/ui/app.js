@@ -13,6 +13,7 @@ const state = {
   category: "all",
   showCovers: localStorage.getItem("mpgm-show-covers") !== "0",
   busy: false,
+  detecting: true,
   progressText: "",
 };
 
@@ -125,7 +126,10 @@ function renderStatus() {
   $("gamePathValue").textContent = state.gameRoot || m.noGameFound;
   $("capacityBadge").textContent = `${state.maxPlayers} ${m.playersUnit}`;
 
-  if (!s || !s.validGame) {
+  if (state.detecting) {
+    pill.className = "status-pill";
+    text.textContent = m.statusDetecting;
+  } else if (!s || !s.validGame) {
     pill.className = "status-pill warning";
     text.textContent = m.statusInvalid;
   } else if (s.gameRunning) {
@@ -145,17 +149,20 @@ function renderStatus() {
     text.textContent = m.statusReady;
   }
 
-  const canAct = Boolean(s?.validGame) && !s?.gameRunning && !state.busy;
-  const repairDisabled = state.busy || Boolean(s?.gameRunning);
+  const locked = state.busy || state.detecting;
+  const canAct = Boolean(s?.validGame) && !s?.gameRunning && !locked;
+  const repairDisabled = locked || Boolean(s?.gameRunning);
   $("btnInstall").disabled = !canAct;
   $("btnRestore").disabled = !canAct || !s?.loaderInstalled;
-  $("btnLaunch").disabled = !Boolean(s?.validGame) || state.busy;
+  $("btnLaunch").disabled = !Boolean(s?.validGame) || locked;
   $("btnImportMod").disabled = !canAct;
+  $("btnDetect").disabled = locked;
+  $("btnPickFolder").disabled = locked;
   $("btnSteamRepair").classList.remove("hidden");
   $("btnSteamRepair").disabled = repairDisabled;
   $("repairAlert").classList.toggle("hidden", !showRepair);
   $("btnAlertSteamRepair").disabled = repairDisabled;
-  $("btnAlertRecheck").disabled = state.busy;
+  $("btnAlertRecheck").disabled = locked;
   $("btnInstallText").textContent = state.busy
     ? state.progressText || m.working
     : s?.installed
@@ -437,15 +444,25 @@ async function refreshGameStatus() {
 async function autoDetectGame() {
   clearBanner();
   state.lastRepairError = null;
-  const detected = await bridge.detectGames();
-  if (detected.length > 0) {
-    state.gameRoot = detected[0];
-    localStorage.setItem("mpgm-game-root", state.gameRoot);
-  } else {
-    state.gameRoot = "";
-    localStorage.removeItem("mpgm-game-root");
+  state.detecting = true;
+  renderStatus();
+  try {
+    const detected = await bridge.detectGames();
+    if (detected.length > 0) {
+      state.gameRoot = detected[0];
+      localStorage.setItem("mpgm-game-root", state.gameRoot);
+    } else {
+      state.gameRoot = "";
+      localStorage.removeItem("mpgm-game-root");
+    }
+    state.detecting = false;
+    await refreshGameStatus();
+  } catch (e) {
+    state.detecting = false;
+    state.status = null;
+    renderStatus();
+    showBanner("error", translateError(e));
   }
-  await refreshGameStatus();
 }
 
 async function handleSteamRepair() {
@@ -490,6 +507,7 @@ async function boot() {
   $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.2"}`;
 
   renderStaticText();
+  renderStatus();
   renderCategoryPills();
   renderCoreModules();
   renderGames();
@@ -639,22 +657,31 @@ async function boot() {
     syncCoverToggleUi();
   });
 
-  await bridge.onInstallProgress((payload) => {
-    if (!state.busy) return;
-    state.progressText = formatProgressText(payload);
-    const installBtnText = $("btnInstallText");
-    if (installBtnText) {
-      installBtnText.textContent = state.progressText;
-    }
-  });
+  try {
+    await bridge.onInstallProgress((payload) => {
+      if (!state.busy) return;
+      state.progressText = formatProgressText(payload);
+      const installBtnText = $("btnInstallText");
+      if (installBtnText) {
+        installBtnText.textContent = state.progressText;
+      }
+    });
+  } catch {
+    // Non-fatal if event listener cannot attach in preview mode.
+  }
 
-  if (state.gameRoot) {
-    await refreshGameStatus();
-    if (!state.status?.validGame) {
+  try {
+    if (state.gameRoot) {
+      await refreshGameStatus();
+      if (!state.status?.validGame) {
+        await autoDetectGame();
+      }
+    } else {
       await autoDetectGame();
     }
-  } else {
-    await autoDetectGame();
+  } finally {
+    state.detecting = false;
+    renderStatus();
   }
 
   let focusCooldown = 0;
