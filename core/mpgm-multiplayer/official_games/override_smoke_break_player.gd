@@ -64,7 +64,7 @@ static func _trim_smoke_particles(root: Node) -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
-func set_player_presence(_network_id: int):
+func set_player_presence_rpc(_network_id: int):
 	super(_network_id)
 	if not GameManager.local_game and _is_bot_id(_network_id):
 		_force_bot_authority(self)

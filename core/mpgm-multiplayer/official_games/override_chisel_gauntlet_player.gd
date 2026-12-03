@@ -25,6 +25,14 @@ func _ready() -> void:
 	super()
 
 
+@rpc("any_peer", "call_local", "reliable")
+func set_spectator_rpc():
+	if not _mpgm_is_local_view():
+		spectating = true
+		return
+	super()
+
+
 func _mpgm_is_local_view() -> bool:
 	if player_presence == null:
 		return false

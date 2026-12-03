@@ -24,85 +24,192 @@ class BasePuzzleBrain:
 class ChiselGauntletBrain extends BasePuzzleBrain:
 	var _step_cd: float = 0.0
 	var _submitted_round: bool = false
-	var _last_round_num: int = -1
+	var _in_carve_phase: bool = false
+	var _plan_remove_queue: Array[int] = []
+	var _chiseled_set: Dictionary = {}
 
-	func _target_remove_indices(game: Node) -> Array:
-		var ch = game.get("cube_handler")
-		if ch != null and is_instance_valid(ch) and "current_cube_instructions" in ch:
-			var inst = ch.get("current_cube_instructions")
-			if inst is Array and not (inst as Array).is_empty():
-				return inst as Array
-		var ri = game.get("round_instructions")
+	static func _keep_indices(game: Node) -> Dictionary:
+		var keep: Dictionary = {}
+		var ri = game.get("round_instructions") if "round_instructions" in game else null
 		if ri is Array:
-			return ri as Array
-		return []
+			for v in (ri as Array):
+				keep[int(v)] = true
+		return keep
+
+	func _build_carve_plan(game: Node, ih: Node, skill: float) -> Array[int]:
+		var segs = ih.get("cube_segments") if "cube_segments" in ih else null
+		var seg_count: int = (segs as Array).size() if segs is Array and not (segs as Array).is_empty() else 19
+		var keep_map := _keep_indices(game)
+
+		var true_remove: Array[int] = []
+		for i in range(seg_count):
+			if not keep_map.has(i):
+				true_remove.append(i)
+
+		# Difficulty-scaled exact-correct probability, strictly capped at <= 50% (0.50).
+		# Easy (~0.20):     ~16% exact on early rounds
+		# Normal (~0.50):   ~29% exact
+		# Hard (~0.80):     ~42% exact
+		# Nightmare (~0.96): ~48% exact (hard max cap 0.50)
+		var complexity_penalty: float = float(maxi(0, true_remove.size() - 4)) * 0.025
+		var exact_prob: float = clampf(lerpf(0.08, 0.50, skill) - complexity_penalty, 0.06, 0.50)
+		var will_be_exact: bool = (not true_remove.is_empty()) and (randf() < exact_prob)
+
+		var chosen: Dictionary = {}
+		for idx in true_remove:
+			chosen[idx] = true
+
+		if not will_be_exact:
+			var seg_matrix = ih.get("segment_matrix") if "segment_matrix" in ih else null
+			var keep_arr: Array[int] = []
+			for i in range(seg_count):
+				if not chosen.has(i):
+					keep_arr.append(i)
+
+			var error_count: int = 1 if skill >= 0.45 else (2 if randf() < 0.45 else 1)
+			for _e in range(error_count):
+				var cur_keys: Array[int] = []
+				for k in chosen.keys():
+					cur_keys.append(int(k))
+				var roll: float = randf()
+				if roll < 0.55 and not cur_keys.is_empty() and not keep_arr.is_empty():
+					# Swap one remembered segment with a kept neighbor (simulating off-by-one memory slip)
+					var rm_idx: int = cur_keys[randi() % cur_keys.size()]
+					var add_idx: int = -1
+					if seg_matrix is Dictionary:
+						var neighbors: Array[int] = []
+						for k_pos in (seg_matrix as Dictionary).keys():
+							if int((seg_matrix as Dictionary)[k_pos]) == rm_idx and k_pos is Vector2:
+								var vp: Vector2 = k_pos as Vector2
+								for dir in [Vector2.UP, Vector2.DOWN, Vector2.LEFT, Vector2.RIGHT]:
+									var np: Vector2 = vp + dir
+									if (seg_matrix as Dictionary).has(np):
+										var n_id: int = int((seg_matrix as Dictionary)[np])
+										if not chosen.has(n_id) and n_id >= 0 and n_id < seg_count:
+											neighbors.append(n_id)
+								break
+						if not neighbors.is_empty():
+							add_idx = neighbors[randi() % neighbors.size()]
+					if add_idx < 0:
+						add_idx = keep_arr[randi() % keep_arr.size()]
+					chosen.erase(rm_idx)
+					chosen[add_idx] = true
+					keep_arr.erase(add_idx)
+					keep_arr.append(rm_idx)
+				elif roll < 0.80 and cur_keys.size() > 1:
+					# Forget to chisel one segment
+					var omit_idx: int = cur_keys[randi() % cur_keys.size()]
+					chosen.erase(omit_idx)
+					keep_arr.append(omit_idx)
+				elif not keep_arr.is_empty():
+					# Over-chisel one extra segment
+					var extra_idx: int = keep_arr[randi() % keep_arr.size()]
+					chosen[extra_idx] = true
+					keep_arr.erase(extra_idx)
+
+			# Guarantee non-exact plan differs strictly from true_remove
+			var identical := chosen.size() == true_remove.size()
+			if identical:
+				for idx in true_remove:
+					if not chosen.has(idx):
+						identical = false
+						break
+			if identical:
+				if not keep_arr.is_empty():
+					chosen[keep_arr[randi() % keep_arr.size()]] = true
+				elif chosen.size() > 1:
+					chosen.erase(chosen.keys()[0])
+
+		var plan: Array[int] = []
+		for k in chosen.keys():
+			plan.append(int(k))
+		plan.shuffle()
+		return plan
 
 	func tick(actor: Node, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
 			return
 		var alive_ok: bool = not ("alive" in actor) or bool(actor.get("alive"))
 		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
-		if not alive_ok or not active_ok:
-			return
-
-		var rnum: int = int(game.get("round_number")) if "round_number" in game else 0
-		if rnum != _last_round_num:
-			_last_round_num = rnum
-			_submitted_round = false
-
 		var can_sub: bool = "can_submit" in game and bool(game.get("can_submit"))
-		if not can_sub or ("submitted" in actor and bool(actor.get("submitted"))):
+		var already_sub: bool = "submitted" in actor and bool(actor.get("submitted"))
+		var carving_now: bool = alive_ok and active_ok and can_sub and not already_sub
+
+		var ih = actor.get("interaction_handler") if "interaction_handler" in actor else null
+		var ah = actor.get("anim_handler") if "anim_handler" in actor else null
+
+		if not carving_now:
+			if _in_carve_phase:
+				_in_carve_phase = false
+				if not _submitted_round and ah != null and is_instance_valid(ah) and ah.has_method("enter_waiting_state_rpc"):
+					ah.enter_waiting_state_rpc.rpc()
+			_plan_remove_queue.clear()
+			_chiseled_set.clear()
 			_submitted_round = false
 			if watchdog != null:
 				watchdog.tick_stationary(0, delta, false)
 			return
 
-		var ih = actor.get("interaction_handler")
 		if ih == null or not is_instance_valid(ih):
 			return
-		var segs_by_id = ih.get("segments_by_id")
-		if not (segs_by_id is Dictionary) or (segs_by_id as Dictionary).is_empty():
-			return
 
-		var remove_list: Array = _target_remove_indices(game)
-		var pending_remove: Array = []
-		var active_count: int = 0
-		for seg_id in (segs_by_id as Dictionary).keys():
-			var seg = segs_by_id[seg_id]
-			if seg == null or not is_instance_valid(seg):
-				continue
-			var is_act: bool = not ("active" in seg) or bool(seg.get("active"))
-			if is_act:
-				active_count += 1
-				if remove_list.has(seg_id) or remove_list.has(int(seg_id)):
-					pending_remove.append(seg_id)
+		var skill: float = clampf(float(profile.get("skill", 0.5)), 0.0, 1.0)
 
-		var forced: bool = watchdog != null and watchdog.tick_stationary(active_count, delta, true)
+		if not _in_carve_phase:
+			_in_carve_phase = true
+			_submitted_round = false
+			_chiseled_set.clear()
+			if ih.has_method("set_all_segments_visibility_rpc"):
+				ih.set_all_segments_visibility_rpc.rpc(true)
+			if ah != null and is_instance_valid(ah) and ah.has_method("enter_chiseling_state"):
+				ah.enter_chiseling_state.rpc()
+			_plan_remove_queue = _build_carve_plan(game, ih, skill)
+			_step_cd = lerpf(1.30, 0.30, skill) * randf_range(0.75, 1.25)
+
+		var forced: bool = watchdog != null and watchdog.tick_stationary(_plan_remove_queue.size(), delta, true)
 		_step_cd -= delta
 		if _step_cd > 0.0 and not forced:
 			return
 
-		var interval: float = float(profile.get("action_interval", 0.32))
-		var jitter: float = float(profile.get("rhythm_jitter", 0.15))
-		_step_cd = maxf(0.08, interval * randf_range(1.0 - jitter, 1.0 + jitter))
-
+		var segs = ih.get("cube_segments") if "cube_segments" in ih else null
+		var seg_arr: Array = segs as Array if segs is Array else []
+		var seg_count: int = seg_arr.size() if not seg_arr.is_empty() else 19
 		var time_left: float = float(game.get("round_time_remaining")) if "round_time_remaining" in game else 10.0
 
-		if not pending_remove.is_empty() and time_left > 1.2:
-			var target_id = pending_remove[0]
-			# Low skill occasionally hits an adjacent wrong cube segment
-			if randf() < float(profile.get("mistake_rate", 0.1)) * 0.35:
-				var all_keys: Array = (segs_by_id as Dictionary).keys()
-				var wrong = all_keys[randi() % all_keys.size()]
-				if ih.has_method("set_segment_visibility_rpc"):
-					ih.set_segment_visibility_rpc.rpc(wrong, false)
-					return
+		if not _plan_remove_queue.is_empty() and time_left > 1.0:
+			var seg_id: int = int(_plan_remove_queue.pop_front())
+			_chiseled_set[seg_id] = true
 			if ih.has_method("set_segment_visibility_rpc"):
-				ih.set_segment_visibility_rpc.rpc(target_id, false)
+				ih.set_segment_visibility_rpc.rpc(seg_id, false)
+			if seg_id >= 0 and seg_id < seg_arr.size():
+				var seg_node = seg_arr[seg_id]
+				if seg_node is Node3D and is_instance_valid(seg_node) and ih.has_method("play_chisel_sound_rpc"):
+					ih.play_chisel_sound_rpc.rpc((seg_node as Node3D).global_position)
+			if ah != null and is_instance_valid(ah) and ah.has_method("cube_segment_removed_rpc"):
+				ah.cube_segment_removed_rpc.rpc()
+			if _plan_remove_queue.is_empty():
+				_step_cd = lerpf(0.75, 0.22, skill) * randf_range(0.75, 1.20)
+			else:
+				_step_cd = maxf(0.14, lerpf(1.05, 0.28, skill) * randf_range(0.75, 1.25))
 		elif not _submitted_round:
 			_submitted_round = true
-			if ih.has_method("player_submit_cube"):
-				ih.call("player_submit_cube")
+			var solution: Array[int] = []
+			for i in range(seg_count):
+				if not _chiseled_set.has(i):
+					solution.append(i)
+			var nid: int = 0
+			var pres = actor.get("player_presence") if "player_presence" in actor else null
+			if pres != null and is_instance_valid(pres) and "network_id" in pres:
+				nid = int(pres.get("network_id"))
+			actor.set("submitted", true)
+			if actor.has_method("solution_submitted_rpc"):
+				actor.call("solution_submitted_rpc", nid, solution)
+			elif actor.has_signal("solution_submitted"):
+				actor.emit_signal("solution_submitted", nid, solution)
+			if actor.has_method("set_timer_label_text_rpc"):
+				actor.set_timer_label_text_rpc.rpc("OK")
+			if ah != null and is_instance_valid(ah) and ah.has_method("enter_waiting_state_rpc"):
+				ah.enter_waiting_state_rpc.rpc()
 
 
 class BurnRecycleBrain extends BasePuzzleBrain:
@@ -192,9 +299,8 @@ class GreenPeaBrain extends BasePuzzleBrain:
 			return true
 		var reading: bool = "reading" in sup and bool(sup.get("reading"))
 		var executing: bool = "executing" in sup and bool(sup.get("executing"))
-		var active: bool = not ("active" in sup) or bool(sup.get("active"))
-		# Fair observation only: never peek at sup.timer.time_left so bots can genuinely get caught.
-		return active and not executing and reading
+		# Vanilla GreenPeaCoachHandler.active starts false and is never toggled true; check reading/executing only.
+		return not executing and reading
 
 	func tick(actor: Node, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -204,11 +310,14 @@ class GreenPeaBrain extends BasePuzzleBrain:
 		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
 		if dead or fin or not active_ok:
 			return
+		if "is_player_being_executed" in actor and bool(actor.get("is_player_being_executed")):
+			return
 
 		var skill: float = float(profile.get("skill", 0.5))
 		var eaten: int = int(actor.get("num_of_peas_eaten")) if "num_of_peas_eaten" in actor else 0
 		var on_fork: int = int(actor.get("num_of_peas_on_fork")) if "num_of_peas_on_fork" in actor else 0
 		var on_plate: int = int(actor.get("num_peas_on_plate")) if "num_peas_on_plate" in actor else 0
+		var max_fork: int = maxi(1, int(actor.get("max_peas_on_fork")) if "max_peas_on_fork" in actor else 3)
 
 		var sup = _my_supervisor(actor, game)
 		var is_safe_now := _coach_reading(sup)
@@ -266,6 +375,8 @@ class GreenPeaBrain extends BasePuzzleBrain:
 			return
 		if "preventing_eat_spam" in actor and bool(actor.get("preventing_eat_spam")):
 			return
+		if "is_currently_eating" in actor and bool(actor.get("is_currently_eating")):
+			return
 
 		_action_cd -= delta
 		if _action_cd > 0.0 and not forced and not reckless_twitch:
@@ -273,14 +384,15 @@ class GreenPeaBrain extends BasePuzzleBrain:
 
 		var base_cd: float = lerpf(0.40, 0.14, skill) * cautious_slow
 		_action_cd = maxf(0.12, base_cd * randf_range(0.82, 1.18))
-		if on_fork <= 0 and on_plate > 0:
-			if actor.has_method("try_fork_plate_rpc"):
-				actor.try_fork_plate_rpc.rpc()
-				if not is_safe_now:
-					_greedy_bite = false
-		elif on_fork > 0:
+		var should_quick_bite: bool = (not is_safe_now) or (_read_elapsed > 2.2) or (skill < 0.40 and randf() < 0.45)
+		if on_fork > 0 and (on_fork >= max_fork or on_plate <= 0 or should_quick_bite):
 			if actor.has_method("try_fork_in_mouth_rpc"):
 				actor.try_fork_in_mouth_rpc.rpc()
+				if not is_safe_now:
+					_greedy_bite = false
+		elif on_plate > 0 and on_fork < max_fork:
+			if actor.has_method("try_fork_plate_rpc"):
+				actor.try_fork_plate_rpc.rpc()
 				if not is_safe_now:
 					_greedy_bite = false
 
@@ -296,8 +408,26 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 	var _puff_choke_ratio: float = 0.75
 	var _puff_overinhale: bool = false
 	var _was_choking: bool = false
+	var _was_inhaling: bool = false
+	var _finished_sent: bool = false
+	var _cig_sync_accum: float = 0.0
 	var _seen_finished_others: int = 0
 	var _others_scan_cd: float = 0.0
+
+	func _set_bot_inhaling(actor: Node, want_inhale: bool) -> void:
+		if want_inhale == _was_inhaling:
+			return
+		_was_inhaling = want_inhale
+		var ah = actor.get("anim_handler") if "anim_handler" in actor else null
+		if want_inhale:
+			if ah != null and is_instance_valid(ah):
+				if ah.has_method("start_inhaling_cigarette"):
+					ah.start_inhaling_cigarette.rpc()
+				if "cigarette_light_delay" in actor:
+					actor.set("cigarette_light_delay", float(ah.get("dur_ik_tween")) if "dur_ik_tween" in ah else 0.3)
+		else:
+			if ah != null and is_instance_valid(ah) and ah.has_method("start_exhaling_cigarette"):
+				ah.start_exhaling_cigarette.rpc()
 
 	func _roll_next_puff(skill: float, timer_rush: bool) -> void:
 		# Difficulty-tiered human-like puff depth & over-inhale (choke) probability:
@@ -337,6 +467,7 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
 		var fin: bool = ("finished" in actor and bool(actor.get("finished"))) or ("is_cigarette_finished" in actor and bool(actor.get("is_cigarette_finished")))
 		if not active_ok or fin:
+			_set_bot_inhaling(actor, false)
 			return
 
 		# Disable native keyboard polling on this bot so only Brain controls inhale/exhale
@@ -346,12 +477,9 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 		var skill: float = float(profile.get("skill", 0.5))
 		var drag_prog: float = float(actor.get("drag_progress")) if "drag_progress" in actor else 0.0
 		var choke_t: float = float(actor.get("choke_timer")) if "choke_timer" in actor else 0.0
-		var choke_max: float = float(actor.get("choke_timeout")) if "choke_timeout" in actor else 1.5
 		var cig_left: float = float(actor.get("cigarette_left")) if "cigarette_left" in actor else 1.0
-		var is_choking: bool = (
-			("choking" in actor and bool(actor.get("choking")))
-			or ("is_choking" in actor and bool(actor.get("is_choking")))
-		)
+		# Vanilla SmokeBreakPlayer.trigger_choke() sets choke_timer = choke_timeout (3.0) and counts DOWN to 0.0
+		var is_choking: bool = choke_t > 0.0
 
 		var timer_rush := false
 		if game != null and "round_play_state" in game:
@@ -381,23 +509,22 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 			_state = ST_PAUSE
 			_pause_timer = lerpf(0.85, 0.14, skill) * randf_range(0.55, 1.35)
 
-		# Detect choking trigger (either explicit flag or choke_timer hitting choke_timeout)
-		var hit_choke: bool = is_choking or (choke_max > 0.0 and choke_t >= choke_max * 0.99 and _state == ST_INHALE)
-		if hit_choke and not _was_choking:
+		# Detect choking trigger when choke_timer jumps > 0.0
+		if is_choking and not _was_choking:
 			_state = ST_RECOVER
 			_pause_timer = _roll_pause(skill, timer_rush, true)
+			_set_bot_inhaling(actor, false)
 		_was_choking = is_choking
 
 		match _state:
 			ST_PAUSE:
 				_pause_timer -= delta
-				if _pause_timer <= 0.0:
+				if _pause_timer <= 0.0 and not is_choking and cig_left > 0.0:
 					_roll_next_puff(skill, timer_rush)
 					_state = ST_INHALE
 			ST_INHALE:
-				var reached_choke_cap: bool = choke_max > 0.0 and choke_t >= choke_max * _puff_choke_ratio
 				var reached_drag_cap: bool = (not _puff_overinhale) and drag_prog >= _puff_drag_cap
-				if reached_choke_cap or reached_drag_cap:
+				if reached_drag_cap or cig_left <= 0.0:
 					_state = ST_EXHALE
 			ST_EXHALE:
 				var exhale_floor: float = 0.22 if timer_rush else lerpf(0.05, 0.14, skill)
@@ -407,20 +534,21 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 			ST_RECOVER:
 				if not is_choking:
 					_pause_timer -= delta
-					if _pause_timer <= 0.0 and drag_prog <= 0.20:
+					if _pause_timer <= 0.0 and drag_prog <= 0.20 and cig_left > 0.0:
 						_roll_next_puff(skill, timer_rush)
 						_state = ST_INHALE
 
 		if watchdog != null and watchdog.tick_stationary(snappedf(cig_left, 0.02), delta, not is_choking):
-			if _state != ST_INHALE:
+			if _state != ST_INHALE and not is_choking and cig_left > 0.0:
 				_roll_next_puff(skill, true)
 				_state = ST_INHALE
-			else:
+			elif _state == ST_INHALE:
 				_state = ST_EXHALE
 
-		var want_inhale: bool = (_state == ST_INHALE) and not is_choking
+		var want_inhale: bool = (_state == ST_INHALE) and not is_choking and cig_left > 0.0
 		var want_exhale: bool = (_state == ST_EXHALE or _state == ST_RECOVER) or (not want_inhale and drag_prog > 0.02)
 
+		_set_bot_inhaling(actor, want_inhale)
 		actor.set("inhaling", want_inhale)
 		actor.set("exhaling", want_exhale)
 		if want_inhale and actor.has_method("handle_inhale"):
@@ -429,3 +557,30 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 			actor.call("handle_exhale", delta)
 		if actor.has_method("handle_choking"):
 			actor.call("handle_choking", delta)
+
+		# Keep cigarette glow and remaining-length visuals synchronized across peers
+		# (vanilla SmokeBreakPlayer._physics_process is disabled on bots, so Brain drives these).
+		if "cigarette_light" in actor and "cigarette_light_progress" in actor:
+			var cl = actor.get("cigarette_light")
+			if cl != null and is_instance_valid(cl):
+				cl.set("light_energy", float(actor.get("cigarette_light_progress")))
+
+		var ah = actor.get("anim_handler") if "anim_handler" in actor else null
+		var cur_cig_left: float = float(actor.get("cigarette_left")) if "cigarette_left" in actor else cig_left
+		var cur_drag: float = float(actor.get("drag_progress")) if "drag_progress" in actor else drag_prog
+		var cur_choke: float = float(actor.get("choke_timer")) if "choke_timer" in actor else choke_t
+
+		_cig_sync_accum += delta
+		if _cig_sync_accum >= 0.10 or (cur_cig_left <= 0.0 and not _finished_sent):
+			_cig_sync_accum = 0.0
+			if ah != null and is_instance_valid(ah) and ah.has_method("update_cigarette_left_rpc"):
+				ah.update_cigarette_left_rpc.rpc(cur_cig_left)
+
+		if not _finished_sent and cur_choke <= 0.0 and cur_cig_left <= 0.0 and cur_drag <= 0.0:
+			_finished_sent = true
+			_set_bot_inhaling(actor, false)
+			if ah != null and is_instance_valid(ah) and ah.has_method("cigarette_finished"):
+				var seat_idx: int = int(actor.get("player_seat")) if "player_seat" in actor else 0
+				ah.cigarette_finished.rpc(seat_idx)
+			if actor.has_method("set_finished_rpc"):
+				actor.set_finished_rpc.rpc(true)

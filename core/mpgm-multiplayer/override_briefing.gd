@@ -46,7 +46,7 @@ func _ready() -> void:
 
 func _physics_process(_delta: float) -> void:
 	super(_delta)
-	if not visible:
+	if not active:
 		return
 	_mpgm_layout_accum += _delta
 	if _mpgm_layout_accum >= 0.15:
@@ -55,13 +55,25 @@ func _physics_process(_delta: float) -> void:
 
 
 func show_score_nodes():
-	super()
+	_mpgm_apply_briefing_layout(true)
+	await super()
 	_mpgm_apply_briefing_layout(true)
 
 
 func show_briefing_screen():
 	super()
 	_mpgm_apply_briefing_layout(true)
+
+
+static func _mpgm_reresolve_children_2d(src: Node, dup: Node) -> void:
+	for prop in ["label_rank", "label_score", "label_name", "ready_indicator", "speaker_ready", "opacity_visuals"]:
+		var ref = src.get(prop)
+		if ref is Node and is_instance_valid(ref):
+			var rel: NodePath = src.get_path_to(ref as Node)
+			if not rel.is_empty():
+				var resolved := dup.get_node_or_null(rel)
+				if resolved != null:
+					dup.set(prop, resolved)
 
 
 func _mpgm_extend_briefing_slots() -> void:
@@ -83,6 +95,9 @@ func _mpgm_extend_briefing_slots() -> void:
 		var dup = src.duplicate()
 		dup.name = "MpgmBriefUser%d" % i
 		parent.add_child(dup)
+		_mpgm_reresolve_children_2d(src, dup)
+		if "container_id" in dup:
+			dup.set("container_id", i)
 		user_container_array.append(dup)
 
 	for uc in user_container_array:
@@ -149,16 +164,22 @@ func _mpgm_count_active_players() -> int:
 		if pm != null and "player_presences" in pm:
 			pres_n = (pm.player_presences as Dictionary).size()
 
+	var score_n: int = 0
+	if "active_total_score_by_network_id" in self:
+		var ats = get("active_total_score_by_network_id")
+		if ats is Dictionary:
+			score_n = (ats as Dictionary).size()
+
 	var uc_n: int = 0
 	for uc in user_container_array:
 		if not is_instance_valid(uc):
 			continue
 		var st = uc.get("state")
-		if st != null and int(st) != 0:
+		if st != null and int(st) == 1:
 			uc_n += 1
 
 	var total: int = user_container_array.size()
-	var active_n: int = maxi(pres_n, uc_n)
+	var active_n: int = maxi(pres_n, maxi(uc_n, score_n))
 	if active_n <= 0:
 		active_n = mini(4, total)
 	if not GameManager.local_game and active_n < 4:
@@ -166,7 +187,7 @@ func _mpgm_count_active_players() -> int:
 	return clampi(active_n, 1, maxi(total, 1))
 
 
-func _mpgm_ordered_containers(n_layout: int) -> Array:
+func _mpgm_ordered_containers(_n_layout: int) -> Array:
 	var active_ordered: Array = []
 	var idle_ordered: Array = []
 	var seen: Dictionary = {}
@@ -179,7 +200,7 @@ func _mpgm_ordered_containers(n_layout: int) -> Array:
 			return
 		seen[id] = true
 		var st = uc_node.get("state")
-		if st != null and int(st) != 0:
+		if st != null and int(st) == 1:
 			active_ordered.append(uc_node)
 		else:
 			idle_ordered.append(uc_node)
@@ -224,17 +245,23 @@ func _mpgm_measure_bounds(parent: Node) -> Vector2:
 
 
 func _mpgm_needs_drift_fix(ordered: Array, n_layout: int) -> bool:
-	for i in range(mini(n_layout, ordered.size())):
+	for i in range(ordered.size()):
 		var uc = ordered[i]
 		if not is_instance_valid(uc):
 			continue
-		var id: int = uc.get_instance_id()
-		if not _mpgm_expected_pos.has(id):
-			return true
-		var exp_pos: Vector2 = _mpgm_expected_pos[id] as Vector2
-		var cur_pos = uc.get("position")
-		if cur_pos is Vector2 and (cur_pos as Vector2).distance_squared_to(exp_pos) > 0.04:
-			return true
+		if i < n_layout:
+			var id: int = uc.get_instance_id()
+			if not _mpgm_expected_pos.has(id):
+				return true
+			var exp_pos: Vector2 = _mpgm_expected_pos[id] as Vector2
+			var cur_pos = uc.get("position")
+			if cur_pos is Vector2 and (cur_pos as Vector2).distance_squared_to(exp_pos) > 0.04:
+				return true
+		else:
+			var st = uc.get("state")
+			var is_normal: bool = st != null and int(st) == 1
+			if not is_normal and uc is CanvasItem and (uc as CanvasItem).visible:
+				return true
 	return false
 
 
@@ -343,8 +370,11 @@ func _mpgm_apply_briefing_layout(force: bool) -> void:
 
 		if i >= n_layout:
 			var st = uc.get("state")
-			if st == null or int(st) == 0:
+			var is_normal: bool = st != null and int(st) == 1
+			if not is_normal:
 				uc.visible = false
+				if uc.has_method("hide_invite_button"):
+					uc.call("hide_invite_button")
 
 	_mpgm_align_invite_buttons_grid(s, n_layout, left_rows, cols, col_step_x, step_y)
 

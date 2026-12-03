@@ -386,30 +386,7 @@ func _connected_players_signature() -> String:
 
 
 func _desired_visual_seats(requested_min: int = 0) -> int:
-	var occupied: int = requested_min
-	var net = _network()
-	if net != null and "active_backend" in net and net.active_backend != null:
-		var backend = net.active_backend
-		if "connected_players" in backend and backend.connected_players is Dictionary:
-			occupied = maxi(occupied, (backend.connected_players as Dictionary).size() + _bot_count())
-	if _lobby != null and is_instance_valid(_lobby):
-		var seat_map = _lobby.get("player_order_by_seat")
-		if seat_map is Dictionary:
-			for k in (seat_map as Dictionary).keys():
-				if int((seat_map as Dictionary)[k]) >= 0:
-					occupied = maxi(occupied, int(k) + 1)
-		elif seat_map is Array:
-			var arr: Array = seat_map as Array
-			for idx in range(arr.size()):
-				if int(arr[idx]) >= 0:
-					occupied = maxi(occupied, idx + 1)
-	# Tiered visual expansion: 1-4P stays 100% vanilla 4-seat (zero extra 3D clones).
-	var tier: int = _base_seat_count
-	if occupied > 8:
-		tier = MAX_SUPPORTED_PLAYERS
-	elif occupied > _base_seat_count:
-		tier = 8
-	return clampi(mini(tier, max_players), _base_seat_count, MAX_SUPPORTED_PLAYERS)
+	return clampi(maxi(max_players, requested_min), _base_seat_count, MAX_SUPPORTED_PLAYERS)
 
 
 func _process(delta: float) -> void:

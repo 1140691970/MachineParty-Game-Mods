@@ -226,6 +226,11 @@ func _setup_dual_table_seats(base: int, want: int) -> void:
 				table_cans.append({"node": n3, "gpos": gp, "grot": n3.rotation})
 				n3.visible = false
 
+	# Capture vanilla coach stool local placement BEFORE scaling walls.
+	var chair_coach_src := walls.get_node_or_null("chair coach") as Node3D
+	var chair_coach_pos: Vector3 = chair_coach_src.position if chair_coach_src != null else Vector3(0.098528, 1.277054, -4.074552)
+	var chair_coach_rot: Vector3 = chair_coach_src.rotation if chair_coach_src != null else Vector3(0.0, deg_to_rad(90.0), 0.0)
+
 	# 2. Rearrange shelves & clutter unstretched onto scene before widening room walls.
 	_reorganize_room_for_v_layout(scene, walls, cans_parent, boxes_parent)
 	walls.scale = Vector3(V_ROOM_SCALE_X, 1.0, 1.0)
@@ -233,7 +238,6 @@ func _setup_dual_table_seats(base: int, want: int) -> void:
 	# 3. Create unscaled table roots for Table 0 (Left) & Table 1 (Right) preserving messy tabletop details.
 	var chair_l := walls.get_node_or_null("chair player0") as Node3D
 	var chair_r := walls.get_node_or_null("chair player3") as Node3D
-	var chair_coach_src := walls.get_node_or_null("chair coach") as Node3D
 	var root_l := Node3D.new()
 	root_l.name = "MPGMTableRootLeft"
 	scene.add_child(root_l)
@@ -333,7 +337,7 @@ func _setup_dual_table_seats(base: int, want: int) -> void:
 			ch.scale = Vector3.ONE * V_TABLE_SCALE
 
 	# 5. Deploy symmetric dual vanilla coaches along each V-table centerline + coach chairs.
-	_deploy_dual_coaches(t_left, t_right, root_l, root_r, chair_coach_src)
+	_deploy_dual_coaches(t_left, t_right, root_l, root_r, chair_coach_src, chair_coach_pos, chair_coach_rot)
 
 	_adjust_camera(target_seats)
 	_extend_decals_from_spawns(base)
@@ -448,17 +452,53 @@ func _reorganize_room_for_v_layout(scene: Node3D, walls: Node3D, cans_parent: No
 				n3.scale = Vector3.ONE
 
 
-func _deploy_dual_coaches(t_left: Transform3D, t_right: Transform3D, root_l: Node3D, root_r: Node3D, chair_coach_src: Node3D) -> void:
+static func _remap_coach_child_refs(src: GreenPeaCoach, dst: GreenPeaCoach) -> void:
+	for prop in [
+		"anim_coach",
+		"anim_tree_coach",
+		"anim_deagle_slide",
+		"anim_gun_fire",
+		"speaker_ready_up",
+		"speaker_drone",
+		"speaker_shoot",
+		"speaker_slide_release",
+		"speaker_newspaper",
+	]:
+		var ref = src.get(prop)
+		if ref is Node and is_instance_valid(ref):
+			var rel: NodePath = src.get_path_to(ref as Node)
+			if not rel.is_empty():
+				var resolved := dst.get_node_or_null(rel)
+				if resolved != null:
+					dst.set(prop, resolved)
+	if dst.anim_tree_coach != null and dst.anim_coach != null:
+		dst.anim_tree_coach.anim_player = dst.anim_tree_coach.get_path_to(dst.anim_coach)
+		dst.anim_tree_coach.active = true
+		dst.anim_tree_coach.set("parameters/reading blend/blend_amount", 0.0)
+		dst.anim_coach.play("coach_reading_newspaper_idle_2")
+
+
+func _deploy_dual_coaches(
+		t_left: Transform3D,
+		t_right: Transform3D,
+		root_l: Node3D,
+		root_r: Node3D,
+		chair_coach_src: Node3D,
+		chair_coach_pos: Vector3,
+		chair_coach_rot: Vector3) -> void:
 	var coach_1: GreenPeaCoach = (coach_handler.coach if coach_handler != null else null) as GreenPeaCoach
 	if coach_1 == null:
 		coach_1 = get_node_or_null("coach") as GreenPeaCoach
 	if coach_1 == null:
 		return
 
-	var c1_xform := t_left * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, V_COACH_Z_SHIFT))
-	var c2_xform := t_right * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, V_COACH_Z_SHIFT))
+	var orig_coach_xform: Transform3D = coach_1.global_transform.orthonormalized()
+	var c1_xform := t_left * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, V_COACH_Z_SHIFT)) * orig_coach_xform
+	var c2_xform := t_right * Transform3D(Basis.IDENTITY, Vector3(0.0, 0.0, V_COACH_Z_SHIFT)) * orig_coach_xform
 
 	coach_1.global_transform = c1_xform
+	if coach_1.has_method("mpgm_set_base_yaw"):
+		coach_1.call("mpgm_set_base_yaw", coach_1.rotation.y)
 
 	if chair_coach_src != null:
 		chair_coach_src.visible = false
@@ -467,15 +507,18 @@ func _deploy_dual_coaches(t_left: Transform3D, t_right: Transform3D, root_l: Nod
 			cc.name = str(spec[1])
 			(spec[0] as Node3D).add_child(cc)
 			cc.visible = true
-			cc.position = Vector3(0.098528, 1.277054, -4.074552 + V_COACH_Z_SHIFT)
-			cc.rotation = Vector3(0.0, deg_to_rad(90.0), 0.0)
+			cc.position = chair_coach_pos + Vector3(0.0, 0.0, V_COACH_Z_SHIFT)
+			cc.rotation = chair_coach_rot
 			cc.scale = Vector3.ONE
 
 	var coach_2 := coach_1.duplicate() as GreenPeaCoach
 	if coach_2 != null:
 		coach_2.name = "MPGMCoachRight"
 		coach_1.get_parent().add_child(coach_2)
+		_remap_coach_child_refs(coach_1, coach_2)
 		coach_2.global_transform = c2_xform
+		if coach_2.has_method("mpgm_set_base_yaw"):
+			coach_2.call("mpgm_set_base_yaw", coach_2.rotation.y)
 		coach_2.shaker_camera = coach_1.shaker_camera
 		coach_2.player_spawn_parent = coach_1.player_spawn_parent
 		coach_2.decals_by_seat_index = coach_1.decals_by_seat_index

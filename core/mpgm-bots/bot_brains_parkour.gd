@@ -240,15 +240,60 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 		for ek in expired_ping:
 			_ping_rolled.erase(ek)
 
+	func _start_sonar(actor: Node) -> void:
+		if "using_sonar" in actor and bool(actor.get("using_sonar")):
+			return
+		if "using_sonar" in actor:
+			actor.set("using_sonar", true)
+		if "sonar_progress" in actor:
+			actor.set("sonar_progress", 0.0)
+		if "sonar_fade_started" in actor:
+			actor.set("sonar_fade_started", false)
+		if "sonar_mesh" in actor:
+			var sm = actor.get("sonar_mesh")
+			if sm != null and is_instance_valid(sm):
+				sm.set("scale", Vector3.ONE * 0.01)
+				sm.set("visible", true)
+		if actor.has_signal("sonar_started"):
+			actor.emit_signal("sonar_started")
+		if actor.has_method("raise_radio_rpc"):
+			actor.raise_radio_rpc.rpc()
+
+	func _stop_sonar(actor: Node) -> void:
+		if "using_sonar" in actor and bool(actor.get("using_sonar")):
+			if actor.has_method("stop_sonar"):
+				actor.call("stop_sonar")
+			else:
+				actor.set("using_sonar", false)
+				if "sonar_mesh" in actor:
+					var sm = actor.get("sonar_mesh")
+					if sm != null and is_instance_valid(sm):
+						sm.set("visible", false)
+				if actor.has_method("lower_radio_rpc"):
+					actor.lower_radio_rpc.rpc()
+
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
 			return
+		var dead: bool = ("is_dead" in actor and bool(actor.get("is_dead"))) or ("dead" in actor and bool(actor.get("dead")))
+		var fin: bool = ("is_finished" in actor and bool(actor.get("is_finished"))) or ("finished" in actor and bool(actor.get("finished")))
 		var active_ok: bool = not ("active" in actor) or bool(actor.get("active"))
 		var allowed_ok: bool = not ("movement_allowed" in actor) or bool(actor.get("movement_allowed"))
-		if not active_ok or not allowed_ok:
+		if dead or fin or not active_ok or not allowed_ok:
+			_stop_sonar(actor)
 			_desired_move = Vector3.ZERO
 			apply_inputs(actor)
 			return
+
+		# Drive sonar noise fade-in once expanding sonar passes threshold (mirroring vanilla _process).
+		if "using_sonar" in actor and bool(actor.get("using_sonar")):
+			var sprog: float = float(actor.get("sonar_progress")) if "sonar_progress" in actor else 0.0
+			var fstarted: bool = "sonar_fade_started" in actor and bool(actor.get("sonar_fade_started"))
+			if sprog > 0.1 and not fstarted:
+				if "sonar_fade_started" in actor:
+					actor.set("sonar_fade_started", true)
+				if actor.has_method("fade_in_noise_sound_rpc"):
+					actor.fade_in_noise_sound_rpc.rpc()
 
 		var pos := actor.global_position
 		if not _has_finish:
@@ -282,6 +327,7 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 			_mode_timer = randf_range(3.5, 6.8)
 			_sweep_walk_dist = 0.0
 			_sweep_pause_t = 0.0
+			_stop_sonar(actor)
 			_probed_mines.clear()
 		elif _mode == MODE_FOLLOW and leader == null:
 			_mode = MODE_SWEEP if skill >= 0.45 else MODE_BLIND
@@ -295,6 +341,7 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 			if hd < 8.5:
 				harvester_urgent = true
 				_sweep_pause_t = 0.0
+				_stop_sonar(actor)
 
 		# Scan mines realistically (no 60Hz wallhack):
 		# - Actively pinging/triggered mines can be heard & remembered (blind bots often ignore them).
@@ -333,23 +380,30 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 						if randf() < probe_detect_p:
 							_remember_mine(mpos)
 
-		# MODE_SWEEP: walk a cautious stride, pause to listen/sweep (with slight look), then resume
+		# MODE_SWEEP: walk a cautious stride, pause to trigger real sonar radar sweep, then resume
 		if _mode == MODE_SWEEP and not harvester_urgent:
 			if _sweep_pause_t > 0.0:
 				_sweep_pause_t -= delta
+				_start_sonar(actor)
 				_face_dir(actor, fwd + right * (_sweep_wiggle_dir * 0.45))
 				_desired_move = Vector3.ZERO
 				apply_inputs(actor)
+				if _sweep_pause_t <= 0.0:
+					_stop_sonar(actor)
 				return
+			_stop_sonar(actor)
 			var stride_limit: float = lerpf(2.6, 1.65, skill)
 			if _sweep_walk_dist >= stride_limit:
 				_sweep_walk_dist = 0.0
 				_probed_mines.clear()
 				_sweep_wiggle_dir = -_sweep_wiggle_dir if randf() < 0.7 else _sweep_wiggle_dir
-				_sweep_pause_t = randf_range(lerpf(0.24, 0.40, skill), lerpf(0.45, 0.68, skill))
+				_sweep_pause_t = randf_range(0.95, 1.75) * lerpf(1.15, 0.85, skill)
+				_start_sonar(actor)
 				_desired_move = Vector3.ZERO
 				apply_inputs(actor)
 				return
+		else:
+			_stop_sonar(actor)
 
 		var steer := fwd * 1.35
 

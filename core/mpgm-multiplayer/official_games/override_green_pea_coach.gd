@@ -35,6 +35,12 @@ func mpgm_configure_secondary(is_secondary: bool) -> void:
 		_mpgm_tune_secondary_audio()
 
 
+func mpgm_set_base_yaw(yaw: float) -> void:
+	_mpgm_base_yaw = yaw
+	_mpgm_base_yaw_saved = true
+	rotation.y = yaw
+
+
 func _mpgm_restore_base_yaw() -> void:
 	if _mpgm_base_yaw_saved:
 		rotation.y = _mpgm_base_yaw
