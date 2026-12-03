@@ -91,7 +91,9 @@ var _lobby_ui_accum: float = 0.0
 var _brief_ready_accum: float = 0.0
 var _last_default_diff_text: String = ""
 var _bot_pose_sync_accum: float = 0.0
-var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_ratio}
+var _bot_pose_heartbeat: float = 0.0
+var _last_sent_bot_poses: Dictionary = {} # instance_id -> [pos, yaw, alive, ratio]
+var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_vis}
 
 
 func _mod_init(loader) -> void:
@@ -952,18 +954,25 @@ func _process(_delta: float) -> void:
 				brain.apply_inputs(actor)
 
 
-static func _enforce_bot_authority(actor: Node) -> void:
+func _enforce_bot_authority(actor: Node) -> void:
 	if actor == null or not is_instance_valid(actor):
 		return
 	actor.set_multiplayer_authority(1, true)
+	var is_srv: bool = _is_connected_server()
+	var peers: PackedInt32Array = multiplayer.get_peers() if is_srv else PackedInt32Array()
 	var stack: Array[Node] = [actor]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
 		if cur is MultiplayerSynchronizer:
 			var sync := cur as MultiplayerSynchronizer
-			if sync.get_multiplayer_authority() != 1:
-				sync.set_multiplayer_authority(1, false)
+			sync.set_multiplayer_authority(1, false)
+			sync.public_visibility = false
 			sync.public_visibility = true
+			if sync.has_method("update_visibility"):
+				sync.update_visibility(0)
+			if is_srv:
+				for peer_id in peers:
+					sync.set_visibility_for(int(peer_id), true)
 		for ch in cur.get_children():
 			stack.append(ch)
 
@@ -980,8 +989,20 @@ static func _is_actor_alive(actor: Node) -> bool:
 	return true
 
 
-func _broadcast_bot_poses_batch() -> void:
+func _bot_sync_interval() -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var np = (mp as Dictionary).get("net_perf", null)
+			if np != null and np.has_method("get_bot_sync_interval"):
+				return float(np.call("get_bot_sync_interval", 0.066))
+	return 0.066
+
+
+func _broadcast_bot_poses_batch(force_all: bool = false) -> void:
 	if not _is_connected_server() or tracked_actors.is_empty():
+		return
+	if multiplayer.get_peers().is_empty():
 		return
 	var batch: Array = []
 	for entry in tracked_actors:
@@ -997,6 +1018,7 @@ func _broadcast_bot_poses_batch() -> void:
 		if not (bots.has(nid) or nid >= 2147480000):
 			continue
 		var a3: Node3D = actor as Node3D
+		var pos: Vector3 = a3.global_position
 		var vis = actor.get("visuals") if "visuals" in actor else null
 		var yaw: float = (vis as Node3D).rotation.y if (vis is Node3D and is_instance_valid(vis)) else a3.rotation.y
 		var has_vis: bool = vis is Node3D and is_instance_valid(vis)
@@ -1006,9 +1028,30 @@ func _broadcast_bot_poses_batch() -> void:
 			var pf = actor.get("path_follow_3d")
 			if pf != null and is_instance_valid(pf) and "progress_ratio" in pf:
 				ratio = float(pf.get("progress_ratio"))
-		batch.append([actor.get_path(), a3.global_position, yaw, has_vis, alive, ratio])
+		var iid: int = actor.get_instance_id()
+		if not force_all and _last_sent_bot_poses.has(iid):
+			var prev: Array = _last_sent_bot_poses[iid] as Array
+			var prev_pos: Vector3 = prev[0] as Vector3
+			if prev_pos.distance_squared_to(pos) < 0.0004 and absf(angle_difference(float(prev[1]), yaw)) < 0.025 and bool(prev[2]) == alive and absf(float(prev[3]) - ratio) < 0.002:
+				continue
+		_last_sent_bot_poses[iid] = [pos, yaw, alive, ratio]
+		batch.append([actor.get_path(), pos, yaw, has_vis, alive, ratio, nid])
 	if not batch.is_empty():
 		_sync_bot_poses.rpc(batch)
+
+
+func _find_tracked_actor_by_nid(nid: int) -> Node:
+	if nid <= 0:
+		return null
+	for entry in tracked_actors:
+		var actor: Node = entry.get("actor", null)
+		if actor == null or not is_instance_valid(actor) or not actor.is_inside_tree():
+			continue
+		if "player_presence" in actor:
+			var pres = actor.get("player_presence")
+			if pres != null and "network_id" in pres and int(pres.get("network_id")) == nid:
+				return actor
+	return null
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")
@@ -1023,6 +1066,8 @@ func _sync_bot_poses(batch: Array) -> void:
 			continue
 		var arr: Array = item as Array
 		var node: Node = root.get_node_or_null(arr[0] as NodePath)
+		if (node == null or not is_instance_valid(node)) and arr.size() >= 7:
+			node = _find_tracked_actor_by_nid(int(arr[6]))
 		if node == null or not is_instance_valid(node) or not (node is Node3D):
 			continue
 		if node.get_multiplayer_authority() != 1:
@@ -1037,7 +1082,7 @@ func _sync_bot_poses(batch: Array) -> void:
 			var pf = node.get("path_follow_3d")
 			if pf != null and is_instance_valid(pf) and "progress_ratio" in pf:
 				pf.set("progress_ratio", ratio)
-		elif n3.global_position.distance_squared_to(pos) > 9.0:
+		elif n3.global_position.distance_squared_to(pos) > 6.25:
 			n3.global_position = pos
 		if alive and not n3.visible:
 			n3.visible = true
@@ -1045,6 +1090,8 @@ func _sync_bot_poses(batch: Array) -> void:
 			var vis = node.get("visuals")
 			if vis is Node3D and is_instance_valid(vis) and not (vis as Node3D).visible:
 				(vis as Node3D).visible = true
+		if alive and node.has_method("mpgm_ensure_bot_visible"):
+			node.call("mpgm_ensure_bot_visible")
 		_remote_bot_targets[node.get_instance_id()] = {
 			"node": n3,
 			"pos": pos,
@@ -1124,11 +1171,15 @@ func _physics_process(delta: float) -> void:
 		if brain != null:
 			brain.tick(actor, mg, delta)
 
-	if is_srv and mg != null and not bots.is_empty():
+	if is_srv and mg != null and not bots.is_empty() and not multiplayer.get_peers().is_empty():
 		_bot_pose_sync_accum += delta
-		if _bot_pose_sync_accum >= 0.066:
+		_bot_pose_heartbeat += delta
+		if _bot_pose_sync_accum >= _bot_sync_interval():
 			_bot_pose_sync_accum = 0.0
-			_broadcast_bot_poses_batch()
+			var force_hb: bool = _bot_pose_heartbeat >= 1.0
+			if force_hb:
+				_bot_pose_heartbeat = 0.0
+			_broadcast_bot_poses_batch(force_hb)
 
 
 func _restore_singleplayer() -> void:
@@ -1148,7 +1199,9 @@ func _reset() -> void:
 	reserved_room = 0
 	tracked_actors.clear()
 	_remote_bot_targets.clear()
+	_last_sent_bot_poses.clear()
 	_bot_pose_sync_accum = 0.0
+	_bot_pose_heartbeat = 0.0
 	shown_seats.clear()
 	match_seats.clear()
 	_restore_singleplayer()

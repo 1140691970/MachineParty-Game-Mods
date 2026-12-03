@@ -26,6 +26,11 @@ var _mpgm_round_transitioned: bool = false
 var _mpgm_initial_ducks: int = 0
 var _mpgm_ducks_killed: int = 0
 var _mpgm_hunter_points_awarded: int = 0
+var _mpgm_bot_sync_accum: float = 0.0
+var _mpgm_bot_heartbeat: float = 0.0
+var _mpgm_last_sent_ducks: Dictionary = {} # nid -> [pos, yaw, moving, crouching, alive]
+var _mpgm_remote_duck_targets: Dictionary = {} # nid -> {pos, yaw, moving, crouching, alive}
+var _mpgm_remote_duck_nodes: Dictionary = {} # nid -> Node3D
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -227,6 +232,7 @@ func spawn_players():
 		if is_instance_valid(hunter_player):
 			_hunter_players.append(hunter_player)
 		_mpgm_initial_ducks = maxi(duck_players.size(), 1)
+		_schedule_initial_bot_duck_sync()
 		_auto_ack_bots_and_arm_failsafe()
 		return
 
@@ -319,6 +325,7 @@ func spawn_players():
 		for id in PlayerManager.player_presences.keys():
 			acknowledge_role_rpc(id)
 	else:
+		_schedule_initial_bot_duck_sync()
 		_auto_ack_bots_and_arm_failsafe()
 
 
@@ -431,3 +438,151 @@ func zz_mpgm_set_hunters_rpc(hunter_ids: Array) -> void:
 	if is_hunter:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 	acknowledge_role_rpc.rpc(multiplayer.get_unique_id())
+func _mpgm_bot_sync_interval() -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var np = (mp as Dictionary).get("net_perf", null)
+			if np != null and np.has_method("get_bot_sync_interval"):
+				return float(np.call("get_bot_sync_interval", 0.066))
+	return 0.066
+
+
+func _schedule_initial_bot_duck_sync() -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	_mpgm_last_sent_ducks.clear()
+	var tree: SceneTree = get_tree()
+	if tree != null and is_inside_tree():
+		tree.create_timer(0.18, false).timeout.connect(func():
+			if is_instance_valid(self) and is_inside_tree():
+				_broadcast_bot_ducks(true)
+		, CONNECT_ONE_SHOT)
+
+
+func _collect_bot_duck_batch(force_all: bool) -> Array:
+	var batch: Array = []
+	for raw_nid in duck_players.keys():
+		var nid: int = int(raw_nid)
+		if not _is_bot_id(nid):
+			continue
+		var d = duck_players[raw_nid]
+		if not (d is Node3D) or not is_instance_valid(d) or not (d as Node).is_inside_tree():
+			continue
+		var d3: Node3D = d as Node3D
+		var pos: Vector3 = d3.global_position
+		var vis = d.get("visuals") if "visuals" in d else null
+		var yaw: float = (vis as Node3D).rotation.y if (vis is Node3D and is_instance_valid(vis)) else d3.rotation.y
+		var vel: Vector3 = d.get("velocity") as Vector3 if "velocity" in d and d.get("velocity") is Vector3 else Vector3.ZERO
+		var moving: bool = Vector2(vel.x, vel.z).length_squared() > 0.09
+		var crouching: bool = "is_crouching" in d and bool(d.get("is_crouching"))
+		var alive: bool = (not ("active" in d) or bool(d.get("active"))) and (not ("health" in d) or int(d.get("health")) > 0)
+		if not force_all and _mpgm_last_sent_ducks.has(nid):
+			var prev: Array = _mpgm_last_sent_ducks[nid] as Array
+			var prev_pos: Vector3 = prev[0] as Vector3
+			var prev_yaw: float = float(prev[1])
+			if prev_pos.distance_squared_to(pos) < 0.0004 and absf(angle_difference(prev_yaw, yaw)) < 0.025 and bool(prev[2]) == moving and bool(prev[3]) == crouching and bool(prev[4]) == alive:
+				continue
+		_mpgm_last_sent_ducks[nid] = [pos, yaw, moving, crouching, alive]
+		batch.append([nid, pos, yaw, moving, crouching, alive])
+	return batch
+
+
+func _broadcast_bot_ducks(reliable_snap: bool = false) -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	if multiplayer.get_peers().is_empty():
+		return
+	var batch: Array = _collect_bot_duck_batch(reliable_snap)
+	if batch.is_empty():
+		return
+	if reliable_snap:
+		zz_mpgm_sync_bot_ducks_reliable_rpc.rpc(batch)
+	else:
+		zz_mpgm_sync_bot_ducks_rpc.rpc(batch)
+
+
+func _resolve_remote_duck_node(nid: int) -> Node:
+	if _mpgm_remote_duck_nodes.has(nid):
+		var cached = _mpgm_remote_duck_nodes[nid]
+		if cached != null and is_instance_valid(cached) and (cached as Node).is_inside_tree():
+			return cached as Node
+		_mpgm_remote_duck_nodes.erase(nid)
+	if duck_player_spawn_parent != null and is_instance_valid(duck_player_spawn_parent):
+		for ch in duck_player_spawn_parent.get_children():
+			if ch == null or not is_instance_valid(ch) or not ("player_presence" in ch):
+				continue
+			var pres = ch.get("player_presence")
+			if pres != null and "network_id" in pres and int(pres.get("network_id")) == nid:
+				_mpgm_remote_duck_nodes[nid] = ch
+				return ch
+	return null
+
+
+func _ingest_bot_ducks_batch(batch: Array, snap: bool) -> void:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		return
+	for item in batch:
+		if not (item is Array) or (item as Array).size() < 6:
+			continue
+		var arr: Array = item as Array
+		var nid: int = int(arr[0])
+		var pos: Vector3 = arr[1] as Vector3
+		var yaw: float = float(arr[2])
+		var moving: bool = bool(arr[3])
+		var crouching: bool = bool(arr[4])
+		var alive: bool = bool(arr[5])
+		_mpgm_remote_duck_targets[nid] = {
+			"pos": pos,
+			"yaw": yaw,
+			"moving": moving,
+			"crouching": crouching,
+			"alive": alive,
+		}
+		if snap:
+			var dnode: Node = _resolve_remote_duck_node(nid)
+			if dnode != null and dnode.has_method("mpgm_apply_remote_bot_pose"):
+				dnode.call("mpgm_apply_remote_bot_pose", pos, yaw, moving, crouching, alive, true, 1.0)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func zz_mpgm_sync_bot_ducks_rpc(batch: Array) -> void:
+	_ingest_bot_ducks_batch(batch, false)
+
+
+@rpc("authority", "call_remote", "reliable")
+func zz_mpgm_sync_bot_ducks_reliable_rpc(batch: Array) -> void:
+	_ingest_bot_ducks_batch(batch, true)
+
+
+func _physics_process(delta: float) -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return
+	if multiplayer.is_server():
+		if duck_players.is_empty() or multiplayer.get_peers().is_empty():
+			return
+		_mpgm_bot_sync_accum += delta
+		_mpgm_bot_heartbeat += delta
+		var interval: float = _mpgm_bot_sync_interval()
+		if _mpgm_bot_sync_accum >= interval:
+			_mpgm_bot_sync_accum = 0.0
+			var force_hb: bool = _mpgm_bot_heartbeat >= 1.0
+			if force_hb:
+				_mpgm_bot_heartbeat = 0.0
+			_broadcast_bot_ducks(force_hb)
+	elif not _mpgm_remote_duck_targets.is_empty():
+		var blend_t: float = clampf(delta * 18.0, 0.0, 1.0)
+		for nid in _mpgm_remote_duck_targets.keys():
+			var dnode: Node = _resolve_remote_duck_node(int(nid))
+			if dnode != null and dnode.has_method("mpgm_apply_remote_bot_pose"):
+				var row: Dictionary = _mpgm_remote_duck_targets[nid] as Dictionary
+				dnode.call(
+					"mpgm_apply_remote_bot_pose",
+					row["pos"] as Vector3,
+					float(row["yaw"]),
+					bool(row["moving"]),
+					bool(row["crouching"]),
+					bool(row["alive"]),
+					false,
+					blend_t
+				)

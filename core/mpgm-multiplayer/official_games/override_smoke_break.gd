@@ -10,9 +10,9 @@ extends "res://minigames/smoke_break/scripts/smoke_break.gd"
 
 var mpgm_owns_spawns: bool = true
 var mpgm_wide_mode: bool = false
-var mpgm_base_fov: float = 34.5
-var mpgm_inhale_fov: float = 31.5
-var mpgm_trolley_fov: float = 32.5
+var mpgm_base_fov: float = 35.5
+var mpgm_inhale_fov: float = 32.5
+var mpgm_trolley_fov: float = 33.5
 var mpgm_seat_count: int = 4
 
 static var _mpgm_cached_fan_parts: Dictionary = {}
@@ -34,12 +34,12 @@ const _SEATS_BAKED_8: Array = [
 # 6-per-row V-angle seats ordered Left -> Right (Left 3 along X-wall, Right 3 along Z-wall),
 # spaced slightly wider apart so 9-12P sits cleanly in 2 rows of up to 6 without crowding.
 const _V_WING_SEATS_6: Array = [
-	[Vector2(3.42, -1.15), 30.0, "left", "death_window", "finish_look_left"],
-	[Vector2(3.04, 0.84), 16.0, "left", "death_window", "finish_look_left"],
-	[Vector2(2.34, 2.72), 0.0, "left", "death_window", "finish_look_left"],
-	[Vector2(1.52, 3.42), -30.0, "right", "death_fan", "finish_look_right"],
-	[Vector2(-0.26, 3.52), -48.0, "right", "death_fan", "finish_look_right"],
-	[Vector2(-2.12, 3.58), -60.0, "right", "death_left", "finish_look_right"],
+	[Vector2(3.52, -1.48), 30.0, "left", "death_window", "finish_look_left"],
+	[Vector2(3.08, 0.68), 16.0, "left", "death_window", "finish_look_left"],
+	[Vector2(2.36, 2.66), 0.0, "left", "death_window", "finish_look_left"],
+	[Vector2(1.38, 3.46), -30.0, "right", "death_fan", "finish_look_right"],
+	[Vector2(-0.56, 3.54), -48.0, "right", "death_fan", "finish_look_right"],
+	[Vector2(-2.54, 3.60), -60.0, "right", "death_left", "finish_look_right"],
 ]
 
 # Camera-aligned horizontal basis vectors (CameraParent yaw -2.34 rad)
@@ -1013,8 +1013,8 @@ func _build_v_corner_bleacher(upper_specs: Array) -> void:
 	var r_start: Vector3 = upper_specs[3]["pos"] as Vector3
 	var r_end: Vector3 = upper_specs[5]["pos"] as Vector3
 
-	_add_wing_deck(root_n, l_start, l_end, 0.55, 0.90, 2.65, 0.86, deck_mat, rail_mat)
-	_add_wing_deck(root_n, r_start, r_end, 0.95, 0.55, 2.65, 0.86, deck_mat, rail_mat)
+	_add_wing_deck(root_n, l_start, l_end, 0.65, 0.98, 2.65, 0.86, deck_mat, rail_mat)
+	_add_wing_deck(root_n, r_start, r_end, 1.02, 0.65, 2.65, 0.86, deck_mat, rail_mat)
 
 	# Side access steps at outer ends of both V-wings
 	var l_dir := Vector3(l_end.x - l_start.x, 0.0, l_end.z - l_start.z).normalized()

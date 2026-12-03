@@ -25,6 +25,11 @@ var _mpgm_wide: float = 1.0
 var _mpgm_corridor_done: bool = false
 var _mpgm_dead_order: Array[int] = []
 var _mpgm_mines_scaled: bool = false
+var _mpgm_bot_sync_accum: float = 0.0
+var _mpgm_bot_heartbeat: float = 0.0
+var _mpgm_last_sent_bots: Dictionary = {} # nid -> [pos, yaw, moving, alive]
+var _mpgm_remote_bot_targets: Dictionary = {} # nid -> {pos, yaw, moving, alive}
+var _mpgm_remote_bot_nodes: Dictionary = {} # nid -> Node3D
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -157,6 +162,7 @@ func spawn_players():
 	if player_spawn_positions.size() < want:
 		_setup_staggered_spawns(clampi(want, 1, 12))
 	super()
+	_schedule_initial_bot_sync()
 
 
 func spawn_mines():
@@ -202,3 +208,166 @@ func _apply_ranked_scores() -> void:
 		if p.lives == p.max_lives:
 			score += 1
 		player_scores[pid] = score
+static func _is_bot_id(nid: int) -> bool:
+	if nid >= 2147480000:
+		return true
+	if Engine.has_meta(&"mpgm_bots"):
+		var bm = Engine.get_meta(&"mpgm_bots")
+		if bm is Dictionary:
+			var bots_dict = (bm as Dictionary).get("bots", null)
+			if bots_dict is Dictionary and (bots_dict as Dictionary).has(nid):
+				return true
+	return false
+
+
+func _mpgm_bot_sync_interval() -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var np = (mp as Dictionary).get("net_perf", null)
+			if np != null and np.has_method("get_bot_sync_interval"):
+				return float(np.call("get_bot_sync_interval", 0.066))
+	return 0.066
+
+
+func _schedule_initial_bot_sync() -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	_mpgm_last_sent_bots.clear()
+	var tree: SceneTree = get_tree()
+	if tree != null and is_inside_tree():
+		tree.create_timer(0.18, false).timeout.connect(func():
+			if is_instance_valid(self) and is_inside_tree():
+				_broadcast_bot_players(true)
+		, CONNECT_ONE_SHOT)
+
+
+func _collect_bot_players_batch(force_all: bool) -> Array:
+	var batch: Array = []
+	var pool: Dictionary = active_players if active_players is Dictionary else {}
+	for raw_nid in pool.keys():
+		var nid: int = int(raw_nid)
+		if not _is_bot_id(nid):
+			continue
+		var p = pool[raw_nid]
+		if not (p is Node3D) or not is_instance_valid(p) or not (p as Node).is_inside_tree():
+			continue
+		var p3: Node3D = p as Node3D
+		var pos: Vector3 = p3.global_position
+		var vis = p.get("visuals") if "visuals" in p else null
+		var yaw: float = (vis as Node3D).rotation.y if (vis is Node3D and is_instance_valid(vis)) else p3.rotation.y
+		var vel: Vector3 = p.get("velocity") as Vector3 if "velocity" in p and p.get("velocity") is Vector3 else Vector3.ZERO
+		var moving: bool = Vector2(vel.x, vel.z).length_squared() > 0.09
+		var alive: bool = (not ("active" in p) or bool(p.get("active"))) and (not ("is_dead" in p) or not bool(p.get("is_dead")))
+		if not force_all and _mpgm_last_sent_bots.has(nid):
+			var prev: Array = _mpgm_last_sent_bots[nid] as Array
+			var prev_pos: Vector3 = prev[0] as Vector3
+			var prev_yaw: float = float(prev[1])
+			if prev_pos.distance_squared_to(pos) < 0.0004 and absf(angle_difference(prev_yaw, yaw)) < 0.025 and bool(prev[2]) == moving and bool(prev[3]) == alive:
+				continue
+		_mpgm_last_sent_bots[nid] = [pos, yaw, moving, alive]
+		batch.append([nid, pos, yaw, moving, alive])
+	return batch
+
+
+func _broadcast_bot_players(reliable_snap: bool = false) -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
+		return
+	if multiplayer.get_peers().is_empty():
+		return
+	var batch: Array = _collect_bot_players_batch(reliable_snap)
+	if batch.is_empty():
+		return
+	if reliable_snap:
+		zz_mpgm_sync_bot_players_reliable_rpc.rpc(batch)
+	else:
+		zz_mpgm_sync_bot_players_rpc.rpc(batch)
+
+
+func _resolve_remote_bot_node(nid: int) -> Node:
+	if _mpgm_remote_bot_nodes.has(nid):
+		var cached = _mpgm_remote_bot_nodes[nid]
+		if cached != null and is_instance_valid(cached) and (cached as Node).is_inside_tree():
+			return cached as Node
+		_mpgm_remote_bot_nodes.erase(nid)
+	var parent_node = get("players_node_parent") if "players_node_parent" in self else null
+	if parent_node is Node and is_instance_valid(parent_node):
+		for ch in (parent_node as Node).get_children():
+			if ch == null or not is_instance_valid(ch) or not ("player_presence" in ch):
+				continue
+			var pres = ch.get("player_presence")
+			if pres != null and "network_id" in pres and int(pres.get("network_id")) == nid:
+				_mpgm_remote_bot_nodes[nid] = ch
+				return ch
+	if active_players is Dictionary and (active_players as Dictionary).has(nid):
+		var ap = active_players[nid]
+		if ap is Node and is_instance_valid(ap):
+			_mpgm_remote_bot_nodes[nid] = ap
+			return ap as Node
+	return null
+
+
+func _ingest_bot_players_batch(batch: Array, snap: bool) -> void:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
+		return
+	for item in batch:
+		if not (item is Array) or (item as Array).size() < 5:
+			continue
+		var arr: Array = item as Array
+		var nid: int = int(arr[0])
+		var pos: Vector3 = arr[1] as Vector3
+		var yaw: float = float(arr[2])
+		var moving: bool = bool(arr[3])
+		var alive: bool = bool(arr[4])
+		_mpgm_remote_bot_targets[nid] = {
+			"pos": pos,
+			"yaw": yaw,
+			"moving": moving,
+			"alive": alive,
+		}
+		if snap:
+			var pnode: Node = _resolve_remote_bot_node(nid)
+			if pnode != null and pnode.has_method("mpgm_apply_remote_bot_pose"):
+				pnode.call("mpgm_apply_remote_bot_pose", pos, yaw, moving, alive, true, 1.0)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func zz_mpgm_sync_bot_players_rpc(batch: Array) -> void:
+	_ingest_bot_players_batch(batch, false)
+
+
+@rpc("authority", "call_remote", "reliable")
+func zz_mpgm_sync_bot_players_reliable_rpc(batch: Array) -> void:
+	_ingest_bot_players_batch(batch, true)
+
+
+func _physics_process(delta: float) -> void:
+	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer():
+		return
+	if multiplayer.is_server():
+		if active_players.is_empty() or multiplayer.get_peers().is_empty():
+			return
+		_mpgm_bot_sync_accum += delta
+		_mpgm_bot_heartbeat += delta
+		var interval: float = _mpgm_bot_sync_interval()
+		if _mpgm_bot_sync_accum >= interval:
+			_mpgm_bot_sync_accum = 0.0
+			var force_hb: bool = _mpgm_bot_heartbeat >= 1.0
+			if force_hb:
+				_mpgm_bot_heartbeat = 0.0
+			_broadcast_bot_players(force_hb)
+	elif not _mpgm_remote_bot_targets.is_empty():
+		var blend_t: float = clampf(delta * 18.0, 0.0, 1.0)
+		for nid in _mpgm_remote_bot_targets.keys():
+			var pnode: Node = _resolve_remote_bot_node(int(nid))
+			if pnode != null and pnode.has_method("mpgm_apply_remote_bot_pose"):
+				var row: Dictionary = _mpgm_remote_bot_targets[nid] as Dictionary
+				pnode.call(
+					"mpgm_apply_remote_bot_pose",
+					row["pos"] as Vector3,
+					float(row["yaw"]),
+					bool(row["moving"]),
+					bool(row["alive"]),
+					false,
+					blend_t
+				)

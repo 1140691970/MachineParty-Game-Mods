@@ -2,12 +2,15 @@ extends RefCounted
 
 ## MPGM Adaptive Network & Render Performance Optimizer (4-12P)
 ## - 1-4P:  Tier 0 (Official vanilla — zero throttling, 100% native smoothness)
-## - 5-8P:  Tier 1 (Balanced — 30Hz player sync, 20Hz prop sync)
-## - 9-12P: Tier 2 (Full 12P — ~22Hz player sync, 15Hz prop sync, shadow budget)
+## - 5-8P:  Tier 1 (Balanced — 30Hz player sync, ~18Hz prop sync, 15Hz bot sync)
+## - 9-12P: Tier 2 (Full 12P — ~22Hz player sync, ~13Hz prop sync, 12.5Hz bot sync,
+##          shadow light budget & GPU particle fill-rate tuning across all peers)
 
 const META_TUNED_TIER := &"_mpgm_sync_tuned_tier"
 const META_ORIG_INTERVAL := &"_mpgm_orig_rep_interval"
 const META_ORIG_DELTA := &"_mpgm_orig_delta_interval"
+const META_PARTICLE_TUNED := &"_mpgm_particle_tuned_tier"
+const META_ORIG_PARTICLE_AMT := &"_mpgm_orig_particle_amount"
 
 static var _cached_count: int = 4
 static var _cached_at_msec: int = -10000
@@ -72,6 +75,17 @@ static func get_input_interval(base_interval: float = 0.033) -> float:
 			return maxf(base_interval, 0.050)
 
 
+static func get_bot_sync_interval(base_interval: float = 0.066) -> float:
+	var tier: int = tier_for_count(live_player_count())
+	match tier:
+		0, 1:
+			return base_interval
+		2:
+			return maxf(base_interval, 0.080)
+		_:
+			return maxf(base_interval, 0.090)
+
+
 static func _is_player_synchronizer(sync: MultiplayerSynchronizer) -> bool:
 	var cur: Node = sync.get_parent()
 	var hops: int = 0
@@ -79,7 +93,7 @@ static func _is_player_synchronizer(sync: MultiplayerSynchronizer) -> bool:
 		if "player_presence" in cur:
 			return true
 		var low: String = String(cur.name).to_lower()
-		if low.contains("player") or low.contains("vehicle") or low.contains("hunter") or low.contains("duck"):
+		if low.contains("player") or low.contains("vehicle") or low.contains("hunter") or low.contains("duck") or low.contains("character"):
 			return true
 		cur = cur.get_parent()
 		hops += 1
@@ -114,18 +128,33 @@ static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int =
 	var target_delta: float = orig_delta
 	match tier:
 		1:
-			target_rep = 0.033 if is_player else 0.050
-			target_delta = 0.033 if is_player else 0.050
+			target_rep = 0.033 if is_player else 0.055
+			target_delta = 0.033 if is_player else 0.055
 		2:
-			target_rep = 0.045 if is_player else 0.066
-			target_delta = 0.050 if is_player else 0.066
+			target_rep = 0.045 if is_player else 0.075
+			target_delta = 0.050 if is_player else 0.075
 		_:
-			target_rep = 0.050 if is_player else 0.080
-			target_delta = 0.066 if is_player else 0.080
+			target_rep = 0.050 if is_player else 0.085
+			target_delta = 0.066 if is_player else 0.085
 
 	# Never speed up a synchronizer that was already configured slower than our target.
 	sync.replication_interval = maxf(orig_rep, target_rep)
 	sync.delta_interval = maxf(orig_delta, target_delta)
+
+
+static func tune_particles(gp: GPUParticles3D, tier: int) -> void:
+	if gp == null or not is_instance_valid(gp):
+		return
+	if not gp.has_meta(META_ORIG_PARTICLE_AMT):
+		gp.set_meta(META_ORIG_PARTICLE_AMT, int(gp.amount))
+	if gp.has_meta(META_PARTICLE_TUNED) and int(gp.get_meta(META_PARTICLE_TUNED)) == tier:
+		return
+	gp.set_meta(META_PARTICLE_TUNED, tier)
+	var orig_amt: int = int(gp.get_meta(META_ORIG_PARTICLE_AMT))
+	if tier <= 1 or orig_amt <= 12:
+		gp.amount = orig_amt
+		return
+	gp.amount = maxi(8, int(round(float(orig_amt) * 0.65)))
 
 
 static func tune_minigame_subtree(root: Node) -> void:
@@ -142,6 +171,8 @@ static func tune_minigame_subtree(root: Node) -> void:
 		var cur: Node = stack.pop_back()
 		if cur is MultiplayerSynchronizer:
 			tune_synchronizer(cur as MultiplayerSynchronizer, count)
+		elif tier >= 2 and cur is GPUParticles3D:
+			tune_particles(cur as GPUParticles3D, tier)
 		elif tier >= 2 and cur is Light3D and not (cur is DirectionalLight3D):
 			var l3: Light3D = cur as Light3D
 			if l3.shadow_enabled:
