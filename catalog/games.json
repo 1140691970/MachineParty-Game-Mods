@@ -6,9 +6,13 @@
     "zh-CN": "机械狂欢游戏模组中心",
     "zh-TW": "機械狂歡遊戲模組中心"
   },
-  "supportedGameVersions": ["v2.1.2"],
+  "supportedGameVersions": [
+    "v2.1.2"
+  ],
   "defaultMaxPlayers": 12,
-  "maxPlayersPresets": [12],
+  "maxPlayersPresets": [
+    12
+  ],
   "coreModules": [
     {
       "id": "mpm-core",
@@ -76,7 +80,13 @@
       "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
       "maxPlayers": 12,
-      "tags": ["race", "survival", "8p", "12p", "bots"],
+      "tags": [
+        "race",
+        "survival",
+        "8p",
+        "12p",
+        "bots"
+      ],
       "name": {
         "zh-CN": "装死躲加特林",
         "zh-TW": "裝死躲加特林",
@@ -103,7 +113,13 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "race", "survival", "8p", "12p"],
+      "tags": [
+        "mpm-core",
+        "race",
+        "survival",
+        "8p",
+        "12p"
+      ],
       "name": {
         "zh-CN": "滚筒嘉年华",
         "zh-TW": "滾筒嘉年華",
@@ -130,7 +146,13 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "party", "arena", "8p", "12p"],
+      "tags": [
+        "mpm-core",
+        "party",
+        "arena",
+        "8p",
+        "12p"
+      ],
       "name": {
         "zh-CN": "泡泡爆破",
         "zh-TW": "泡泡爆破",
@@ -157,7 +179,13 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "survival", "arena", "8p", "12p"],
+      "tags": [
+        "mpm-core",
+        "survival",
+        "arena",
+        "8p",
+        "12p"
+      ],
       "name": {
         "zh-CN": "尖刺圆环",
         "zh-TW": "尖刺圓環",
@@ -184,7 +212,12 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "team-party", "party", "teams"],
+      "tags": [
+        "mpm-core",
+        "team-party",
+        "party",
+        "teams"
+      ],
       "name": {
         "zh-CN": "能源抢夺战",
         "zh-TW": "能源搶奪戰",
@@ -211,7 +244,12 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "team-party", "party", "teams"],
+      "tags": [
+        "mpm-core",
+        "team-party",
+        "party",
+        "teams"
+      ],
       "name": {
         "zh-CN": "炸弹推车",
         "zh-TW": "炸彈推車",
@@ -238,7 +276,13 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "survival", "party", "8p", "12p"],
+      "tags": [
+        "mpm-core",
+        "survival",
+        "party",
+        "8p",
+        "12p"
+      ],
       "name": {
         "zh-CN": "高压绩效",
         "zh-TW": "高壓績效",
@@ -265,7 +309,12 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["mpm-core", "party", "8p", "12p"],
+      "tags": [
+        "mpm-core",
+        "party",
+        "8p",
+        "12p"
+      ],
       "name": {
         "zh-CN": "暗枪分红",
         "zh-TW": "暗槍分紅",
@@ -280,6 +329,34 @@
         "zh-CN": "纯鼠标：点击金条抢钱、点击对手开枪、点击自己或右键缩盾",
         "zh-TW": "純滑鼠：點擊金條搶錢、點擊對手開槍、點擊自己或右鍵縮盾",
         "en": "Mouse only: click gold to grab, rival to shoot, self or RMB to duck"
+      }
+    },
+    {
+      "id": "cut-off-chaos",
+      "version": "0.0.2",
+      "category": "race",
+      "sourceDir": "games/cut-off-chaos",
+      "minPlayers": 1,
+      "maxPlayers": 12,
+      "tags": [
+        "race",
+        "8p",
+        "12p"
+      ],
+      "name": {
+        "zh-CN": "别车大乱斗",
+        "zh-TW": "别车大乱斗",
+        "en": "Cut-Off Chaos"
+      },
+      "summary": {
+        "zh-CN": "别车大乱斗 自定义小游戏。",
+        "zh-TW": "别车大乱斗 自訂小遊戲。",
+        "en": "Cut-Off Chaos custom minigame."
+      },
+      "controls": {
+        "zh-CN": "WASD / 方向键移动",
+        "zh-TW": "WASD / 方向鍵移動",
+        "en": "WASD / Arrows to move"
       }
     }
   ]

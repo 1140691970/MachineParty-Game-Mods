@@ -53,14 +53,8 @@ const LASER_DEATH_TIME := 1.05
 const STEAL_GRACE_TIME := 0.70
 
 const SHOVE_COOLDOWN := 0.85
-const SHOVE_RANGE := 2.10          # 中心距判定，对齐官方移植版（bomb-cart / core-heist / spike-ring 同为 2.1m）
-const SHOVE_COS_HALF := 0.7071     # cos(45°)，仅正前方扇形
-const SHOVE_IMPULSE := 8.5         # 击退初速（m/s），对齐官方移植版
-const SHOVE_DECAY := 24.0          # 线性减速（m/s²），位移 = 8.5²/(2×24) ≈ 1.5m
-const SHOVE_ANIM_LEN := 0.32       # 推人动作时长
-# 人物模型空间的前伸方向；必须转换到骨架空间，不能忽略 Armature 的 90° 旋转。
-# 双臂保持平行朝前，不附加横向偏转。
-const SHOVE_REACH_DIR := Vector3(0.0, -0.08, -1.0)
+const SHOVE_RANGE := 2.35
+const SHOVE_FORCE := 11.5
 
 const OBS_SPAWN_Z := 40.2
 const OBS_DESPAWN_Z := 6.2
@@ -900,6 +894,14 @@ func _build_start_zone() -> void:
 
 	_start_line_mat = _pbr_mat(Color(0.20, 1.0, 0.56), 0.18, 0.10, 0, 0.1, 1.0, Color(0.16, 0.98, 0.52), 2.2)
 	nodes.append(_box(self, Vector3(rw_half * 2.0, 0.04, 0.34), Vector3(0.0, 0.026, START_RETURN_Z), _start_line_mat, "StartGreenLine"))
+	# 起点后缘断崖警示条（Z = 0.14），复活时一眼可见后方悬崖断口
+	var rear_w: float = (_coaster_x_abs() + 0.95) * 2.0
+	var rear_segs: int = 16
+	var seg_w: float = rear_w / float(rear_segs)
+	for rk in range(rear_segs):
+		var rx: float = -rear_w * 0.5 + seg_w * (float(rk) + 0.5)
+		var rmat := yellow_mat if (rk % 2) == 0 else black_mat
+		nodes.append(_box(self, Vector3(seg_w * 0.96, 0.045, 0.26), Vector3(rx, 0.025, 0.14), rmat))
 	_scene["start_zone"] = nodes
 
 
@@ -973,14 +975,14 @@ func _build_bridges_and_lava() -> void:
 	# 深谷底层熔岩河（Y = -12.0m，营造深邃高空悬崖感）
 	_lava_mat = _create_lava_shader_mat()
 	var lava_mesh := PlaneMesh.new()
-	lava_mesh.size = Vector2(36.0, 56.0)
+	lava_mesh.size = Vector2(40.0, 72.0)
 	lava_mesh.subdivide_width = 36
 	lava_mesh.subdivide_depth = 48
 	var lava_mi := MeshInstance3D.new()
 	lava_mi.name = "MoltenLavaLake"
 	lava_mi.mesh = lava_mesh
 	lava_mi.material_override = _lava_mat
-	lava_mi.position = Vector3(0.0, -12.0, 24.0)
+	lava_mi.position = Vector3(0.0, -12.0, 18.0)
 	add_child(lava_mi)
 	_scene["lava"] = lava_mi
 
@@ -1180,8 +1182,6 @@ func start_round(roster: Array) -> void:
 			"grounded": true,
 			"vx": 0.0,
 			"vz": 0.0,
-			"knock_vx": 0.0,
-			"knock_vz": 0.0,
 			"alive": true,
 			"disconnected": false,
 			"dying": false,
@@ -1444,8 +1444,8 @@ func _broadcast_state_snapshot() -> void:
 			float(m["x"]),
 			float(m["y"]),
 			float(m["z"]),
-			float(m["vx"]) + float(m.get("knock_vx", 0.0)),
-			float(m["vz"]) + float(m.get("knock_vz", 0.0)),
+			float(m["vx"]),
+			float(m["vz"]),
 			yaw,
 			bool(m.get("crouching", false)),
 			float(m["invuln"]),
@@ -1729,7 +1729,7 @@ func _physics_process(delta: float) -> void:
 			if (newly_pressed & 4) != 0:
 				_pending_shove = true
 				if _meta.has(_local_pid) and float(_meta[_local_pid].get("shove_cd", 0.0)) <= 0.0 and not bool(_meta[_local_pid].get("dying", false)):
-					_meta[_local_pid]["shove_anim_t"] = SHOVE_ANIM_LEN
+					_meta[_local_pid]["shove_anim_t"] = 0.36
 			if (newly_pressed & 8) != 0:
 				_pending_gadget = true
 			var move_v: Vector2 = loc_in["dir"]
@@ -1848,8 +1848,6 @@ func _step_side_coasters(delta: float) -> void:
 				rm["y"] = 0.38
 				rm["vx"] = 0.0
 				rm["vz"] = 0.0
-				rm["knock_vx"] = 0.0
-				rm["knock_vz"] = 0.0
 				rm["vy"] = 0.0
 				rm["grounded"] = true
 				rm["crouching"] = false
@@ -1907,8 +1905,6 @@ func _complete_coaster_trip(pid: int, coaster_idx: int) -> void:
 	m["vy"] = 0.0
 	m["vx"] = 0.0
 	m["vz"] = 0.0
-	m["knock_vx"] = 0.0
-	m["knock_vz"] = 0.0
 	m["grounded"] = true
 	if bool(m["is_local"]):
 		_exit_turret_mode()
@@ -2122,8 +2118,6 @@ func _trigger_laser_death(pid: int, m: Dictionary) -> void:
 	m["death_timer"] = LASER_DEATH_TIME
 	m["vx"] = 0.0
 	m["vz"] = 0.0
-	m["knock_vx"] = 0.0
-	m["knock_vz"] = 0.0
 	m["vy"] = 0.0
 	m["crouching"] = false
 	m["dir"] = Vector2.ZERO
@@ -2300,15 +2294,6 @@ func _step_players(delta: float) -> void:
 		m["vx"] = lerpf(float(m["vx"]), 0.0, delta * 5.2)
 		m["vz"] = lerpf(float(m["vz"]), 0.0, delta * 5.2)
 
-		# 推人击退：官方移植版同构（初速 + 线性减速），与移动阻尼分离，位移 ≈ 8.5²/(2×24) ≈ 1.5m
-		var kv := Vector2(float(m.get("knock_vx", 0.0)), float(m.get("knock_vz", 0.0)))
-		if kv.length_squared() > 0.0001:
-			dx += kv.x * delta
-			dz += kv.y * delta
-			kv = kv.move_toward(Vector2.ZERO, SHOVE_DECAY * delta)
-			m["knock_vx"] = kv.x
-			m["knock_vz"] = kv.y
-
 		# 不再在主跑道边强行阻挡 X，允许被大摆锤侧面撞飞或走偏时掉下悬崖！
 		m["x"] = clampf(float(m["x"]) + dx, -outer_x_bound, outer_x_bound)
 		m["z"] = clampf(float(m["z"]) + dz, 0.5, TRACK_DEPTH - 0.6)
@@ -2375,8 +2360,6 @@ func _check_coaster_boarding(pid: int, m: Dictionary) -> void:
 			m["y"] = 0.38
 			m["vx"] = 0.0
 			m["vz"] = 0.0
-			m["knock_vx"] = 0.0
-			m["knock_vz"] = 0.0
 			m["crouching"] = false
 			if bool(m["is_local"]):
 				_enter_turret_mode()
@@ -2509,8 +2492,6 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 	m["y"] = 0.0
 	m["vx"] = 0.0
 	m["vz"] = 0.0
-	m["knock_vx"] = 0.0
-	m["knock_vz"] = 0.0
 	m["vy"] = 0.0
 	m["grounded"] = true
 	m["crouching"] = false
@@ -2532,11 +2513,12 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 
 func _do_shove(pid: int, m: Dictionary) -> void:
 	m["shove_cd"] = SHOVE_COOLDOWN
-	m["shove_anim_t"] = SHOVE_ANIM_LEN
+	m["shove_anim_t"] = 0.36
 	var ap_self = m.get("anim", null)
 	if ap_self is AnimationPlayer and is_instance_valid(ap_self):
 		var ap_s := ap_self as AnimationPlayer
-		if ap_s.has_animation(&"mp_mod/shove") and ap_s.current_animation != &"mp_mod/shove":
+		if ap_s.has_animation(&"mp_mod/shove"):
+			ap_s.stop()
 			ap_s.play(&"mp_mod/shove")
 	if bool(m["is_local"]) and _sfx_shove != null:
 		_sfx_shove.play()
@@ -2562,12 +2544,12 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		var dist := delta_p.length()
 		if dist <= SHOVE_RANGE and dist > 0.05:
 			var to_target: Vector2 = delta_p / dist
-			if to_target.dot(aim_dir) < SHOVE_COS_HALF:
+			if to_target.dot(aim_dir) < 0.57:
 				continue
 			var push: Vector2 = to_target
-			om["knock_vx"] = push.x * SHOVE_IMPULSE
-			om["knock_vz"] = push.y * SHOVE_IMPULSE
-			om["shoved_anim_t"] = _shoved_anim_length(om)
+			om["vx"] = float(om["vx"]) + push.x * SHOVE_FORCE
+			om["vz"] = float(om["vz"]) + push.y * SHOVE_FORCE
+			om["shoved_anim_t"] = 0.42
 			hit_any = true
 
 			if bool(om.get("has_item", false)) and not bool(m.get("has_item", false)) and float(om.get("steal_grace", 0.0)) <= 0.0:
@@ -2586,17 +2568,6 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		_shake_trauma = maxf(_shake_trauma, 0.22)
 		if not stolen_msg.is_empty():
 			_show_banner(stolen_msg, Color("#6effa8"), 2.4)
-
-
-func _shoved_anim_length(m: Dictionary) -> float:
-	var ap = m.get("anim", null)
-	if ap is AnimationPlayer and is_instance_valid(ap):
-		var player_ap := ap as AnimationPlayer
-		if player_ap.has_animation(&"mp_mod/shoved"):
-			var anim := player_ap.get_animation(&"mp_mod/shoved")
-			if anim is Animation and (anim as Animation).length > 0.05:
-				return (anim as Animation).length
-	return 0.42
 
 
 func _use_gadget(pid: int, m: Dictionary) -> void:
@@ -2801,7 +2772,7 @@ func _update_tp_camera(delta: float) -> void:
 	var focus := Vector3(px, look_y, pz)
 	var horiz_dist: float = TP_CAM_DIST * cos(TP_CAM_PITCH)
 	var vert_off: float = TP_CAM_HEIGHT - sin(TP_CAM_PITCH) * TP_CAM_DIST * 0.50
-	var desired := Vector3(px, maxf(1.20, py + vert_off), maxf(0.25, pz - horiz_dist))
+	var desired := Vector3(px, maxf(1.20, py + vert_off), pz - horiz_dist)
 
 	_cam.position = _cam.position.lerp(desired, clampf(delta * 14.0, 0.0, 1.0)) + shake
 	if _cam.position.distance_to(focus) > 0.15:
@@ -3324,111 +3295,113 @@ func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_s
 	root.add_child(label)
 	return {"root": root, "visual": visual, "label": label, "anim": anim}
 
+func _mp_scan_dir_for_shove_anim(dir_path: String) -> Animation:
+	var d := DirAccess.open(dir_path)
+	if d == null:
+		return null
+	d.list_dir_begin()
+	var fname: String = d.get_next()
+	while not fname.is_empty():
+		if not d.current_is_dir():
+			var low: String = fname.to_lower()
+			if (low.ends_with(".res") or low.ends_with(".tres") or low.ends_with(".anim")) and (low.contains("shove") or low.contains("push")) and not low.contains("shoved") and not low.contains("pushed"):
+				var full_p: String = dir_path.path_join(fname)
+				var res = _mp_opt(full_p)
+				if res is Animation:
+					var dup: Animation = (res as Animation).duplicate()
+					dup.loop_mode = Animation.LOOP_NONE
+					d.list_dir_end()
+					return dup
+		fname = d.get_next()
+	d.list_dir_end()
+	return null
+
+
 func _mp_load_or_build_shove_anim(ap: AnimationPlayer, rig: Node3D) -> Animation:
 	if _mp_shove_anim_checked:
 		return _mp_shove_anim_cache
+	_mp_shove_anim_checked = true
+
+	for raw_name in ap.get_animation_list():
+		var aname: String = str(raw_name).to_lower()
+		if (aname.contains("shove") or aname.contains("push")) and not aname.contains("shoved") and not aname.contains("pushed"):
+			var built_a: Animation = ap.get_animation(StringName(raw_name))
+			if built_a is Animation:
+				var dup_b: Animation = (built_a as Animation).duplicate()
+				dup_b.loop_mode = Animation.LOOP_NONE
+				_mp_shove_anim_cache = dup_b
+				return _mp_shove_anim_cache
+
+	var direct_paths: Array[String] = [
+		"res://minigames/disco_dodge/animations/shove_main2.res",
+		"res://minigames/disco_dodge/animations/shove_main.res",
+		"res://minigames/disco_dodge/animations/shove.res",
+		"res://minigames/disco_dodge/animations/shoving.res",
+		"res://animations/shove.res",
+		"res://animations/shove_main.res",
+		"res://animations/push.res",
+		"res://animations/pushing.res",
+	]
+	for dp in direct_paths:
+		var res = _mp_opt(dp)
+		if res is Animation:
+			var dup_d: Animation = (res as Animation).duplicate()
+			dup_d.loop_mode = Animation.LOOP_NONE
+			_mp_shove_anim_cache = dup_d
+			return _mp_shove_anim_cache
+
+	var scan_dirs: Array[String] = [
+		"res://minigames/disco_dodge/animations",
+		"res://animations",
+	]
+	var mg_root := DirAccess.open("res://minigames")
+	if mg_root != null:
+		mg_root.list_dir_begin()
+		var sub: String = mg_root.get_next()
+		while not sub.is_empty():
+			if mg_root.current_is_dir() and not sub.begins_with("."):
+				scan_dirs.append("res://minigames/" + sub + "/animations")
+			sub = mg_root.get_next()
+		mg_root.list_dir_end()
+
+	for sd in scan_dirs:
+		var found: Animation = _mp_scan_dir_for_shove_anim(sd)
+		if found != null:
+			_mp_shove_anim_cache = found
+			return _mp_shove_anim_cache
+
 	var sk := rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
 	if sk == null:
-		push_warning("[MPGM][play-dead-gatling] shove anim skipped: Armature/Skeleton3D missing")
 		return null
-
-	# 官方模型的 rest 是张臂姿态；必须从官方 idle 出发，不能把 rest 当作站立姿态。
-	var idle := _mp_opt(MP_IDLE) as Animation
-	if idle == null and ap.has_animation(&"standing idle"):
-		idle = ap.get_animation(&"standing idle")
-	if idle == null:
-		push_warning("[MPGM][play-dead-gatling] shove anim skipped: official idle missing")
-		return null
-	var idle_pose: Array[Transform3D] = []
-	for i in range(sk.get_bone_count()):
-		idle_pose.append(sk.get_bone_rest(i))
-	for tidx in range(idle.get_track_count()):
-		var path: NodePath = idle.track_get_path(tidx)
-		if path.get_subname_count() != 1 or str(path.get_concatenated_names()) != "Armature/Skeleton3D":
-			continue
-		var b_idx: int = sk.find_bone(str(path.get_subname(0)))
+	var anim := Animation.new()
+	anim.length = 0.36
+	anim.loop_mode = Animation.LOOP_NONE
+	var bone_deltas: Array = [
+		["spine", Vector3(deg_to_rad(6.0), 0.0, 0.0), Vector3(deg_to_rad(14.0), 0.0, 0.0)],
+		["chest", Vector3(deg_to_rad(6.0), 0.0, 0.0), Vector3(deg_to_rad(16.0), 0.0, 0.0)],
+		["shoulder.L", Vector3(deg_to_rad(-8.0), 0.0, deg_to_rad(-14.0)), Vector3(deg_to_rad(-16.0), deg_to_rad(10.0), deg_to_rad(-28.0))],
+		["upper_arm.L", Vector3(deg_to_rad(-14.0), deg_to_rad(10.0), deg_to_rad(-42.0)), Vector3(deg_to_rad(-20.0), deg_to_rad(16.0), deg_to_rad(-86.0))],
+		["forearm.L", Vector3(deg_to_rad(42.0), 0.0, deg_to_rad(24.0)), Vector3(deg_to_rad(6.0), 0.0, deg_to_rad(4.0))],
+		["hand.L", Vector3(deg_to_rad(10.0), 0.0, 0.0), Vector3(deg_to_rad(-42.0), 0.0, 0.0)],
+		["shoulder.R", Vector3(deg_to_rad(8.0), 0.0, deg_to_rad(-14.0)), Vector3(deg_to_rad(16.0), deg_to_rad(-10.0), deg_to_rad(-28.0))],
+		["upper_arm.R", Vector3(deg_to_rad(14.0), deg_to_rad(-10.0), deg_to_rad(-42.0)), Vector3(deg_to_rad(20.0), deg_to_rad(-16.0), deg_to_rad(-86.0))],
+		["forearm.R", Vector3(deg_to_rad(-42.0), 0.0, deg_to_rad(24.0)), Vector3(deg_to_rad(-6.0), 0.0, deg_to_rad(4.0))],
+		["hand.R", Vector3(deg_to_rad(-10.0), 0.0, 0.0), Vector3(deg_to_rad(42.0), 0.0, 0.0)],
+	]
+	for bd in bone_deltas:
+		var bname: String = str(bd[0])
+		var b_idx: int = sk.find_bone(bname)
 		if b_idx < 0:
 			continue
-		var pose: Transform3D = idle_pose[b_idx]
-		match idle.track_get_type(tidx):
-			Animation.TYPE_ROTATION_3D:
-				pose.basis = Basis(idle.rotation_track_interpolate(tidx, 0.0))
-			Animation.TYPE_POSITION_3D:
-				pose.origin = idle.position_track_interpolate(tidx, 0.0)
-		idle_pose[b_idx] = pose
-
-	# 沿节点父链求出骨架到人物模型的变换，包含 Armature 的 90° 旋转。
-	# 不使用世界坐标，因此同一动画可随人物朝向旋转，不会锁在左侧或某个世界方向。
-	var sk_to_rig: Transform3D = sk.transform
-	var ancestor := sk.get_parent() as Node3D
-	while ancestor != null and ancestor != rig:
-		sk_to_rig = ancestor.transform * sk_to_rig
-		ancestor = ancestor.get_parent() as Node3D
-	if ancestor != rig:
-		push_warning("[MPGM][play-dead-gatling] shove anim skipped: invalid skeleton hierarchy")
-		return null
-	var reach_skel: Vector3 = (sk_to_rig.basis.inverse() * SHOVE_REACH_DIR).normalized()
-	var push_pose: Array[Transform3D] = idle_pose.duplicate()
-	for side in [".L", ".R"]:
-		# 父链使用已求解的姿态；先上臂后前臂，让肘部到手腕也平行向前伸直。
-		for segment in [["upper_arm", "forearm"], ["forearm", "hand"]]:
-			var b_idx: int = sk.find_bone(str(segment[0]) + side)
-			var child_idx: int = sk.find_bone(str(segment[1]) + side)
-			if b_idx < 0 or child_idx < 0 or sk.get_bone_parent(child_idx) != b_idx:
-				push_warning("[MPGM][play-dead-gatling] shove anim skipped: incomplete arm chain")
-				return null
-			var aimed = _mp_aim_bone_quat(sk, b_idx, child_idx, reach_skel, push_pose)
-			if aimed == null:
-				push_warning("[MPGM][play-dead-gatling] shove anim skipped: invalid arm direction")
-				return null
-			var pose: Transform3D = push_pose[b_idx]
-			pose.basis = Basis(aimed as Quaternion)
-			push_pose[b_idx] = pose
-
-	var anim := Animation.new()
-	anim.length = SHOVE_ANIM_LEN
-	anim.loop_mode = Animation.LOOP_NONE
-	# 完整写入 idle 基线，避免跑步动画遗留的肩部/肘部姿态污染推搡动作。
-	for i in range(sk.get_bone_count()):
-		var idle_q: Quaternion = idle_pose[i].basis.get_rotation_quaternion().normalized()
-		var push_q: Quaternion = push_pose[i].basis.get_rotation_quaternion().normalized()
-		_mp_add_shove_track(anim, sk.get_bone_name(i), idle_q, push_q)
-		var tidx: int = anim.add_track(Animation.TYPE_POSITION_3D)
-		anim.track_set_path(tidx, NodePath("Armature/Skeleton3D:" + sk.get_bone_name(i)))
-		anim.position_track_insert_key(tidx, 0.0, idle_pose[i].origin)
-		anim.position_track_insert_key(tidx, SHOVE_ANIM_LEN, idle_pose[i].origin)
+		var rest_q: Quaternion = sk.get_bone_rest(b_idx).basis.get_rotation_quaternion().normalized()
+		var q_wind: Quaternion = (rest_q * Quaternion.from_euler(bd[1] as Vector3)).normalized()
+		var q_push: Quaternion = (rest_q * Quaternion.from_euler(bd[2] as Vector3)).normalized()
+		var tidx: int = anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(tidx, NodePath("Armature/Skeleton3D:" + bname))
+		anim.rotation_track_insert_key(tidx, 0.0, rest_q)
+		anim.rotation_track_insert_key(tidx, 0.06, q_wind)
+		anim.rotation_track_insert_key(tidx, 0.14, q_push)
+		anim.rotation_track_insert_key(tidx, 0.24, q_push)
+		anim.rotation_track_insert_key(tidx, 0.36, rest_q)
 	_mp_shove_anim_cache = anim
-	_mp_shove_anim_checked = true
-	return anim
-
-
-func _mp_add_shove_track(anim: Animation, bname: String, idle_q: Quaternion, push_q: Quaternion) -> void:
-	var tidx: int = anim.add_track(Animation.TYPE_ROTATION_3D)
-	anim.track_set_path(tidx, NodePath("Armature/Skeleton3D:" + bname))
-	anim.rotation_track_insert_key(tidx, 0.0, idle_q)
-	anim.rotation_track_insert_key(tidx, 0.10, push_q)
-	anim.rotation_track_insert_key(tidx, 0.18, push_q)
-	anim.rotation_track_insert_key(tidx, SHOVE_ANIM_LEN, idle_q)
-
-
-func _mp_shove_pose_global(sk: Skeleton3D, b_idx: int, poses: Array[Transform3D]) -> Transform3D:
-	var pose: Transform3D = poses[b_idx]
-	var parent_idx: int = sk.get_bone_parent(b_idx)
-	while parent_idx >= 0:
-		pose = poses[parent_idx] * pose
-		parent_idx = sk.get_bone_parent(parent_idx)
-	return pose
-
-
-## 用骨骼到子骨骼的真实方向求最短弧旋转，不假设局部 +Y，也不重建丢失扭转的 Basis。
-func _mp_aim_bone_quat(sk: Skeleton3D, b_idx: int, child_idx: int, target_dir_skel: Vector3, poses: Array[Transform3D]) -> Variant:
-	var parent_idx: int = sk.get_bone_parent(b_idx)
-	var parent_basis: Basis = Basis.IDENTITY
-	if parent_idx >= 0:
-		parent_basis = _mp_shove_pose_global(sk, parent_idx, poses).basis
-	var local_target: Vector3 = (parent_basis.inverse() * target_dir_skel).normalized()
-	var source: Vector3 = (poses[b_idx].basis * poses[child_idx].origin).normalized()
-	if source.length_squared() < 0.5 or local_target.length_squared() < 0.5:
-		return null
-	var base_q: Quaternion = poses[b_idx].basis.get_rotation_quaternion().normalized()
-	return (Quaternion(source, local_target) * base_q).normalized()
+	return _mp_shove_anim_cache

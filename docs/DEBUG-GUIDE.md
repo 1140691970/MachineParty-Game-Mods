@@ -2,8 +2,8 @@
 
 本指南介绍如何在 **Windows PowerShell** 中通过 `scripts/debug-game.mjs`（`npm run debug:game`）直接拉起自定义 Mod 小游戏调试窗口，用于本地联调、断点与日志排查。
 
-> [!IMPORTANT]
-> **CMD 与 PowerShell 写法区别**：
+> [!IMPORTANT] > **CMD 与 PowerShell 写法区别**：
+>
 > - **CMD 命令提示符**（提示符为 `C:\...>`）：**不要加单引号**，直接写 `--`：  
 >   `npm run debug:game -- template-arena --players=8`
 > - **PowerShell**（提示符为 `PS C:\...>`）：`--` 需要加单引号 **`'--'`**：  
@@ -56,8 +56,8 @@ npm run debug:game '--' --list
 # 1. 默认拉起 play-dead-gatling（8 人，1280x720 窗口）
 npm run debug:game
 
-# 2. 指定 Mod 小游戏、模拟人数（1~16）与分辨率
-npm run debug:game '--' play-dead-gatling --players=16 --resolution=1280x720
+# 2. 指定 Mod 小游戏、模拟人数（1~12）与分辨率
+npm run debug:game '--' play-dead-gatling --players=12 --resolution=1280x720
 npm run debug:game '--' template-arena --players=8
 npm run debug:game '--' template-sprint --players=12
 
@@ -69,17 +69,17 @@ npm run debug:game '--' play-dead-gatling --players=8 --screenshot="dist/debug-s
 
 # 5. 无头 Smoke 自检（校验所有角色官方 GLB 模型加载且无脚本报错）
 npm run debug:game '--' play-dead-gatling --players=8 --smoke
-npm run debug:game '--' play-dead-gatling --players=16 --smoke
+npm run debug:game '--' play-dead-gatling --players=12 --smoke
 ```
 
 ### 调试窗口内快捷键
 
-| 按键 | 功能 |
-| :--- | :--- |
-| `F5` | 重新开始当前回合 |
-| `F6` | 切换 `8P` / `12P` 模拟玩家人数 |
-| `F8` | 切换鼠标捕获 / 显示光标（第一人称关卡推荐用于切出鼠标） |
-| `F12` | 保存当前画面 PNG 截图到 `dist/debug-screenshots/` |
+| 按键  | 功能                                                    |
+| :---- | :------------------------------------------------------ |
+| `F5`  | 重新开始当前回合                                        |
+| `F6`  | 切换 `8P` / `12P` 模拟玩家人数                          |
+| `F8`  | 切换鼠标捕获 / 显示光标（第一人称关卡推荐用于切出鼠标） |
+| `F12` | 保存当前画面 PNG 截图到 `dist/debug-screenshots/`       |
 
 ---
 
