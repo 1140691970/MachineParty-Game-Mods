@@ -47,10 +47,93 @@ class BaseCoopBrain:
 
 
 class ManufactureGunBrain extends BaseCoopBrain:
+	## 枪械工厂人机策略：
+	## 1. 开局超过 20 秒（21~27s）后才允许启动组装，此前全部人机仅随机游走。
+	## 2. 整场对局最多只有 1 名人机可认领组装资格，其余人机整场仅随机游走、不抢零件不装枪。
+	## 3. 组装人机会逐件组装，有概率拿错零件并发现拿错后丢弃重拿正确零件，最终完成装枪。
+	## 4. 装好枪后开火间隔严格 >= 5 秒（5.2~8.2s），且每 4 枪中最多只有 1 枪瞄准目标（其余 3 枪明显偏射，保证最多 4 中 1）。
+	const _META_ASSEMBLER_ID := &"mpgm_gun_factory_assembler_id"
+	const _ARENA_CENTER := Vector3(1.5, 0.0, 0.0)
+	const _MIN_SHOOT_INTERVAL := 5.2
+	const _MAX_SHOOT_INTERVAL := 8.2
+	const _WRONG_PART_CHANCE := 0.40
+
 	var _workstation = null
 	var _target_item = null
 	var _interact_cd: float = 0.0
 	var _shoot_cd: float = 0.0
+	var _post_shot_hold: float = 0.0
+
+	# 随机游走状态
+	var _wander_dir: Vector3 = Vector3.ZERO
+	var _wander_timer: float = 0.0
+	var _pause_timer: float = 0.0
+
+	# 延迟组装与拿错纠错状态
+	var _elapsed: float = 0.0
+	var _start_assemble_delay: float = 23.0
+	var _step_pause_timer: float = 0.0
+	var _rolled_seq_idx: int = -1
+	var _want_wrong_item: bool = false
+	var _wrong_realize_timer: float = 0.0
+	var _gun_cd_initialized: bool = false
+
+	# 4 枪最多中 1 枪循环计数
+	var _shot_cycle_idx: int = 0
+	var _accurate_slot: int = 0
+
+	func _init(prof: Dictionary, wd, bot_number: int = 1) -> void:
+		super._init(prof, wd, bot_number)
+		_start_assemble_delay = randf_range(21.0, 27.0)
+		_accurate_slot = randi_range(0, 3)
+
+	func _pick_wander_dir(pos: Vector3) -> Vector3:
+		var ang := randf_range(0.0, TAU)
+		var dir := Vector3(cos(ang), 0.0, sin(ang))
+		if pos.x < -5.5 or pos.x > 9.5 or pos.z < -9.5 or pos.z > 9.5:
+			var inward := _safe_dir(_ARENA_CENTER - pos)
+			if inward != Vector3.ZERO:
+				dir = _safe_dir(inward * 1.4 + dir * 0.6)
+		return dir if dir != Vector3.ZERO else Vector3(1.0, 0.0, 0.0)
+
+	func _tick_wander(actor: Node3D, delta: float) -> void:
+		var pos := actor.global_position
+		if _pause_timer > 0.0:
+			_pause_timer -= delta
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
+			return
+
+		_wander_timer -= delta
+		if _wander_timer <= 0.0 or _wander_dir.length_squared() < 0.001:
+			if _wander_dir.length_squared() >= 0.001 and randf() < 0.20:
+				_pause_timer = randf_range(0.35, 0.85)
+				_wander_dir = Vector3.ZERO
+				_apply_watchdog(actor, Vector3.ZERO, delta, true)
+				_desired_move = Vector3.ZERO
+				apply_inputs(actor)
+				return
+			_wander_dir = _pick_wander_dir(pos)
+			_wander_timer = randf_range(1.2, 2.8)
+
+		var wd := _apply_watchdog(actor, _wander_dir, delta, false)
+		if wd["retarget"]:
+			var esc: Vector3 = _safe_dir(wd["dir"])
+			_wander_dir = esc if esc != Vector3.ZERO else _pick_wander_dir(pos)
+			_wander_timer = randf_range(1.0, 2.2)
+
+		_desired_move = wd["dir"]
+		if _desired_move.length_squared() > 0.001:
+			_face_dir(actor, _desired_move)
+		apply_inputs(actor)
+
+	func _try_claim_assembler_slot(actor: Node3D, game: Node) -> bool:
+		var my_id: int = actor.get_instance_id()
+		if game.has_meta(_META_ASSEMBLER_ID):
+			return int(game.get_meta(_META_ASSEMBLER_ID)) == my_id
+		game.set_meta(_META_ASSEMBLER_ID, my_id)
+		return true
 
 	func _find_own_workstation(actor: Node, game: Node):
 		var ws_list = game.get("workstations")
@@ -70,7 +153,7 @@ class ManufactureGunBrain extends BaseCoopBrain:
 					return ws
 		return null
 
-	func _find_matching_item(actor: Node3D, game: Node, needed_var: int):
+	func _find_item(actor: Node3D, game: Node, needed_var: int, prefer_wrong: bool):
 		var items_pool = game.get("items")
 		var pool: Array = []
 		if items_pool is Array:
@@ -78,9 +161,10 @@ class ManufactureGunBrain extends BaseCoopBrain:
 		elif game.get("items_node_parent") is Node:
 			pool = (game.get("items_node_parent") as Node).get_children()
 		var pos := actor.global_position
-		var best = null
-		var best_d2 := INF
-		var allow_wrong := randf() < float(profile.get("mistake_rate", 0.1)) * 0.25
+		var best_match = null
+		var best_match_d2 := INF
+		var best_wrong = null
+		var best_wrong_d2 := INF
 		for it in pool:
 			if not (it is Node3D) or not is_instance_valid(it):
 				continue
@@ -91,13 +175,18 @@ class ManufactureGunBrain extends BaseCoopBrain:
 			var v: int = int(it.get("variation")) if "variation" in it else 0
 			if v <= 0:
 				continue
-			if not allow_wrong and v != needed_var:
-				continue
 			var d2 := pos.distance_squared_to((it as Node3D).global_position)
-			if d2 < best_d2:
-				best_d2 = d2
-				best = it
-		return best
+			if needed_var == 0 or v == needed_var:
+				if d2 < best_match_d2:
+					best_match_d2 = d2
+					best_match = it
+			else:
+				if d2 < best_wrong_d2:
+					best_wrong_d2 = d2
+					best_wrong = it
+		if prefer_wrong and best_wrong != null:
+			return best_wrong
+		return best_match
 
 	func _nearest_alive_rival(actor: Node3D, game: Node):
 		var players_dict = game.get("active_players")
@@ -126,36 +215,84 @@ class ManufactureGunBrain extends BaseCoopBrain:
 			apply_inputs(actor)
 			return
 
-		_interact_cd -= delta
-		_shoot_cd -= delta
+		_elapsed += delta
+		_interact_cd = maxf(0.0, _interact_cd - delta)
+		_shoot_cd = maxf(0.0, _shoot_cd - delta)
+		_post_shot_hold = maxf(0.0, _post_shot_hold - delta)
+
+		# 超过 20 秒前，所有人都只随机游走
+		if _elapsed < _start_assemble_delay:
+			_tick_wander(actor, delta)
+			return
+
+		# 整场最多只有 1 名人机可以认领组装资格，其余人机整场只随机游走
+		if not _try_claim_assembler_slot(actor, game):
+			var stray_held: int = int(actor.get("held_item_variation")) if "held_item_variation" in actor else 0
+			if stray_held != 0 and actor.has_method("try_drop_item"):
+				actor.try_drop_item()
+			_tick_wander(actor, delta)
+			return
+
 		var pos := actor.global_position
 
-		# Phase A: Has assembled gun -> chase & shoot rivals
+		# Phase A: 已装好枪 -> 慢速漫步 + 至少间隔 5 秒才开一枪，且每 4 枪最多 1 枪瞄准
 		if "has_gun" in actor and bool(actor.get("has_gun")):
+			if not _gun_cd_initialized:
+				_gun_cd_initialized = true
+				_shoot_cd = randf_range(_MIN_SHOOT_INTERVAL, _MAX_SHOOT_INTERVAL)
+			if _post_shot_hold > 0.0:
+				_desired_move = Vector3.ZERO
+				_apply_watchdog(actor, Vector3.ZERO, delta, true)
+				apply_inputs(actor)
+				return
 			var target = _nearest_alive_rival(actor, game)
 			if target != null:
 				var to_t := _xz((target as Node3D).global_position - pos)
-				_face_dir(actor, to_t)
-				var move_dir := to_t.normalized() if to_t.length() > 3.0 else Vector3.ZERO
-				if _shoot_cd <= 0.0 and to_t.length() <= 14.0:
-					if randf() > float(profile.get("aim_jitter_rad", 0.1)):
-						_face_dir(actor, to_t)
+				var dist := to_t.length()
+				if _shoot_cd <= 0.0 and dist <= 14.0 and dist > 0.1:
+					if _shot_cycle_idx == 0:
+						_accurate_slot = randi_range(0, 3)
+					var is_accurate: bool = (_shot_cycle_idx == _accurate_slot)
+					_shot_cycle_idx = (_shot_cycle_idx + 1) % 4
+					var aim_dir := to_t
+					if is_accurate:
+						aim_dir = to_t.rotated(Vector3.UP, randf_range(-0.06, 0.06))
 					else:
-						_face_dir(actor, to_t.rotated(Vector3.UP, randf_range(-0.25, 0.25)))
+						var miss_sign: float = -1.0 if randf() < 0.5 else 1.0
+						aim_dir = to_t.rotated(Vector3.UP, deg_to_rad(randf_range(30.0, 58.0)) * miss_sign)
+					_face_dir(actor, aim_dir)
 					if actor.has_method("gun_shot_rpc"):
 						actor.gun_shot_rpc.rpc()
-					_shoot_cd = maxf(0.35, float(profile.get("action_interval", 0.35)) * 2.0)
-				var wd := _apply_watchdog(actor, move_dir, delta, false)
-				_desired_move = wd["dir"]
-				apply_inputs(actor)
+					_shoot_cd = randf_range(_MIN_SHOOT_INTERVAL, _MAX_SHOOT_INTERVAL)
+					_post_shot_hold = 0.25
+					_desired_move = Vector3.ZERO
+					apply_inputs(actor)
+					return
+				# 冷却期间保持中等距离缓慢游走，不贴脸紧逼
+				if dist > 9.5:
+					var wd_ch := _apply_watchdog(actor, _safe_dir(to_t), delta, false)
+					_desired_move = wd_ch["dir"]
+					if _desired_move.length_squared() > 0.001:
+						_face_dir(actor, _desired_move)
+					apply_inputs(actor)
+				else:
+					_tick_wander(actor, delta)
+			else:
+				_tick_wander(actor, delta)
+			return
+
+		# 逐件组装节奏停顿（拿错发现后或装完一个零件后的短暂停顿）
+		if _step_pause_timer > 0.0:
+			_step_pause_timer -= delta
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			_desired_move = Vector3.ZERO
+			apply_inputs(actor)
 			return
 
 		if _workstation == null or not is_instance_valid(_workstation):
 			_workstation = _find_own_workstation(actor, game)
 		if _workstation == null:
-			var wd_idle := _apply_watchdog(actor, Vector3.ZERO, delta, false)
-			_desired_move = wd_idle["dir"]
-			apply_inputs(actor)
+			_tick_wander(actor, delta)
 			return
 
 		var raw_in_range = actor.get("interacts_in_range") if "interacts_in_range" in actor else null
@@ -166,7 +303,7 @@ class ManufactureGunBrain extends BaseCoopBrain:
 		var seq_idx: int = int(_workstation.get("current_item_sequence_index")) if "current_item_sequence_index" in _workstation else 0
 		var needed_var: int = int(seq[seq_idx]) if seq_idx >= 0 and seq_idx < seq.size() else 0
 
-		# Phase B: Workstation already has finished gun -> go pick it up
+		# Phase B: 工作台已组装出成品枪 -> 前往拾取
 		if "has_gun" in _workstation and bool(_workstation.get("has_gun")):
 			if held_var != 0 and actor.has_method("try_drop_item"):
 				actor.try_drop_item()
@@ -174,20 +311,44 @@ class ManufactureGunBrain extends BaseCoopBrain:
 				if actor.has_method("set_has_gun_rpc") and _workstation.has_method("set_has_gun_rpc"):
 					actor.set_has_gun_rpc.rpc(true)
 					_workstation.set_has_gun_rpc.rpc(false)
-					_interact_cd = 0.3
+					_gun_cd_initialized = true
+					_shoot_cd = randf_range(_MIN_SHOOT_INTERVAL, _MAX_SHOOT_INTERVAL)
+					_interact_cd = 0.5
 					return
 			var to_ws := _safe_dir((_workstation as Node3D).global_position - pos)
 			var wd_ws := _apply_watchdog(actor, to_ws, delta, false)
 			_desired_move = wd_ws["dir"]
+			if _desired_move.length_squared() > 0.001:
+				_face_dir(actor, _desired_move)
 			apply_inputs(actor)
 			return
 
-		# Phase C: Holding an item -> deliver to own workstation (or drop if wrong)
+		# Phase C: 手持零件 -> 送到工作台；若发现拿错了则丢弃并重新拿正确的
 		if held_var != 0:
-			if needed_var != 0 and held_var != needed_var and actor.has_method("try_drop_item"):
-				actor.try_drop_item()
-				_interact_cd = 0.25
+			if needed_var != 0 and held_var != needed_var:
+				_wrong_realize_timer -= delta
+				var at_ws: bool = in_range.has(_workstation)
+				if at_ws or _wrong_realize_timer <= 0.0:
+					if at_ws and _workstation.has_method("wrong_item_tried"):
+						_workstation.wrong_item_tried()
+					var dropped_ref = actor.get("held_item_reference") if "held_item_reference" in actor else null
+					if actor.has_method("try_drop_item"):
+						actor.try_drop_item()
+					if watchdog != null and dropped_ref != null and is_instance_valid(dropped_ref):
+						watchdog.blacklist((dropped_ref as Node).get_instance_id(), 5.0)
+					_want_wrong_item = false
+					_target_item = null
+					_step_pause_timer = randf_range(0.8, 1.5)
+					_interact_cd = 0.5
+					return
+				var to_ws_wrong := _safe_dir((_workstation as Node3D).global_position - pos)
+				var wd_w := _apply_watchdog(actor, to_ws_wrong, delta, false)
+				_desired_move = wd_w["dir"]
+				if _desired_move.length_squared() > 0.001:
+					_face_dir(actor, _desired_move)
+				apply_inputs(actor)
 				return
+
 			if in_range.has(_workstation) and _interact_cd <= 0.0 and bool(_workstation.get("can_interact")):
 				if held_var == needed_var:
 					if actor.has_method("play_insert_item_into_workbench_sound"):
@@ -196,21 +357,38 @@ class ManufactureGunBrain extends BaseCoopBrain:
 						actor.set_item_variation_rpc.rpc(0)
 					if _workstation.has_method("increment_item_sequence"):
 						_workstation.increment_item_sequence()
-					_interact_cd = maxf(0.20, float(profile.get("action_interval", 0.3)))
+					_step_pause_timer = randf_range(1.1, 2.1)
+					_interact_cd = 0.6
 					return
 			var to_ws2 := _safe_dir((_workstation as Node3D).global_position - pos)
 			var wd_del := _apply_watchdog(actor, to_ws2, delta, false)
 			_desired_move = wd_del["dir"]
+			if _desired_move.length_squared() > 0.001:
+				_face_dir(actor, _desired_move)
 			apply_inputs(actor)
 			return
 
-		# Phase D: Empty-handed -> fetch matching part
+		# Phase D: 空手 -> 决定本步是否会拿错一次，然后寻找并拾取零件
+		if _rolled_seq_idx != seq_idx:
+			_rolled_seq_idx = seq_idx
+			_want_wrong_item = (needed_var != 0 and randf() < _WRONG_PART_CHANCE)
+			_target_item = null
+
 		if _interact_cd <= 0.0:
 			for it in in_range:
 				if it == null or not is_instance_valid(it) or not ("variation" in it):
 					continue
+				if watchdog != null and watchdog.is_blacklisted(it.get_instance_id()):
+					continue
 				var iv: int = int(it.get("variation"))
-				if iv > 0 and (needed_var == 0 or iv == needed_var):
+				if iv <= 0:
+					continue
+				var should_pick: bool = false
+				if _want_wrong_item:
+					should_pick = (it == _target_item or iv != needed_var)
+				else:
+					should_pick = (needed_var == 0 or iv == needed_var)
+				if should_pick:
 					actor.set("held_item_reference", it)
 					if actor.has_method("set_item_variation_rpc"):
 						actor.set_item_variation_rpc.rpc(iv)
@@ -218,12 +396,24 @@ class ManufactureGunBrain extends BaseCoopBrain:
 						it.set_variation_rpc.rpc(0, false)
 					if it.has_method("teleport_rpc"):
 						it.teleport_rpc.rpc(Vector3.DOWN * 999.0, Vector3.ZERO)
-					_interact_cd = maxf(0.20, float(profile.get("action_interval", 0.3)))
+					if iv != needed_var and needed_var != 0:
+						_wrong_realize_timer = randf_range(1.4, 2.5)
+						_want_wrong_item = false
+					_interact_cd = 0.5
 					_target_item = null
 					return
 
-		if _target_item == null or not is_instance_valid(_target_item) or (int(_target_item.get("variation")) != needed_var and needed_var != 0) or (_target_item as Node3D).global_position.y < -50.0:
-			_target_item = _find_matching_item(actor, game, needed_var)
+		var need_retarget: bool = (_target_item == null or not is_instance_valid(_target_item) or (_target_item as Node3D).global_position.y < -50.0)
+		if not need_retarget:
+			var tv: int = int(_target_item.get("variation")) if "variation" in _target_item else 0
+			if tv <= 0:
+				need_retarget = true
+			elif not _want_wrong_item and needed_var != 0 and tv != needed_var:
+				need_retarget = true
+			elif _want_wrong_item and needed_var != 0 and tv == needed_var:
+				need_retarget = true
+		if need_retarget:
+			_target_item = _find_item(actor, game, needed_var, _want_wrong_item)
 
 		var move_dir := Vector3.ZERO
 		if _target_item is Node3D and is_instance_valid(_target_item):
@@ -236,8 +426,9 @@ class ManufactureGunBrain extends BaseCoopBrain:
 			watchdog.blacklist((_target_item as Node).get_instance_id(), 2.5)
 			_target_item = null
 		_desired_move = wd_f["dir"]
+		if _desired_move.length_squared() > 0.001:
+			_face_dir(actor, _desired_move)
 		apply_inputs(actor)
-
 
 class ForkliftCertifiedBrain extends BaseCoopBrain:
 	var _target_crate = null

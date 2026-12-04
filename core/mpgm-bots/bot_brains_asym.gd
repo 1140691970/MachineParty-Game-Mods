@@ -345,18 +345,274 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 
 
 class KnifeOfficeBrain extends BaseAsymBrain:
-	var _target_container = null
-	var _slash_cd: float = 0.0
+	## 内部猎手（KnifeAtTheOffice）独立拟人化人机策略：
+	## 1. 独立个体：每个 Bot 拥有独立 RNG、个性节奏与全局柜子/点位占位表，避免多人机同步行动或扎堆。
+	## 2. 搜柜阶段：走到未搜查的柜子旁直接执行完整搜查（配合 override_knife_player.gd 防止被 DynamicInput 打断），
+	##    搜完一个柜子立即前往下一个未被他人占用的未搜查柜子，直到所有柜子搜完或进入狩猎阶段。
+	## 3. 猎手阶段：巡逻寻人仅约 50% 概率朝存活者大致区域排查（其余搜空区），寻人等待时自动切换右键手电筒与左键针筒；
+	##    只有手电筒在无遮挡视线下照到人后才反应锁定追击，并切出针筒左键注射感染。
+	## 4. 幸存者阶段：他人捡到针筒进入狩猎后，各自挑不同角落关灯躲避，被盯上或逼近时按难度反应延迟逃跑换点。
+	const _META_CLAIMS := &"mpgm_knife_office_bot_claims"
+	const _OFFICE_SPOTS: Array[Vector3] = [
+		Vector3(-5.20, 0.0, -9.20),
+		Vector3(-5.20, 0.0, -4.70),
+		Vector3(-5.60, 0.0, -2.20),
+		Vector3(-7.40, 0.0, -7.80),
+		Vector3(-7.40, 0.0, -5.20),
+		Vector3(-7.40, 0.0, -2.20),
+		Vector3(-7.60, 0.0, 0.50),
+		Vector3(-7.60, 0.0, 2.40),
+		Vector3(5.00, 0.0, -9.80),
+		Vector3(5.00, 0.0, -5.00),
+		Vector3(6.20, 0.0, -8.50),
+		Vector3(6.20, 0.0, -6.00),
+		Vector3(5.80, 0.0, -1.40),
+		Vector3(7.40, 0.0, -1.20),
+		Vector3(7.40, 0.0, 1.40),
+		Vector3(-1.80, 0.0, 0.80),
+		Vector3(0.20, 0.0, 0.80),
+		Vector3(1.85, 0.0, 0.80),
+		Vector3(-1.60, 0.0, 2.50),
+		Vector3(0.30, 0.0, 2.50),
+		Vector3(1.85, 0.0, 2.50),
+	]
 
-	func _nearest_searchable(actor: Node3D, game: Node):
+	# 每个 Bot 独立随机源与个性偏移（彻底错开多个人机行为）
+	var _rng: RandomNumberGenerator = RandomNumberGenerator.new()
+	var _pace_mul: float = 1.0
+	var _sweep_speed: float = 2.0
+	var _patrol_bias_idx: int = 0
+
+	# 搜索阶段状态
+	var _target_container = null
+	var _search_elapsed: float = 0.0
+
+	# 猎手状态
+	var _slash_cd: float = 0.0
+	var _patrol_target: Vector3 = Vector3.ZERO
+	var _patrol_spot_idx: int = -1
+	var _has_patrol_target: bool = false
+	var _patrol_timer: float = 0.0
+	var _patrol_wait_t: float = 0.0
+	var _spotted_prey = null
+	var _pending_prey = null
+	var _spot_react_t: float = 0.0
+	var _chase_memory_t: float = 0.0
+	var _last_seen_pos: Vector3 = Vector3.ZERO
+
+	# 手电筒（右键）与针筒/注射（左键）运行时钩子
+	var _flashlight_on: bool = true
+	var _syringe_out: bool = false
+	var _stance_timer: float = 0.0
+	var _sweep_phase: float = 0.0
+	var _facing_dir: Vector3 = Vector3(0.0, 0.0, -1.0)
+	var _hooks_scanned: bool = false
+	var _flashlight_method: String = ""
+	var _flashlight_method_argc: int = 0
+	var _syringe_method: String = ""
+	var _syringe_method_argc: int = 0
+	var _attack_methods: Array[String] = []
+	var _spotlights: Array[SpotLight3D] = []
+
+	# 幸存者躲避与逃跑状态
+	var _hide_spot: Vector3 = Vector3.ZERO
+	var _hide_spot_idx: int = -1
+	var _has_hide_spot: bool = false
+	var _hide_relocate_t: float = 0.0
+	var _flee_timer: float = 0.0
+	var _flee_react_t: float = -1.0
+	var _flee_target: Vector3 = Vector3.ZERO
+	var _has_flee_target: bool = false
+	var _survivor_light_off_done: bool = false
+
+	func _init(prof: Dictionary, wd, bot_number: int = 1) -> void:
+		super._init(prof, wd, bot_number)
+		_rng.seed = int(Time.get_ticks_usec()) ^ (bot_number * 2654435761)
+		_pace_mul = _rng.randf_range(0.88, 1.14)
+		_sweep_speed = _rng.randf_range(1.6, 2.9)
+		_sweep_phase = _rng.randf_range(0.0, TAU)
+		_patrol_bias_idx = (bot_number * 5 + _rng.randi_range(0, 4)) % _OFFICE_SPOTS.size()
+		_stance_timer = _rng.randf_range(1.8, 4.8)
+		_hide_relocate_t = _rng.randf_range(8.5, 17.5)
+
+	func _skill() -> float:
+		return clampf(float(profile.get("skill", 0.50)), 0.05, 1.0)
+
+	func _is_killer(p: Node) -> bool:
+		return ("is_infected" in p and bool(p.get("is_infected"))) or ("is_holding_syringe" in p and bool(p.get("is_holding_syringe"))) or ("has_item" in p and bool(p.get("has_item")))
+
+	# 全局占位表：让不同 Bot 各自挑选不同柜子与不同躲藏/巡逻点，避免动作一致或扎堆
+	func _get_claims(game: Node) -> Dictionary:
+		if not game.has_meta(_META_CLAIMS):
+			game.set_meta(_META_CLAIMS, {})
+		var c = game.get_meta(_META_CLAIMS)
+		return c as Dictionary if c is Dictionary else {}
+
+	func _set_claim(actor: Node3D, game: Node, key: String, val: int) -> void:
+		var claims := _get_claims(game)
+		var my_id: int = actor.get_instance_id()
+		var rec: Dictionary = claims.get(my_id, {}) as Dictionary
+		rec[key] = val
+		claims[my_id] = rec
+
+	func _is_claimed_by_other(actor: Node3D, game: Node, key: String, val: int) -> bool:
+		if val < 0:
+			return false
+		var claims := _get_claims(game)
+		var my_id: int = actor.get_instance_id()
+		for other_id in claims.keys():
+			if int(other_id) == my_id:
+				continue
+			var rec = claims[other_id]
+			if rec is Dictionary and int((rec as Dictionary).get(key, -1)) == val:
+				return true
+		return false
+
+	func _set_facing(actor: Node3D, dir: Vector3) -> void:
+		var flat := _safe_dir(dir)
+		if flat == Vector3.ZERO:
+			return
+		_facing_dir = flat
+		_face_dir(actor, flat)
+
+	func _get_actor_forward(actor: Node3D) -> Vector3:
+		var vis = actor.get("visuals")
+		if vis is Node3D and is_instance_valid(vis):
+			var yaw: float = (vis as Node3D).rotation.y
+			var fwd := Vector3(-sin(yaw), 0.0, -cos(yaw))
+			if fwd.length_squared() > 0.001:
+				return fwd.normalized()
+		return _facing_dir if _facing_dir.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+
+	func _discover_tool_hooks(actor: Node3D) -> void:
+		if _hooks_scanned:
+			return
+		_hooks_scanned = true
+		_spotlights.clear()
+		_attack_methods.clear()
+		var stack: Array[Node] = [actor]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is SpotLight3D:
+				_spotlights.append(cur as SpotLight3D)
+			for ch in cur.get_children():
+				stack.append(ch)
+		# 优先记录已知左键注射/攻击方法
+		for known in ["syringe_slash_rpc", "infected_slash_rpc", "slash_rpc", "stab_rpc", "inject_rpc", "syringe_slash", "infected_slash", "slash", "stab", "inject"]:
+			if actor.has_method(known):
+				_attack_methods.append(known)
+		for m in actor.get_method_list():
+			var mname: String = str(m.get("name", ""))
+			var lower := mname.to_lower()
+			var argc: int = (m.get("args", []) as Array).size()
+			if argc == 0 and (lower.contains("slash") or lower.contains("stab") or lower.contains("inject")) and not _attack_methods.has(mname):
+				_attack_methods.append(mname)
+			if argc > 1:
+				continue
+			if (lower.contains("flashlight") or lower.contains("torch") or lower.contains("fow") or (lower.contains("light") and not lower.contains("highlight"))) and (lower.contains("toggle") or lower.contains("set_") or lower.contains("switch") or lower.contains("enable")):
+				if _flashlight_method == "" or lower.ends_with("_rpc"):
+					_flashlight_method = mname
+					_flashlight_method_argc = argc
+			elif (lower.contains("syringe") or lower.contains("knife")) and (lower.contains("toggle") or lower.contains("equip") or lower.contains("hold") or lower.contains("switch")) and not lower.contains("slash") and not lower.contains("has_item"):
+				if _syringe_method == "" or lower.ends_with("_rpc"):
+					_syringe_method = mname
+					_syringe_method_argc = argc
+
+	func _invoke_hook(actor: Node3D, method_name: String, argc: int, want_state: bool) -> bool:
+		if method_name == "" or not actor.has_method(method_name):
+			return false
+		if method_name.ends_with("_rpc"):
+			if argc == 1:
+				actor.rpc(method_name, want_state)
+			else:
+				actor.rpc(method_name)
+		else:
+			if argc == 1:
+				actor.call(method_name, want_state)
+			else:
+				actor.call(method_name)
+		return true
+
+	func _apply_tool_stance(actor: Node3D, want_flashlight: bool, want_syringe: bool) -> void:
+		_discover_tool_hooks(actor)
+		var changed_light: bool = (want_flashlight != _flashlight_on)
+		var changed_syringe: bool = (want_syringe != _syringe_out)
+
+		if changed_syringe:
+			if not _invoke_hook(actor, _syringe_method, _syringe_method_argc, want_syringe):
+				if actor.has_method("set_has_item_rpc") and ("has_item" in actor and bool(actor.get("has_item"))):
+					actor.set_has_item_rpc.rpc(true, want_syringe)
+				elif "is_holding_syringe" in actor:
+					actor.set("is_holding_syringe", want_syringe)
+
+		if changed_light:
+			if not _invoke_hook(actor, _flashlight_method, _flashlight_method_argc, want_flashlight):
+				for prop in ["flashlight_on", "is_flashlight_on", "flashlight_enabled", "light_on"]:
+					if prop in actor:
+						actor.set(prop, want_flashlight)
+				for sl in _spotlights:
+					if is_instance_valid(sl):
+						sl.visible = want_flashlight
+
+		_flashlight_on = want_flashlight
+		_syringe_out = want_syringe
+
+	func _perform_inject_attack(actor: Node3D) -> bool:
+		_discover_tool_hooks(actor)
+		# 确保针筒处于持握状态再左键注射
+		if "has_item" in actor and bool(actor.get("has_item")) and "is_holding_syringe" in actor and not bool(actor.get("is_holding_syringe")):
+			_apply_tool_stance(actor, false, true)
+		var is_inf: bool = "is_infected" in actor and bool(actor.get("is_infected"))
+		if is_inf and actor.has_method("infected_slash_rpc"):
+			actor.infected_slash_rpc.rpc()
+			return true
+		if actor.has_method("syringe_slash_rpc"):
+			actor.syringe_slash_rpc.rpc()
+			return true
+		for mname in _attack_methods:
+			if actor.has_method(mname):
+				if mname.ends_with("_rpc"):
+					actor.rpc(mname)
+				else:
+					actor.call(mname)
+				return true
+		return false
+
+	func _has_line_of_sight(actor: Node3D, target: Node3D) -> bool:
+		var world := actor.get_world_3d()
+		if world == null:
+			return true
+		var space := world.direct_space_state
+		if space == null:
+			return true
+		var from_pos := actor.global_position + Vector3(0.0, 1.0, 0.0)
+		var to_pos := target.global_position + Vector3(0.0, 1.0, 0.0)
+		var query := PhysicsRayQueryParameters3D.create(from_pos, to_pos)
+		var excl: Array[RID] = []
+		if actor is CollisionObject3D:
+			excl.append((actor as CollisionObject3D).get_rid())
+		if target is CollisionObject3D:
+			excl.append((target as CollisionObject3D).get_rid())
+		query.exclude = excl
+		query.collide_with_areas = false
+		query.collide_with_bodies = true
+		var hit := space.intersect_ray(query)
+		if hit.is_empty():
+			return true
+		var collider = hit.get("collider", null)
+		if collider == target or (collider is Node and target.is_ancestor_of(collider as Node)):
+			return true
+		return false
+
+	func _pick_searchable(actor: Node3D, game: Node):
 		var pool = game.get("_mpgm_searchables")
 		if not (pool is Array) or (pool as Array).is_empty():
 			pool = game.get("searchables")
 		if not (pool is Array):
 			return null
 		var pos := actor.global_position
-		var best = null
-		var best_d2 := INF
+		var unclaimed: Array = []
+		var fallback: Array = []
 		for s in (pool as Array):
 			if not (s is Node3D) or not is_instance_valid(s):
 				continue
@@ -369,21 +625,28 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 			if watchdog != null and watchdog.is_blacklisted(s.get_instance_id()):
 				continue
 			var d2 := pos.distance_squared_to((s as Node3D).global_position)
-			if d2 < best_d2:
-				best_d2 = d2
-				best = s
-		return best
+			var item := {"node": s, "d2": d2}
+			if _is_claimed_by_other(actor, game, "container", s.get_instance_id()):
+				fallback.append(item)
+			else:
+				unclaimed.append(item)
+		var list: Array = unclaimed if not unclaimed.is_empty() else fallback
+		if list.is_empty():
+			_set_claim(actor, game, "container", -1)
+			return null
+		list.sort_custom(func(a, b): return float(a["d2"]) < float(b["d2"]))
+		# 每个 Bot 用独立 RNG 从前 3 个未被他人占用的柜子中挑一个，分散开来搜
+		var top_k: int = mini(3, list.size())
+		var pick_idx: int = _rng.randi_range(0, top_k - 1) if (top_k > 1 and _rng.randf() < 0.55) else 0
+		var chosen = list[pick_idx]["node"]
+		_set_claim(actor, game, "container", (chosen as Node).get_instance_id())
+		return chosen
 
-	func _is_killer(p: Node) -> bool:
-		return ("is_infected" in p and bool(p.get("is_infected"))) or ("is_holding_syringe" in p and bool(p.get("is_holding_syringe"))) or ("has_item" in p and bool(p.get("has_item")))
-
-	func _nearest_prey(actor: Node3D, game: Node):
+	func _alive_survivors(actor: Node3D, game: Node) -> Array:
+		var out: Array = []
 		var players_dict = game.get("active_players")
 		if not (players_dict is Dictionary):
-			return null
-		var pos := actor.global_position
-		var best = null
-		var best_d2 := INF
+			return out
 		for p in (players_dict as Dictionary).values():
 			if p == null or not is_instance_valid(p) or p == actor:
 				continue
@@ -393,19 +656,14 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				continue
 			if _is_killer(p):
 				continue
-			var d2 := pos.distance_squared_to((p as Node3D).global_position)
-			if d2 < best_d2:
-				best_d2 = d2
-				best = p
-		return best
+			out.append(p)
+		return out
 
-	func _nearest_killer(actor: Node3D, game: Node):
+	func _alive_killers(actor: Node3D, game: Node) -> Array:
+		var out: Array = []
 		var players_dict = game.get("active_players")
 		if not (players_dict is Dictionary):
-			return null
-		var pos := actor.global_position
-		var best = null
-		var best_d2 := INF
+			return out
 		for p in (players_dict as Dictionary).values():
 			if p == null or not is_instance_valid(p) or p == actor:
 				continue
@@ -413,11 +671,393 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				continue
 			if not _is_killer(p):
 				continue
-			var d2 := pos.distance_squared_to((p as Node3D).global_position)
-			if d2 < best_d2:
-				best_d2 = d2
-				best = p
+			out.append(p)
+		return out
+
+	func _find_prey_in_flashlight(actor: Node3D, game: Node, sk: float):
+		var survivors := _alive_survivors(actor, game)
+		if survivors.is_empty():
+			return null
+		var pos := actor.global_position
+		var fwd := _get_actor_forward(actor)
+		var cone_range: float = lerpf(6.5, 9.2, sk)
+		var cone_cos: float = cos(deg_to_rad(lerpf(26.0, 36.0, sk)))
+		var best = null
+		var best_d := INF
+		for p in survivors:
+			var p3 := p as Node3D
+			var to_p := _xz(p3.global_position - pos)
+			var dist := to_p.length()
+			if dist > cone_range:
+				continue
+			var dir := to_p / maxf(dist, 0.001)
+			var in_beam: bool = _flashlight_on and fwd.dot(dir) >= cone_cos
+			var bumped: bool = dist <= 1.75
+			if not in_beam and not bumped:
+				continue
+			if not _has_line_of_sight(actor, p3):
+				continue
+			if dist < best_d:
+				best_d = dist
+				best = p3
 		return best
+
+	func _pick_hunter_patrol_target(actor: Node3D, game: Node, sk: float) -> Vector3:
+		# 找人仅约 50% 概率朝存活玩家大致区域搜寻（按难度在 38%~58% 温和浮动），其余去未被占用的空区域巡查
+		var find_chance: float = lerpf(0.38, 0.58, sk)
+		var survivors := _alive_survivors(actor, game)
+		if not survivors.is_empty() and _rng.randf() < find_chance:
+			var pick := survivors[_rng.randi_range(0, survivors.size() - 1)] as Node3D
+			var ang := _rng.randf_range(0.0, TAU)
+			var jitter_r := _rng.randf_range(2.0, lerpf(4.5, 2.6, sk))
+			var approx := pick.global_position + Vector3(cos(ang) * jitter_r, 0.0, sin(ang) * jitter_r)
+			approx.x = clampf(approx.x, -7.8, 7.6)
+			approx.z = clampf(approx.z, -10.2, 2.8)
+			approx.y = actor.global_position.y
+			_patrol_spot_idx = -1
+			_set_claim(actor, game, "patrol_spot", -1)
+			return approx
+		var chosen_idx: int = (_patrol_bias_idx + _rng.randi_range(1, _OFFICE_SPOTS.size() - 1)) % _OFFICE_SPOTS.size()
+		for _try in range(6):
+			var cand_idx: int = _rng.randi_range(0, _OFFICE_SPOTS.size() - 1)
+			if cand_idx != _patrol_spot_idx and not _is_claimed_by_other(actor, game, "patrol_spot", cand_idx):
+				chosen_idx = cand_idx
+				break
+		_patrol_spot_idx = chosen_idx
+		_set_claim(actor, game, "patrol_spot", chosen_idx)
+		var pt := _OFFICE_SPOTS[chosen_idx]
+		return Vector3(pt.x, actor.global_position.y, pt.z)
+
+	func _pick_safe_spot(actor: Node3D, game: Node, killers: Array, prefer_far_from_self: bool) -> Vector3:
+		var pos := actor.global_position
+		var best_idx: int = _rng.randi_range(0, _OFFICE_SPOTS.size() - 1)
+		var best_score: float = -INF
+		for i in range(_OFFICE_SPOTS.size()):
+			var sp := _OFFICE_SPOTS[i]
+			var cand := Vector3(sp.x, pos.y, sp.z)
+			var min_k_dist: float = 20.0
+			for k in killers:
+				if k is Node3D and is_instance_valid(k):
+					min_k_dist = minf(min_k_dist, _xz(cand - (k as Node3D).global_position).length())
+			var self_dist: float = _xz(cand - pos).length()
+			var score: float = min_k_dist + _rng.randf_range(0.0, 3.2)
+			if _is_claimed_by_other(actor, game, "hide_spot", i):
+				score -= 8.0
+			if prefer_far_from_self:
+				if self_dist < 4.5:
+					score -= 5.0
+			else:
+				if absf(cand.x) >= 6.8 or cand.z >= 1.8 or cand.z <= -8.5:
+					score += 1.8
+			if score > best_score:
+				best_score = score
+				best_idx = i
+		_hide_spot_idx = best_idx
+		_set_claim(actor, game, "hide_spot", best_idx)
+		var chosen := _OFFICE_SPOTS[best_idx]
+		return Vector3(chosen.x, pos.y, chosen.z)
+
+	func _begin_searching_container(actor: Node3D, s: Node3D, pos: Vector3) -> void:
+		actor.set("searching", true)
+		actor.set("search_progress", 0.0)
+		_search_elapsed = 0.0
+		if actor.has_method("anim_start_searching"):
+			actor.anim_start_searching()
+		actor.set("current_searchable", s)
+		if s.has_method("set_in_use_rpc"):
+			s.set_in_use_rpc.rpc(true)
+		var anim_tree = actor.get("animation_tree") if "animation_tree" in actor else null
+		if anim_tree != null and is_instance_valid(anim_tree) and anim_tree.has_method("set"):
+			anim_tree.set("parameters/blend_run stand/blend_amount", 0.0)
+		if "velocity" in actor:
+			actor.set("velocity", Vector3.ZERO)
+		if actor.has_method("start_searching_sound_rpc"):
+			actor.start_searching_sound_rpc.rpc()
+		_desired_move = Vector3.ZERO
+		_set_facing(actor, s.global_position - pos)
+		apply_inputs(actor)
+
+	func _tick_search_phase(actor: Node3D, game: Node, delta: float, sk: float) -> void:
+		var pos := actor.global_position
+		var raw_in_range = actor.get("searchables_in_range") if "searchables_in_range" in actor else null
+		var in_range: Array = raw_in_range if raw_in_range is Array else []
+		var searching: bool = "searching" in actor and bool(actor.get("searching"))
+		var cur_s = actor.get("current_searchable") if "current_searchable" in actor else null
+
+		# 正在搜查柜子（模拟长按鼠标左键直到进度满 1.0）
+		if searching and cur_s != null and is_instance_valid(cur_s):
+			if bool(cur_s.get("searched")):
+				if actor.has_method("stop_searching"):
+					actor.stop_searching()
+				actor.set("searching", false)
+				actor.set("current_searchable", null)
+				actor.set("search_progress", 0.0)
+				_target_container = _pick_searchable(actor, game)
+				return
+			_desired_move = Vector3.ZERO
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			_set_facing(actor, (cur_s as Node3D).global_position - pos)
+			apply_inputs(actor)
+			var step_rate: float = lerpf(0.82, 1.05, sk) * _pace_mul
+			_search_elapsed += delta * step_rate
+			var prog: float = maxf(float(actor.get("search_progress")) + delta * step_rate, _search_elapsed)
+			actor.set("search_progress", prog)
+			if prog >= 1.0:
+				var pres = actor.get("player_presence")
+				var my_id: int = int(pres.get("network_id")) if pres != null and is_instance_valid(pres) else 0
+				if game.has_method("zz_mpgm_request_item_find_rpc"):
+					game.zz_mpgm_request_item_find_rpc.rpc(my_id, cur_s.get_path())
+				elif game.has_method("request_item_find_rpc"):
+					game.request_item_find_rpc.rpc(my_id)
+				if cur_s.has_method("set_searched_rpc"):
+					cur_s.set_searched_rpc.rpc(true)
+				if cur_s.has_method("set_in_use_rpc"):
+					cur_s.set_in_use_rpc.rpc(false)
+				actor.set("current_searchable", null)
+				actor.set("search_progress", 0.0)
+				actor.set("searching", false)
+				if actor.has_method("stop_searching"):
+					actor.stop_searching()
+				_search_elapsed = 0.0
+				# 搜完立刻前往下一个未搜查的柜子，直到全部搜完
+				_target_container = _pick_searchable(actor, game)
+			return
+
+		# 优先检查交互范围内可搜查的柜子
+		for s in in_range:
+			if s != null and is_instance_valid(s) and not bool(s.get_meta(&"_mpgm_disabled", false)) and not bool(s.get("searched")) and not bool(s.get("in_use")):
+				_begin_searching_container(actor, s as Node3D, pos)
+				return
+
+		# 刷新目标柜子（若已被搜或被占用则立刻换下一个未搜查柜子）
+		if _target_container == null or not is_instance_valid(_target_container) or bool(_target_container.get("searched")) or bool(_target_container.get("in_use")):
+			_target_container = _pick_searchable(actor, game)
+
+		# 兜底：若已紧贴目标柜子（< 1.55m）但 Area3D 尚未触发，也直接开始搜查
+		if _target_container is Node3D and is_instance_valid(_target_container):
+			var to_c := _xz((_target_container as Node3D).global_position - pos)
+			if to_c.length() <= 1.55 and not bool(_target_container.get("searched")) and not bool(_target_container.get("in_use")):
+				_begin_searching_container(actor, _target_container as Node3D, pos)
+				return
+
+		var move_dir := Vector3.ZERO
+		if _target_container is Node3D and is_instance_valid(_target_container):
+			move_dir = _safe_dir((_target_container as Node3D).global_position - pos)
+		else:
+			# 所有柜子都已搜完时，各自朝不同点位自然等待进入狩猎
+			var wait_pt := _OFFICE_SPOTS[_patrol_bias_idx]
+			var to_w := _xz(wait_pt - pos)
+			move_dir = _safe_dir(to_w) if to_w.length() > 1.2 else Vector3.ZERO
+
+		var wd := _apply_watchdog(actor, move_dir, delta, move_dir == Vector3.ZERO)
+		if wd["retarget"] and _target_container != null and is_instance_valid(_target_container):
+			watchdog.blacklist((_target_container as Node).get_instance_id(), 3.0)
+			_target_container = _pick_searchable(actor, game)
+		_desired_move = wd["dir"]
+		if _desired_move.length_squared() > 0.001:
+			_set_facing(actor, _desired_move)
+		apply_inputs(actor)
+
+	func _tick_hunter(actor: Node3D, game: Node, delta: float, sk: float, mr: float) -> void:
+		var pos := actor.global_position
+		_set_claim(actor, game, "container", -1)
+
+		if _spotted_prey != null:
+			if not is_instance_valid(_spotted_prey) or _is_killer(_spotted_prey) or ("is_alive" in _spotted_prey and not bool(_spotted_prey.get("is_alive"))):
+				_spotted_prey = null
+				_chase_memory_t = 0.0
+
+		# 用右键打开的手电筒光束探测视野内目标
+		var beam_hit = _find_prey_in_flashlight(actor, game, sk)
+		if beam_hit != null:
+			if _spotted_prey == beam_hit:
+				_chase_memory_t = lerpf(2.6, 4.8, sk)
+				_last_seen_pos = (beam_hit as Node3D).global_position
+			else:
+				if _pending_prey != beam_hit:
+					_pending_prey = beam_hit
+					_spot_react_t = lerpf(0.42, 0.12, sk) * _pace_mul
+				else:
+					_spot_react_t -= delta
+					if _spot_react_t <= 0.0:
+						_spotted_prey = beam_hit
+						_pending_prey = null
+						_chase_memory_t = lerpf(2.6, 4.8, sk)
+						_last_seen_pos = (beam_hit as Node3D).global_position
+		else:
+			_pending_prey = null
+
+		# 状态 A：手电筒照到人 -> 紧跟追击并切换针筒左键注射感染
+		if _spotted_prey != null and is_instance_valid(_spotted_prey):
+			var prey3 := _spotted_prey as Node3D
+			var to_p := _xz(prey3.global_position - pos)
+			var dist := to_p.length()
+			var has_los := _has_line_of_sight(actor, prey3)
+			if has_los and dist <= 10.5:
+				_chase_memory_t = lerpf(2.4, 4.5, sk)
+				_last_seen_pos = prey3.global_position
+			else:
+				_chase_memory_t -= delta
+
+			if _chase_memory_t <= 0.0 or dist > 12.0:
+				_spotted_prey = null
+				_has_patrol_target = false
+				_apply_tool_stance(actor, true, false)
+				_stance_timer = _rng.randf_range(2.5, 4.8)
+			else:
+				if dist <= 4.6:
+					_apply_tool_stance(actor, false, true)
+				elif dist >= 5.6:
+					_apply_tool_stance(actor, true, false)
+
+				var chase_dest := prey3.global_position if has_los else _last_seen_pos
+				var move_c := _safe_dir(chase_dest - pos)
+				var wd_c := _apply_watchdog(actor, move_c, delta, false)
+				_desired_move = wd_c["dir"]
+				_set_facing(actor, to_p if has_los else _desired_move)
+
+				var on_cd: bool = "knife_on_cooldown" in actor and bool(actor.get("knife_on_cooldown"))
+				var slash_range: float = lerpf(1.85, 2.25, sk)
+				if dist <= slash_range and has_los and not on_cd and _slash_cd <= 0.0:
+					_apply_tool_stance(actor, false, true)
+					_set_facing(actor, to_p)
+					if _rng.randf() >= mr * 0.45:
+						_perform_inject_attack(actor)
+					_slash_cd = lerpf(1.10, 0.55, sk)
+				apply_inputs(actor)
+				return
+
+		# 状态 B：未照到人 -> 独立巡逻搜寻 + 等待时切换右键手电筒与针筒
+		_stance_timer -= delta
+		if _stance_timer <= 0.0:
+			if _flashlight_on:
+				_apply_tool_stance(actor, false, true)
+				_stance_timer = _rng.randf_range(1.0, 2.4)
+			else:
+				_apply_tool_stance(actor, true, false)
+				_stance_timer = _rng.randf_range(2.6, 5.4)
+
+		if _patrol_wait_t > 0.0:
+			_patrol_wait_t -= delta
+			_sweep_phase += delta * _sweep_speed
+			var look_ang := sin(_sweep_phase) * 0.85
+			var base_look := _facing_dir if _facing_dir.length_squared() > 0.001 else Vector3(0.0, 0.0, -1.0)
+			_face_dir(actor, base_look.rotated(Vector3.UP, look_ang))
+			_desired_move = Vector3.ZERO
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			apply_inputs(actor)
+			return
+
+		_patrol_timer -= delta
+		if not _has_patrol_target or _patrol_timer <= 0.0 or _xz(_patrol_target - pos).length() < 1.35:
+			if _has_patrol_target and _rng.randf() < 0.35:
+				_patrol_wait_t = _rng.randf_range(0.6, 1.7)
+				if _rng.randf() < 0.55:
+					_apply_tool_stance(actor, not _flashlight_on, _flashlight_on)
+					_stance_timer = _rng.randf_range(1.6, 3.4)
+			_patrol_target = _pick_hunter_patrol_target(actor, game, sk)
+			_has_patrol_target = true
+			_patrol_timer = _rng.randf_range(3.5, 6.8)
+
+		var move_p := _safe_dir(_patrol_target - pos)
+		var wd_p := _apply_watchdog(actor, move_p, delta, false)
+		if wd_p["retarget"]:
+			_patrol_target = _pick_hunter_patrol_target(actor, game, sk)
+			_patrol_timer = _rng.randf_range(3.0, 5.5)
+		_desired_move = wd_p["dir"]
+		if _desired_move.length_squared() > 0.001:
+			_sweep_phase += delta * _sweep_speed
+			var sweep := sin(_sweep_phase) * 0.35
+			_set_facing(actor, _desired_move.rotated(Vector3.UP, sweep))
+		apply_inputs(actor)
+
+	func _tick_survivor(actor: Node3D, game: Node, delta: float, sk: float) -> void:
+		var pos := actor.global_position
+		_set_claim(actor, game, "container", -1)
+		if not _survivor_light_off_done:
+			_survivor_light_off_done = true
+			_apply_tool_stance(actor, false, false)
+
+		var killers := _alive_killers(actor, game)
+		var nearest_k: Node3D = null
+		var nearest_k_dist: float = INF
+		var spotted_by_killer: bool = false
+		var awareness: float = lerpf(4.8, 8.0, sk)
+
+		for k in killers:
+			var k3 := k as Node3D
+			var to_me := _xz(pos - k3.global_position)
+			var d := to_me.length()
+			if d < nearest_k_dist:
+				nearest_k_dist = d
+				nearest_k = k3
+			if d <= awareness:
+				var close_danger: bool = d <= lerpf(2.8, 3.8, sk)
+				var k_fwd := _get_actor_forward(k3)
+				var facing_me: bool = d > 0.05 and k_fwd.dot(to_me / d) >= 0.40
+				if close_danger or (facing_me and _has_line_of_sight(k3, actor)):
+					spotted_by_killer = true
+
+		if spotted_by_killer:
+			if _flee_timer <= 0.0:
+				if _flee_react_t < 0.0:
+					_flee_react_t = lerpf(0.55, 0.12, sk) * _pace_mul
+				else:
+					_flee_react_t -= delta
+					if _flee_react_t <= 0.0:
+						_flee_timer = _rng.randf_range(2.8, 4.8)
+						_flee_target = _pick_safe_spot(actor, game, killers, true)
+						_has_flee_target = true
+						_has_hide_spot = false
+			else:
+				_flee_timer = maxf(_flee_timer, 1.4)
+		else:
+			_flee_react_t = -1.0
+
+		if _flee_timer > 0.0:
+			_flee_timer -= delta
+			if not _has_flee_target or _xz(_flee_target - pos).length() < 1.5:
+				_flee_target = _pick_safe_spot(actor, game, killers, true)
+				_has_flee_target = true
+			var steer := _safe_dir(_flee_target - pos) * 1.1
+			if nearest_k != null and nearest_k_dist < awareness + 2.0:
+				var away := _safe_dir(pos - nearest_k.global_position)
+				steer += away * lerpf(1.0, 1.6, sk)
+			var panic_wobble: float = sin(float(Time.get_ticks_msec()) * 0.004 * _pace_mul + _sweep_phase) * lerpf(0.32, 0.05, sk)
+			var flee_dir := _safe_dir(steer).rotated(Vector3.UP, panic_wobble)
+			var wd_f := _apply_watchdog(actor, flee_dir, delta, false)
+			if wd_f["retarget"]:
+				_flee_target = _pick_safe_spot(actor, game, killers, true)
+			_desired_move = wd_f["dir"]
+			if _desired_move.length_squared() > 0.001:
+				_set_facing(actor, _desired_move)
+			apply_inputs(actor)
+			return
+
+		_hide_relocate_t -= delta
+		var killer_drifting_near: bool = nearest_k != null and nearest_k_dist < awareness + 2.2 and _hide_relocate_t < 6.0
+		if not _has_hide_spot or _hide_relocate_t <= 0.0 or killer_drifting_near:
+			_hide_spot = _pick_safe_spot(actor, game, killers, false)
+			_has_hide_spot = true
+			_hide_relocate_t = _rng.randf_range(9.0, 17.0)
+
+		var to_hide := _xz(_hide_spot - pos)
+		if to_hide.length() <= 1.15:
+			_desired_move = Vector3.ZERO
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
+			if nearest_k != null:
+				_set_facing(actor, nearest_k.global_position - pos)
+			apply_inputs(actor)
+			return
+
+		var move_h := _safe_dir(to_hide)
+		var wd_h := _apply_watchdog(actor, move_h, delta, false)
+		if wd_h["retarget"]:
+			_hide_spot = _pick_safe_spot(actor, game, killers, false)
+		_desired_move = wd_h["dir"]
+		if _desired_move.length_squared() > 0.001:
+			_set_facing(actor, _desired_move)
+		apply_inputs(actor)
 
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -428,112 +1068,19 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 			apply_inputs(actor)
 			return
 
-		_slash_cd -= delta
-		var pos := actor.global_position
+		_slash_cd = maxf(0.0, _slash_cd - delta)
+		var sk: float = _skill()
+		var mr: float = float(profile.get("mistake_rate", 0.12))
 		var hunt_phase: bool = "searching_disabled" in game and bool(game.get("searching_disabled"))
 
-		# Phase 1: Search drawers/containers
 		if not hunt_phase:
-			var raw_in_range = actor.get("searchables_in_range") if "searchables_in_range" in actor else null
-			var in_range: Array = raw_in_range if raw_in_range is Array else []
-			var searching: bool = "searching" in actor and bool(actor.get("searching"))
-			var cur_s = actor.get("current_searchable") if "current_searchable" in actor else null
-
-			if searching and cur_s != null and is_instance_valid(cur_s):
-				if bool(cur_s.get("searched")):
-					if actor.has_method("stop_searching"):
-						actor.stop_searching()
-					_target_container = null
-					return
-				_desired_move = Vector3.ZERO
-				apply_inputs(actor)
-				var sk_s: float = float(profile.get("skill", 0.55))
-				var prog: float = float(actor.get("search_progress")) + delta * lerpf(0.80, 1.12, sk_s)
-				actor.set("search_progress", prog)
-				if prog >= 1.0:
-					var pres = actor.get("player_presence")
-					var my_id: int = int(pres.get("network_id")) if pres != null and is_instance_valid(pres) else 0
-					if game.has_method("zz_mpgm_request_item_find_rpc"):
-						game.zz_mpgm_request_item_find_rpc.rpc(my_id, cur_s.get_path())
-					elif game.has_method("request_item_find_rpc"):
-						game.request_item_find_rpc.rpc(my_id)
-					if cur_s.has_method("set_searched_rpc"):
-						cur_s.set_searched_rpc.rpc(true)
-					actor.set("current_searchable", null)
-					actor.set("search_progress", 0.0)
-					if actor.has_method("stop_searching"):
-						actor.stop_searching()
-					_target_container = null
-				return
-
-			# Start searching if standing near an unsearched container
-			for s in in_range:
-				if s != null and is_instance_valid(s) and not bool(s.get("searched")) and not bool(s.get("in_use")):
-					actor.set("searching", true)
-					if actor.has_method("anim_start_searching"):
-						actor.anim_start_searching()
-					actor.set("current_searchable", s)
-					if s.has_method("set_in_use_rpc"):
-						s.set_in_use_rpc.rpc(true)
-					if actor.has_method("start_searching_sound_rpc"):
-						actor.start_searching_sound_rpc.rpc()
-					_desired_move = Vector3.ZERO
-					apply_inputs(actor)
-					return
-
-			if _target_container == null or not is_instance_valid(_target_container) or bool(_target_container.get("searched")) or bool(_target_container.get("in_use")):
-				_target_container = _nearest_searchable(actor, game)
-
-			var move_dir := Vector3.ZERO
-			if _target_container is Node3D and is_instance_valid(_target_container):
-				move_dir = _safe_dir((_target_container as Node3D).global_position - pos)
-			else:
-				var ang := float(Time.get_ticks_msec()) * 0.001 + float(_bot_num)
-				move_dir = Vector3(cos(ang), 0.0, sin(ang))
-
-			var wd := _apply_watchdog(actor, move_dir, delta, false)
-			if wd["retarget"] and _target_container != null and is_instance_valid(_target_container):
-				watchdog.blacklist((_target_container as Node).get_instance_id(), 3.0)
-				_target_container = null
-			_desired_move = wd["dir"]
-			apply_inputs(actor)
+			_tick_search_phase(actor, game, delta, sk)
 			return
 
-		# Phase 2: Hunt phase
 		if "searching" in actor and bool(actor.get("searching")) and actor.has_method("stop_searching"):
 			actor.stop_searching()
 
-		var sk_h: float = float(profile.get("skill", 0.55))
-		var mr_h: float = float(profile.get("mistake_rate", 0.12))
-		var move_dir2 := Vector3.ZERO
 		if _is_killer(actor):
-			var prey = _nearest_prey(actor, game)
-			if prey is Node3D and is_instance_valid(prey):
-				var to_p := _xz((prey as Node3D).global_position - pos)
-				move_dir2 = _safe_dir(to_p)
-				var on_cd: bool = "knife_on_cooldown" in actor and bool(actor.get("knife_on_cooldown"))
-				var slash_range: float = lerpf(1.65, 1.95, sk_h)
-				if to_p.length() <= slash_range and not on_cd and _slash_cd <= 0.0:
-					_face_dir(actor, to_p)
-					if randf() >= mr_h * 0.45:
-						if actor.has_method("syringe_slash_rpc"):
-							actor.syringe_slash_rpc.rpc()
-						elif actor.has_method("infected_slash_rpc"):
-							actor.infected_slash_rpc.rpc()
-					_slash_cd = maxf(0.35, float(profile.get("action_interval", 0.35)) * lerpf(2.1, 1.15, sk_h))
+			_tick_hunter(actor, game, delta, sk, mr)
 		else:
-			var killer = _nearest_killer(actor, game)
-			var steer := Vector3.ZERO
-			if killer is Node3D and is_instance_valid(killer):
-				var away := _xz(pos - (killer as Node3D).global_position)
-				var d := away.length()
-				if d < float(profile.get("awareness_radius", 12.0)):
-					steer += (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)) * lerpf(1.35, 2.35, sk_h)
-			# Keep moving along office corridors
-			var ang2 := float(Time.get_ticks_msec()) * 0.0008 + float(_bot_num) * 1.1
-			steer += Vector3(cos(ang2), 0.0, sin(ang2)) * 0.75
-			move_dir2 = _safe_dir(steer)
-
-		var wd2 := _apply_watchdog(actor, move_dir2, delta, false)
-		_desired_move = wd2["dir"]
-		apply_inputs(actor)
+			_tick_survivor(actor, game, delta, sk)

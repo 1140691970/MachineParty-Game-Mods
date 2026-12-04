@@ -28,28 +28,28 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"75秒第三人称夺宝折返跑：按 [Ctrl] 下蹲躲避高位激光，冲到尽头拿取物品后回程将全程免疫激光！被大摆锤击中会向后击退并掉落物品在身旁（他人可直接捡起带回起点胜利），同时获得 1 次首道激光免疫保护；持物被玩家推搡满 5 次物品将飞回对面！",
-		"75秒第三人稱奪寶折返跑：按 [Ctrl] 下蹲躲避高位激光，衝到盡頭拿取物品後回程將全程免疫激光！被大擺錘擊中會向後擊退並掉落物品在身旁（他人可直接撿起帶回起點勝利），同時獲得 1 次首道激光免疫保護；持物被玩家推搡滿 5 次物品將飛回對面！",
-		"75s Third-Person Relic Heist: hold [Ctrl] to crouch under high lasers and grab the relic at the far end! Carrying grants laser immunity, but getting hit by a giant pendulum knocks you back, drops the relic nearby for anyone to grab, and grants a 1-laser shield. Shoving a carrier 5 times sends the relic back to the pedestal!"
+		"75秒悬崖过山车夺盔战：全图架设在高空悬崖之上！高位红激光按 [Ctrl] 蹲、贴地蓝激光按 [Space] 跳；大摆锤正面撞仅阻挡，侧面撞会把人撞下悬崖！前方拿三角障碍头盔后坐上两侧过山车返回起点得分，乘车时视角自动转向跑道中央，用鼠标准心瞄准可发射全程唯一 1 枚炮弹击退对手！",
+		"75秒懸崖過山車奪盔戰：全圖架設在高空懸崖之上！高位紅激光按 [Ctrl] 蹲、貼地藍激光按 [Space] 跳；大擺錘正面撞僅阻擋，側面撞會把人撞下懸崖！前方拿三角障礙頭盔後坐上兩側過山車返回起點得分，乘車時視角自動轉向跑道中央，用滑鼠準心瞄準可發射全程唯一 1 枚砲彈擊退對手！",
+		"75s Cliffside Coaster Heist: race across an open cliff viaduct! [Ctrl] crouch under high red lasers, [Space] jump over low blue lasers, and avoid pendulum side-hits that knock you off the cliff! Grab the Traffic Cone Helmet and ride a cliffside coaster back—aim with your mouse crosshair to fire 1 cannonball at rivals on the track!"
 	)
 
 
 static func _controls_data() -> Array:
 	return [
 		{
-			"control_text": _pick_loc("移动 [W前 S后 A左 D右] · 鼠标转视角", "移動 [W前 S後 A左 D右] · 滑鼠轉視角", "MOVE [WASD] · MOUSE CAMERA"),
+			"control_text": _pick_loc("移动 [W前 S后 A左 D右] · 乘车鼠标瞄准开炮", "移動 [W前 S後 A左 D右] · 乘車滑鼠瞄準開砲", "MOVE [WASD] · MOUSE AIM IN COASTER"),
 			"controller_text": "MOVE",
 			"keyboard_icons": ["KeyboardWASD"],
 			"controller_icons": ["ControllerAnalog"],
 		},
 		{
-			"control_text": _pick_loc("跳跃 [Space]", "跳躍 [Space]", "JUMP [SPACE]"),
+			"control_text": _pick_loc("跳跃躲低蓝激光 [Space]", "跳躍躲低藍激光 [Space]", "JUMP [SPACE]"),
 			"controller_text": "JUMP",
 			"keyboard_icons": [],
 			"controller_icons": ["ControllerFaceSouth"],
 		},
 		{
-			"control_text": _pick_loc("下蹲躲激光 [Ctrl]", "下蹲躲激光 [Ctrl]", "CROUCH [CTRL]"),
+			"control_text": _pick_loc("下蹲躲高红激光 [Ctrl]", "下蹲躲高紅激光 [Ctrl]", "CROUCH [CTRL]"),
 			"controller_text": "CROUCH",
 			"keyboard_icons": [],
 			"controller_icons": ["ControllerFaceEast"],

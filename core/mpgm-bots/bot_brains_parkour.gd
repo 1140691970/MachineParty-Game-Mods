@@ -874,9 +874,24 @@ class TrainRaceBrain extends BaseSpatialBrain:
 
 
 class JunkPlatformBrain extends BaseSpatialBrain:
+	## 残骸平台（JunkPlatform）拟人化人机策略：
+	## 1. 在自己平台上走位、捡起平台上的垃圾并像真人移动鼠标一样平滑转向平台边缘把垃圾丢出去。
+	## 2. 躲避上方掉落的垃圾方块，但按人机难度控制反应延迟与失误率，即使最高难度也不会 100% 完美躲避。
+	## 3. 搬运、瞄准与丢出节奏贴近真人操作速度，避免机械瞬甩，确保真人玩家有公平反超机会。
 	var _action_cd: float = 0.0
+	var _aim_hold_t: float = 0.0
+	var _throw_dir: Vector3 = Vector3.ZERO
 	var _cached_junks: Array = []
 	var _junks_cache_ms: int = 0
+	var _own_platform_pos: Vector3 = Vector3.ZERO
+	var _has_own_platform: bool = false
+	var _roam_offset: Vector3 = Vector3.ZERO
+	var _roam_timer: float = 0.0
+	# 记录每个下落方块是否被该人机注意到，避免每帧重骰导致必然躲开
+	var _cube_dodge_rolls: Dictionary = {}
+
+	func _skill() -> float:
+		return clampf(float(profile.get("skill", 0.50)), 0.05, 1.0)
 
 	func _get_junks(game: Node) -> Array:
 		var now_ms: int = Time.get_ticks_msec()
@@ -894,7 +909,7 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 		var plats = game.get("platforms")
 		var pos := actor.global_position
 		if not (plats is Array) or (plats as Array).is_empty():
-			return Vector3(pos.x, 0.0, pos.z)
+			return _own_platform_pos if _has_own_platform else Vector3(pos.x, 0.0, pos.z)
 		var best_pos := pos
 		var best_d2 := INF
 		for p in (plats as Array):
@@ -906,30 +921,103 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 			if d2 < best_d2:
 				best_d2 = d2
 				best_pos = (p as Node3D).global_position
+		_own_platform_pos = best_pos
+		_has_own_platform = true
 		return best_pos
 
-	func _nearest_free_cube(actor: Node3D, game: Node, junks: Array = []):
-		var pool: Array = junks if not junks.is_empty() else _get_junks(game)
-		if pool.is_empty():
+	func _smooth_face_dir(actor: Node3D, dir: Vector3, turn_speed: float, delta: float) -> float:
+		var flat := _safe_dir(dir)
+		if flat == Vector3.ZERO:
+			return 0.0
+		var vis = actor.get("visuals")
+		if not (vis is Node3D) or not is_instance_valid(vis):
+			return 0.0
+		var v3 := vis as Node3D
+		var target_yaw: float = atan2(-flat.x, -flat.z)
+		var diff: float = wrapf(target_yaw - v3.rotation.y, -PI, PI)
+		var max_step: float = turn_speed * delta
+		v3.rotation.y = wrapf(v3.rotation.y + clampf(diff, -max_step, max_step), -PI, PI)
+		return absf(wrapf(target_yaw - v3.rotation.y, -PI, PI))
+
+	func _nearest_platform_cube(actor: Node3D, plat_center: Vector3, junks: Array):
+		if junks.is_empty():
 			return null
 		var pos := actor.global_position
 		var best = null
-		var best_d2 := 9.0 * 9.0
-		for c in pool:
+		var best_d2 := INF
+		for c in junks:
 			if not (c is Node3D) or not is_instance_valid(c):
+				continue
+			if "active" in c and not bool(c.get("active")):
 				continue
 			if watchdog != null and watchdog.is_blacklisted(c.get_instance_id()):
 				continue
 			var holder = c.get("held_by_player") if "held_by_player" in c else null
 			if holder != null and is_instance_valid(holder):
 				continue
-			if absf((c as Node3D).global_position.y - pos.y) > 2.2:
+			var cpos := (c as Node3D).global_position
+			# 只捡落在自己平台表面上的垃圾，不追已经掉出边缘或别人平台上的方块
+			if absf(cpos.y - pos.y) > 1.8:
 				continue
-			var d2 := pos.distance_squared_to((c as Node3D).global_position)
+			if _xz(cpos - plat_center).length() > 3.4:
+				continue
+			var d2 := pos.distance_squared_to(cpos)
 			if d2 < best_d2:
 				best_d2 = d2
 				best = c
 		return best
+
+	func _eval_falling_dodge(pos: Vector3, junks: Array, sk: float, carrying: bool, delta: float) -> Vector3:
+		# 即使最高难度也有约 24% 概率漏看或反应偏慢，保持跟真人接近的被砸概率
+		var notice_prob: float = lerpf(0.42, 0.76, sk)
+		if carrying:
+			notice_prob *= 0.85
+		var notice_height: float = lerpf(4.8, 8.2, sk)
+		var base_react: float = lerpf(0.36, 0.12, sk)
+		var dodge_vec := Vector3.ZERO
+		var seen_ids: Dictionary = {}
+
+		for c in junks:
+			if not (c is Node3D) or not is_instance_valid(c):
+				continue
+			var cpos := (c as Node3D).global_position
+			if cpos.y <= pos.y + 0.7 or cpos.y >= pos.y + notice_height:
+				continue
+			var away := _xz(pos - cpos)
+			var d := away.length()
+			if d >= 2.35:
+				continue
+			var cid: int = c.get_instance_id()
+			seen_ids[cid] = true
+			if not _cube_dodge_rolls.has(cid):
+				_cube_dodge_rolls[cid] = {
+					"will_dodge": randf() < notice_prob,
+					"react_t": base_react + randf_range(0.0, 0.14),
+					"jitter": randf_range(-0.35, 0.35) * lerpf(1.0, 0.35, sk),
+				}
+			var rec: Dictionary = _cube_dodge_rolls[cid]
+			if not bool(rec["will_dodge"]):
+				continue
+			var rt: float = float(rec["react_t"]) - delta
+			rec["react_t"] = rt
+			if rt > 0.0:
+				continue
+			var escape_dir := (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)).rotated(Vector3.UP, float(rec["jitter"]))
+			dodge_vec += escape_dir * lerpf(1.45, 2.15, sk)
+
+		# 清理已落地或远离的方块记录
+		if _cube_dodge_rolls.size() > 24:
+			for k in _cube_dodge_rolls.keys():
+				if not seen_ids.has(k):
+					_cube_dodge_rolls.erase(k)
+		return dodge_vec
+
+	func _pick_outward_throw_dir(pos: Vector3, plat_center: Vector3) -> Vector3:
+		var out := _xz(pos - plat_center)
+		if out.length() < 0.45:
+			var ang := randf_range(0.0, TAU)
+			return Vector3(cos(ang), 0.0, sin(ang))
+		return out.normalized().rotated(Vector3.UP, randf_range(-0.45, 0.45))
 
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
@@ -938,79 +1026,96 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 		if not active_ok:
 			return
 
+		var sk: float = _skill()
 		var pos := actor.global_position
 		var plat_center := _nearest_platform_center(actor, game)
 		var to_center := _xz(plat_center - pos)
+		var dist_from_center := to_center.length()
+		var is_stunned: bool = "is_hit" in actor and bool(actor.get("is_hit"))
 		var steer := Vector3.ZERO
-		_action_cd -= delta
+		_action_cd = maxf(0.0, _action_cd - delta)
+		_aim_hold_t = maxf(0.0, _aim_hold_t - delta)
 
-		# 1. Keep away from platform edge
-		if to_center.length() > 2.4:
-			steer += to_center.normalized() * 1.6
-
-		# 2. Dodge falling cubes above player
-		var junks: Array = _get_junks(game)
-		for c in junks:
-			if not (c is Node3D) or not is_instance_valid(c):
-				continue
-			var cpos := (c as Node3D).global_position
-			if cpos.y > pos.y + 0.8 and cpos.y < pos.y + 12.0:
-				var away := _xz(pos - cpos)
-				var d := away.length()
-				if d < 2.6:
-					steer += (away.normalized() if d > 0.05 else Vector3(1.0, 0.0, 0.0)) * 2.5
-
-		# 3. Grab & throw cubes at rivals
 		var held = actor.get("held_item") if "held_item" in actor else null
-		if held != null and is_instance_valid(held):
-			var rival = _nearest_rival(actor, game, 18.0)
-			if rival != null and _action_cd <= 0.0:
-				_face_dir(actor, (rival as Node3D).global_position - pos)
-				if actor.has_method("throw_item_rpc"):
-					actor.throw_item_rpc.rpc()
-					_action_cd = maxf(0.4, float(profile.get("action_interval", 0.32)) * 2.0)
-			elif _action_cd <= 0.0:
-				_face_dir(actor, pos - plat_center)
-				if actor.has_method("throw_item_rpc"):
-					actor.throw_item_rpc.rpc()
-					_action_cd = 0.5
-		else:
-			# Try picking up item already in grab area
-			var raw_grab = actor.get("in_grab_area") if "in_grab_area" in actor else null
-			var in_grab: Array = raw_grab if raw_grab is Array else []
-			var grabbed := false
-			if _action_cd <= 0.0 and not in_grab.is_empty():
-				for item in in_grab:
-					if item != null and is_instance_valid(item):
-						var holder = item.get("held_by_player") if "held_by_player" in item else null
-						if holder != null and is_instance_valid(holder) and holder != actor:
-							continue
-						actor.set("held_item", item)
-						var ga = actor.get("grab_area")
-						var gl = actor.get("grab_layer")
-						if ga != null and is_instance_valid(ga) and gl != null:
-							ga.set_collision_layer_value(int(gl), false)
-						if item.has_method("set_held_rpc"):
-							item.set_held_rpc.rpc(true, actor.get_path())
-						if "freeze" in item:
-							item.set("freeze", true)
-						_action_cd = 0.35
-						grabbed = true
-						break
-			if not grabbed and randf() < float(profile.get("aggression", 0.4)) + 0.35:
-				var cube = _nearest_free_cube(actor, game, junks)
-				if cube != null:
-					var to_cube := _xz((cube as Node3D).global_position - pos)
-					if to_cube.length() > 0.4:
-						steer += to_cube.normalized() * 0.95
+		var is_carrying: bool = (held != null and is_instance_valid(held))
 
+		# 1. 平台边缘保护（防掉下去，低难度稍宽松）
+		var edge_limit: float = lerpf(2.35, 2.05, sk)
+		if dist_from_center > edge_limit:
+			steer += to_center.normalized() * lerpf(1.5, 2.3, sk)
+
+		# 2. 拟人化躲避上方掉落的垃圾（带难度反应延迟与非 100% 躲避概率）
+		var junks: Array = _get_junks(game)
+		var dodge_vec := _eval_falling_dodge(pos, junks, sk, is_carrying, delta)
+		steer += dodge_vec
+
+		# 3. 搬运并像真人控制鼠标一样转向边缘丢掉垃圾
+		var turn_speed: float = lerpf(5.2, 9.8, sk)
+		if not is_stunned:
+			if is_carrying:
+				if _throw_dir.length_squared() < 0.01:
+					_throw_dir = _pick_outward_throw_dir(pos, plat_center)
+				# 如果离平台中心太近，先稍微往边缘走几步再往外丢，避免砸回自己平台
+				if dist_from_center < 1.35 and dodge_vec.length_squared() < 0.01:
+					steer += _throw_dir * 0.95
+				var angle_err: float = _smooth_face_dir(actor, _throw_dir, turn_speed, delta)
+				if _action_cd <= 0.0 and _aim_hold_t <= 0.0 and angle_err <= 0.32:
+					if actor.has_method("throw_item_rpc"):
+						actor.throw_item_rpc.rpc()
+					# 丢出后冷却贴近真人手速（简单 1.1~1.6s，高级 0.55~0.85s）
+					_action_cd = randf_range(lerpf(1.10, 0.55, sk), lerpf(1.60, 0.85, sk))
+					_throw_dir = Vector3.ZERO
+			else:
+				_throw_dir = Vector3.ZERO
+				var raw_grab = actor.get("in_grab_area") if "in_grab_area" in actor else null
+				var in_grab: Array = raw_grab if raw_grab is Array else []
+				var grabbed := false
+				if _action_cd <= 0.0 and not in_grab.is_empty():
+					for item in in_grab:
+						if item != null and is_instance_valid(item):
+							var holder = item.get("held_by_player") if "held_by_player" in item else null
+							if holder != null and is_instance_valid(holder) and holder != actor:
+								continue
+							actor.set("held_item", item)
+							var ga = actor.get("grab_area")
+							var gl = actor.get("grab_layer")
+							if ga != null and is_instance_valid(ga) and gl != null:
+								ga.set_collision_layer_value(int(gl), false)
+							if item.has_method("set_held_rpc"):
+								item.set_held_rpc.rpc(true, actor.get_path())
+							if "freeze" in item:
+								item.set("freeze", true)
+							_throw_dir = _pick_outward_throw_dir(pos, plat_center)
+							# 捡起后像真人一样需要一小段转身瞄准时间（简单 0.65~1.05s，高级 0.30~0.50s）
+							_aim_hold_t = randf_range(lerpf(0.65, 0.30, sk), lerpf(1.05, 0.50, sk))
+							_action_cd = 0.25
+							grabbed = true
+							break
+				if not grabbed and dodge_vec.length_squared() < 0.01:
+					var cube = _nearest_platform_cube(actor, plat_center, junks)
+					if cube != null:
+						var to_cube := _xz((cube as Node3D).global_position - pos)
+						if to_cube.length() > 0.35:
+							steer += to_cube.normalized() * lerpf(0.80, 1.05, sk)
+						_smooth_face_dir(actor, to_cube, turn_speed, delta)
+
+		# 4. 平台空旷时自然微调站位，像真人一样在平台中央附近走动观察
 		if steer.length_squared() < 0.01:
-			var ang := float(Time.get_ticks_msec()) * 0.0012 + float(_bot_num)
-			steer = _xz(plat_center + Vector3(cos(ang), 0.0, sin(ang)) * 1.4 - pos)
+			_roam_timer -= delta
+			if _roam_timer <= 0.0:
+				var ang := randf_range(0.0, TAU)
+				var rad := randf_range(0.3, 1.35)
+				_roam_offset = Vector3(cos(ang) * rad, 0.0, sin(ang) * rad)
+				_roam_timer = randf_range(1.2, 2.5)
+			var to_roam := _xz(plat_center + _roam_offset - pos)
+			if to_roam.length() > 0.35:
+				steer = to_roam.normalized() * 0.65
 
 		var move_dir := _safe_dir(steer)
-		move_dir = _apply_watchdog(actor, move_dir, delta, "is_hit" in actor and bool(actor.get("is_hit")))
+		move_dir = _apply_watchdog(actor, move_dir, delta, is_stunned)
 		_desired_move = move_dir
+		if not is_carrying and move_dir.length_squared() > 0.001:
+			_smooth_face_dir(actor, move_dir, turn_speed, delta)
 		apply_inputs(actor)
 
 		# Native server physics drive (matches original mpgm-bots)
@@ -1020,7 +1125,6 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 			actor.call("update_fall", delta)
 		if actor.has_method("update_animations"):
 			actor.call("update_animations", delta)
-
 
 class ScavengerChairsBrain extends BaseSpatialBrain:
 	var _interact_cd: float = 0.0
