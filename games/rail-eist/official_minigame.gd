@@ -1,6 +1,6 @@
 extends Minigame
 
-## 《装死躲加特林》官方 Minigame 生命周期包装。
+## 《铁轨夺宝》官方 Minigame 生命周期包装。
 ## 匹配机械狂欢 Minigame + StateMachine + Stage 契约，确保局内选择游戏无异常。
 
 func _enter_tree() -> void:

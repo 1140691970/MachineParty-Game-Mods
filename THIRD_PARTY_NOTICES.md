@@ -17,11 +17,13 @@
 ## 2. 开源上游集成、适配与版权声明
 
 ### JamesGZM / mpm-core（MIT License）
+
 - 仓库地址：<https://github.com/JamesGZM/mpm-core>
 - 版权声明：`Copyright (c) 2026 MachineParty Mod Team / JamesGZM`
 - **无修改完整集成**：本项目在 [core/mpm-core](core/mpm-core/) 与 [sdk/mpm-core](sdk/mpm-core/) 中依据 MIT 许可证完整集成了官方 `mpm-core v0.2.0` 共享运行库、无头测试沙盒（`mock_loader.gd` / `mock_game_env.gd`）与静态检查工具（`lint.mjs`），并通过 [catalog/mpm-core-lock.json](catalog/mpm-core-lock.json) 锁定构建校验（SHA-256），确保本仓库开发的小游戏可被外部项目直接引用，同时外部基于 `mpm-core` 开发的小游戏与工具也可在本项目中无缝运行。
 
 ### JamesGZM / machine-party-mod-manager（GPL-3.0-only）
+
 - 仓库地址：<https://github.com/JamesGZM/machine-party-mod-manager>
 - **社区小游戏模组引入与修改声明（GPL-3.0-only）**：本项目依据 `GPL-3.0-only` 协议完整引入了其全部 7 款社区小游戏模组（未引入其扩展/工具类模组），并在导入时保留原版权与作者署名（于 `2026-12-02` 仅对 `games/spike-ring/DESIGN.md` 执行本机路径脱敏，对各小游戏 `main.gd`/`mod.json` 适配 `mpm-core v0.2.0` 接口）：
   - `roller-carnival` (`v0.1.16`) — 滚筒嘉年华
@@ -34,11 +36,13 @@
 - **内置房间人机参考与派生声明（GPL-3.0-only）**：本项目 [core/mpgm-bots](core/mpgm-bots/) 的大厅人机机制参考了其 `lobby-bots` 设计思路，其中 [core/mpgm-bots/junk_platform.gd](core/mpgm-bots/junk_platform.gd) 派生并修改自其 `mods/lobby-bots/junk_platform.gd`（于 `2026-12-02` 适配 2–16 人扩容逻辑，遵循 `GPL-3.0-only`）。同时项目对齐了其开源治理结构与本地安全备份/指纹校验原则。
 
 ### DarkJadeStone / MachineParty-Overtime（MIT License）
+
 - 仓库地址：<https://github.com/DarkJadeStone/MachineParty-Overtime>
 - 版权声明：`Copyright (c) 2026 DarkJade335`
 - **适配与扩展声明（MIT License）**：本项目中 [core/mpgm-multiplayer](core/mpgm-multiplayer/) 依据 MIT 许可证借鉴并适配了 `DarkJadeStone/MachineParty-Overtime` 的 8 人场景布局、座位坐标与多人兼容方案，并在其基础上独立扩展至 **16 人**动态自适应（2–4 人原版、5–8 人兼容 8 人布局、9–16 人动态扩容），无需下游编译载荷即可直接以运行时脚本方式运行。完整的原 MIT 许可文本见第 5 节。
 
 ### Krunk-theduck / MachinePartyModLoader（MPML）
+
 - 仓库地址：<https://github.com/Krunk-theduck/MachinePartyModLoader>
 - 感谢其确立的《Machine Party》社区模组加载器入口约定（`mod.json` / `_mod_init(loader)` 生态兼容习惯）。
 
@@ -46,10 +50,10 @@
 
 ## 3. 封面图片与游戏画面声明（Cover Images）
 
-| 文件路径 | 来源 | 权利归属与说明 |
-| --- | --- | --- |
+| 文件路径                                                                                                                                                                                                                                                                                                               | 来源                                 | 权利归属与说明                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
 | `apps/desktop/ui/covers/bomb-cart.png`<br>`apps/desktop/ui/covers/bonus-standoff.png`<br>`apps/desktop/ui/covers/bubble-blitz.png`<br>`apps/desktop/ui/covers/core-heist.png`<br>`apps/desktop/ui/covers/roller-carnival.png`<br>`apps/desktop/ui/covers/spike-ring.png`<br>`apps/desktop/ui/covers/voltage-greed.png` | `JamesGZM/machine-party-mod-manager` | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》游戏内角色、材质与环境资产版权归原游戏开发者与发行商所有。 |
-| `apps/desktop/ui/covers/play-dead-gatling.png` | 本仓库实机预览自截图 | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》官方人物模型等游戏资产版权归原游戏开发者与发行商所有。 |
+| `apps/desktop/ui/covers/rail-eist.png`                                                                                                                                                                                                                                                                                 | 本仓库实机预览自截图                 | 模组界面截图遵循 `GPL-3.0-only`；画面中所渲染的《Machine Party》官方人物模型等游戏资产版权归原游戏开发者与发行商所有。     |
 
 ---
 

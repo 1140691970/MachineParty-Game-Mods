@@ -928,8 +928,8 @@ mod tests {
         // Switch capacity and disable one minigame.
         let status = set_max_players(game_dir.path(), 10).unwrap();
         assert_eq!(status.max_players, 10);
-        let status = toggle_mod(game_dir.path(), "play-dead-gatling", false).unwrap();
-        assert_eq!(status.disabled_mods, vec!["play-dead-gatling".to_string()]);
+        let status = toggle_mod(game_dir.path(), "rail-eist", false).unwrap();
+        assert_eq!(status.disabled_mods, vec!["rail-eist".to_string()]);
 
         // Restore vanilla cleanly and verify exact original PCK SHA-256.
         let restored = restore_vanilla(game_dir.path(), backup_dir.path()).unwrap();

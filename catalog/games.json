@@ -6,13 +6,9 @@
     "zh-CN": "机械狂欢游戏模组中心",
     "zh-TW": "機械狂歡遊戲模組中心"
   },
-  "supportedGameVersions": [
-    "v2.1.2"
-  ],
+  "supportedGameVersions": ["v2.1.2"],
   "defaultMaxPlayers": 12,
-  "maxPlayersPresets": [
-    12
-  ],
+  "maxPlayersPresets": [12],
   "coreModules": [
     {
       "id": "mpm-core",
@@ -71,36 +67,30 @@
   ],
   "games": [
     {
-      "id": "play-dead-gatling",
+      "id": "rail-eist",
       "version": "0.0.2",
       "category": "race",
-      "sourceDir": "games/play-dead-gatling",
-      "cover": "covers/play-dead-gatling.png",
+      "sourceDir": "games/rail-eist",
+      "cover": "covers/rail-eist.png",
       "author": "k",
       "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
       "maxPlayers": 12,
-      "tags": [
-        "race",
-        "survival",
-        "8p",
-        "12p",
-        "bots"
-      ],
+      "tags": ["race", "survival", "8p", "12p", "bots"],
       "name": {
-        "zh-CN": "装死躲加特林",
-        "zh-TW": "裝死躲加特林",
-        "en": "Play Dead Gatling"
+        "zh-CN": "铁轨夺宝",
+        "zh-TW": "鐵軌奪寶",
+        "en": "Rail Heist"
       },
       "summary": {
-        "zh-CN": "60 秒第一人称工业工厂障碍冲刺：跳跃躲低栏、滑铲钻高梁、穿缺口防爆墙、左键推人，撞障退回起点重生，支持 8/12 人动态扩容。",
-        "zh-TW": "60 秒第一人稱工業工廠障礙衝刺：跳躍躲低欄、滑鏟鑽高樑、穿缺口防爆牆、左鍵推人，撞障退回起點重生，支援 8/12 人動態擴容。",
-        "en": "60s first-person factory obstacle sprint: jump low bars, slide under high beams, weave through blast wall gaps, shove with LMB (respawns at start on hit), with 8/12-player scaling."
+        "zh-CN": "高空悬崖夺盔混战：蹲红光、跳蓝光、躲大摆锤侧面撞飞，抢下远端三角路障头盔并坐上两侧悬崖过山车返回起点得分！乘车返程时可用鼠标左键发射 1 枚黑铁炮弹击退对手。",
+        "zh-TW": "高空懸崖奪盔混戰：蹲紅光、跳藍光、躲大擺錘側面撞飛，搶下遠端三角路障頭盔並坐上兩側懸崖過山車返回起點得分！乘車返程時可用滑鼠左鍵發射 1 枚黑鐵砲彈擊退對手。",
+        "en": "Cliffside roller-coaster heist: crouch red lasers, jump cyan lasers, avoid pendulum side-hits, grab the Traffic Cone Helmet and ride a cliff coaster back to score—aim and left-click to fire 1 black iron cannonball at rivals!"
       },
       "controls": {
-        "zh-CN": "WASD 移动，Space 跳跃，Shift/Ctrl/C 滑铲，左键/E 推人，F/右键 道具（机械狂欢官方人物模型）",
-        "zh-TW": "WASD 移動，Space 跳躍，Shift/Ctrl/C 滑鏟，左鍵/E 推人，F/右鍵 道具（機械狂歡官方人物模型）",
-        "en": "WASD move, Space jump, Shift/Ctrl/C slide, LMB/E shove, F/RMB gadget (official Machine Party characters)"
+        "zh-CN": "WASD 移动，Space 跳蓝光，Ctrl 蹲红光，鼠标左键正前方推人抢盔 / 乘车瞄准开炮（1发）",
+        "zh-TW": "WASD 移動，Space 跳藍光，Ctrl 蹲紅光，滑鼠左鍵正前方推人搶盔 / 乘車瞄準開砲（1發）",
+        "en": "WASD to move, Space to jump cyan lasers, Ctrl to crouch red lasers, Left-Click to shove forward / fire 1 coaster cannonball"
       }
     },
     {
@@ -113,13 +103,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "race",
-        "survival",
-        "8p",
-        "12p"
-      ],
+      "tags": ["mpm-core", "race", "survival", "8p", "12p"],
       "name": {
         "zh-CN": "滚筒嘉年华",
         "zh-TW": "滾筒嘉年華",
@@ -146,13 +130,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "party",
-        "arena",
-        "8p",
-        "12p"
-      ],
+      "tags": ["mpm-core", "party", "arena", "8p", "12p"],
       "name": {
         "zh-CN": "泡泡爆破",
         "zh-TW": "泡泡爆破",
@@ -179,13 +157,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "survival",
-        "arena",
-        "8p",
-        "12p"
-      ],
+      "tags": ["mpm-core", "survival", "arena", "8p", "12p"],
       "name": {
         "zh-CN": "尖刺圆环",
         "zh-TW": "尖刺圓環",
@@ -212,12 +184,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "team-party",
-        "party",
-        "teams"
-      ],
+      "tags": ["mpm-core", "team-party", "party", "teams"],
       "name": {
         "zh-CN": "能源抢夺战",
         "zh-TW": "能源搶奪戰",
@@ -244,12 +211,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "team-party",
-        "party",
-        "teams"
-      ],
+      "tags": ["mpm-core", "team-party", "party", "teams"],
       "name": {
         "zh-CN": "炸弹推车",
         "zh-TW": "炸彈推車",
@@ -276,13 +238,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "survival",
-        "party",
-        "8p",
-        "12p"
-      ],
+      "tags": ["mpm-core", "survival", "party", "8p", "12p"],
       "name": {
         "zh-CN": "高压绩效",
         "zh-TW": "高壓績效",
@@ -309,12 +265,7 @@
       "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": [
-        "mpm-core",
-        "party",
-        "8p",
-        "12p"
-      ],
+      "tags": ["mpm-core", "party", "8p", "12p"],
       "name": {
         "zh-CN": "暗枪分红",
         "zh-TW": "暗槍分紅",
@@ -336,27 +287,26 @@
       "version": "0.0.2",
       "category": "race",
       "sourceDir": "games/cut-off-chaos",
+      "cover": "covers/cut-off-chaos.png",
+      "author": "k",
+      "authorUrl": "https://github.com/1140691970",
       "minPlayers": 1,
       "maxPlayers": 12,
-      "tags": [
-        "race",
-        "8p",
-        "12p"
-      ],
+      "tags": ["race", "brawl", "motorcycle", "8p", "12p", "bots"],
       "name": {
         "zh-CN": "别车大乱斗",
-        "zh-TW": "别车大乱斗",
+        "zh-TW": "別車大亂鬥",
         "en": "Cut-Off Chaos"
       },
       "summary": {
-        "zh-CN": "别车大乱斗 自定义小游戏。",
-        "zh-TW": "别车大乱斗 自訂小遊戲。",
-        "en": "Cut-Off Chaos custom minigame."
+        "zh-CN": "1200m 写实工业高架暴力摩托竞速：躲避随机齐平路障与积水打滑，贴身左右挥拳猛击对手，拾取香蕉按空格丢下香蕉皮坑人，90 秒倒计时内率先冲线获胜！",
+        "zh-TW": "1200m 寫實工業高架暴力摩托競速：躲避隨機齊平路障與積水打滑，貼身左右揮拳猛擊對手，拾取香蕉按空白鍵丟下香蕉皮坑人，90 秒倒數內率先衝線獲勝！",
+        "en": "1200m industrial highway motorcycle brawl: weave past random roadblocks and slippery puddles, punch rivals left/right at close range, drop banana peels with Space, and cross the finish gantry within 90s!"
       },
       "controls": {
-        "zh-CN": "WASD / 方向键移动",
-        "zh-TW": "WASD / 方向鍵移動",
-        "en": "WASD / Arrows to move"
+        "zh-CN": "W 加速，S 刹车，A/D 压弯变道，鼠标左/右键贴身挥拳，Space 丢香蕉皮",
+        "zh-TW": "W 加速，S 煞車，A/D 壓彎變道，滑鼠左/右鍵貼身揮拳，Space 丟香蕉皮",
+        "en": "W throttle, S brake, A/D steer, LMB/RMB close-range punch, Space drop banana peel"
       }
     }
   ]

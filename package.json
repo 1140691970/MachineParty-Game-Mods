@@ -7,7 +7,7 @@
   "scripts": {
     "pack": "node scripts/pack-mods.mjs --all",
     "verify:catalog": "node scripts/pack-mods.mjs --all --verify-catalog",
-    "lint:mods": "node sdk/mpm-core/tools/lint.mjs core/mpm-core core/mpgm-multiplayer core/mpgm-bots games/play-dead-gatling games/roller-carnival games/bubble-blitz games/spike-ring games/core-heist games/bomb-cart games/voltage-greed games/bonus-standoff",
+    "lint:mods": "node sdk/mpm-core/tools/lint.mjs core/mpm-core core/mpgm-multiplayer core/mpgm-bots games/rail-eist games/roller-carnival games/bubble-blitz games/spike-ring games/core-heist games/bomb-cart games/voltage-greed games/bonus-standoff",
     "new-game": "node scripts/new-game.mjs",
     "build:release": "node scripts/build-release.mjs",
     "test": "node scripts/run-tests.mjs",

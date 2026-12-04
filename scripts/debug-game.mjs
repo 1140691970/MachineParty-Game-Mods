@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, "..");
 const CATALOG_PATH = path.join(ROOT, "catalog", "games.json");
-const DEFAULT_GAME_ID = "play-dead-gatling";
+const DEFAULT_GAME_ID = "rail-eist";
 
 function loadCatalog() {
   const raw = fs.readFileSync(CATALOG_PATH, "utf8");
@@ -78,7 +78,9 @@ function parseArgs(argv) {
     } else if (arg.startsWith("--screenshot=")) {
       opts.screenshot = arg.slice("--screenshot=".length);
     } else if (arg.startsWith("--smoke-seconds=")) {
-      opts.smokeSeconds = Number.parseFloat(arg.slice("--smoke-seconds=".length));
+      opts.smokeSeconds = Number.parseFloat(
+        arg.slice("--smoke-seconds=".length)
+      );
     } else if (arg.startsWith("-")) {
       throw new Error(`Unknown option: ${arg}`);
     } else if (opts.gameId === null) {
@@ -92,13 +94,18 @@ function parseArgs(argv) {
   if (argv.length === 0 || !argv.some((a) => a.startsWith("--"))) {
     if (process.env.npm_config_list === "true") opts.list = true;
     if (process.env.npm_config_smoke === "true") opts.smoke = true;
-    if (process.env.npm_config_players) opts.players = Number.parseInt(process.env.npm_config_players, 10);
-    if (process.env.npm_config_resolution) opts.resolution = process.env.npm_config_resolution;
+    if (process.env.npm_config_players)
+      opts.players = Number.parseInt(process.env.npm_config_players, 10);
+    if (process.env.npm_config_resolution)
+      opts.resolution = process.env.npm_config_resolution;
     if (process.env.npm_config_godot) opts.godot = process.env.npm_config_godot;
     if (process.env.npm_config_pck) opts.pck = process.env.npm_config_pck;
-    if (process.env.npm_config_screenshot) opts.screenshot = process.env.npm_config_screenshot;
+    if (process.env.npm_config_screenshot)
+      opts.screenshot = process.env.npm_config_screenshot;
     if (process.env.npm_config_smoke_seconds) {
-      opts.smokeSeconds = Number.parseFloat(process.env.npm_config_smoke_seconds);
+      opts.smokeSeconds = Number.parseFloat(
+        process.env.npm_config_smoke_seconds
+      );
     }
   }
 
@@ -106,13 +113,19 @@ function parseArgs(argv) {
     opts.gameId = DEFAULT_GAME_ID;
   }
   if (!Number.isFinite(opts.players) || opts.players < 1 || opts.players > 12) {
-    throw new Error(`--players must be an integer between 1 and 12 (got ${opts.players})`);
+    throw new Error(
+      `--players must be an integer between 1 and 12 (got ${opts.players})`
+    );
   }
   if (!/^\d+x\d+$/.test(opts.resolution)) {
-    throw new Error(`--resolution must match <width>x<height> (got ${opts.resolution})`);
+    throw new Error(
+      `--resolution must match <width>x<height> (got ${opts.resolution})`
+    );
   }
   if (!Number.isFinite(opts.smokeSeconds) || opts.smokeSeconds < 0.1) {
-    throw new Error(`--smoke-seconds must be >= 0.1 (got ${opts.smokeSeconds})`);
+    throw new Error(
+      `--smoke-seconds must be >= 0.1 (got ${opts.smokeSeconds})`
+    );
   }
   return opts;
 }
@@ -121,7 +134,14 @@ function resolveGodotBin(explicitPath) {
   const candidates = [
     explicitPath,
     process.env.GODOT_BIN,
-    path.resolve(ROOT, ".agent", "mod-dev", "tools", "godot", "Godot_v4.5.2-stable_win64_console.exe"),
+    path.resolve(
+      ROOT,
+      ".agent",
+      "mod-dev",
+      "tools",
+      "godot",
+      "Godot_v4.5.2-stable_win64_console.exe"
+    ),
   ].filter(Boolean);
 
   for (const candidate of candidates) {
@@ -133,14 +153,17 @@ function resolveGodotBin(explicitPath) {
   const probeCmd = process.platform === "win32" ? "where.exe" : "which";
   const probe = spawnSync(probeCmd, ["godot"], { encoding: "utf8" });
   if (probe.status === 0 && probe.stdout) {
-    const first = probe.stdout.split(/\r?\n/).map((line) => line.trim()).find(Boolean);
+    const first = probe.stdout
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .find(Boolean);
     if (first && fs.existsSync(first)) {
       return first;
     }
   }
 
   throw new Error(
-    "Could not locate Godot 4.5 binary. Pass --godot=<path> or set GODOT_BIN.",
+    "Could not locate Godot 4.5 binary. Pass --godot=<path> or set GODOT_BIN."
   );
 }
 
@@ -151,11 +174,49 @@ function resolvePckPath(explicitPath) {
 
   const drives = ["E", "C", "D", "F", "G", "H"];
   const suffixes = [
-    path.join("Program Files (x86)", "Steam", "steamapps", "common", "party project", "Machine Party_Windows", "Machine Party.pck"),
-    path.join("Program Files", "Steam", "steamapps", "common", "party project", "Machine Party_Windows", "Machine Party.pck"),
-    path.join("SteamLibrary", "steamapps", "common", "party project", "Machine Party_Windows", "Machine Party.pck"),
-    path.join("Steam", "steamapps", "common", "party project", "Machine Party_Windows", "Machine Party.pck"),
-    path.join("Games", "Steam", "steamapps", "common", "party project", "Machine Party_Windows", "Machine Party.pck"),
+    path.join(
+      "Program Files (x86)",
+      "Steam",
+      "steamapps",
+      "common",
+      "party project",
+      "Machine Party_Windows",
+      "Machine Party.pck"
+    ),
+    path.join(
+      "Program Files",
+      "Steam",
+      "steamapps",
+      "common",
+      "party project",
+      "Machine Party_Windows",
+      "Machine Party.pck"
+    ),
+    path.join(
+      "SteamLibrary",
+      "steamapps",
+      "common",
+      "party project",
+      "Machine Party_Windows",
+      "Machine Party.pck"
+    ),
+    path.join(
+      "Steam",
+      "steamapps",
+      "common",
+      "party project",
+      "Machine Party_Windows",
+      "Machine Party.pck"
+    ),
+    path.join(
+      "Games",
+      "Steam",
+      "steamapps",
+      "common",
+      "party project",
+      "Machine Party_Windows",
+      "Machine Party.pck"
+    ),
   ];
   for (const drive of drives) {
     for (const suffix of suffixes) {
@@ -170,7 +231,7 @@ function resolvePckPath(explicitPath) {
   }
 
   throw new Error(
-    "Could not locate official Machine Party.pck. Pass --pck=<path> or set MP_PCK_PATH.",
+    "Could not locate official Machine Party.pck. Pass --pck=<path> or set MP_PCK_PATH."
   );
 }
 
@@ -444,7 +505,11 @@ script = ExtResource("1_debug")
 `;
   fs.writeFileSync(path.join(tempDir, "project.godot"), projectGodot, "utf8");
   fs.writeFileSync(path.join(tempDir, "debug_scene.tscn"), debugScene, "utf8");
-  fs.writeFileSync(path.join(tempDir, "debug_host.gd"), buildDebugHostGd(), "utf8");
+  fs.writeFileSync(
+    path.join(tempDir, "debug_host.gd"),
+    buildDebugHostGd(),
+    "utf8"
+  );
 }
 
 async function main() {
@@ -458,7 +523,11 @@ async function main() {
 
   if (opts.list) {
     for (const game of catalog.games ?? []) {
-      console.log(`${game.id}\t${game.version}\t${game.name?.["zh-CN"] ?? game.name?.en ?? game.id}`);
+      console.log(
+        `${game.id}\t${game.version}\t${
+          game.name?.["zh-CN"] ?? game.name?.en ?? game.id
+        }`
+      );
     }
     return;
   }
@@ -466,7 +535,9 @@ async function main() {
   const gameMeta = (catalog.games ?? []).find((g) => g.id === opts.gameId);
   if (!gameMeta) {
     const valid = (catalog.games ?? []).map((g) => g.id).join(", ");
-    throw new Error(`Unknown game '${opts.gameId}'. Available games in catalog/games.json: ${valid}`);
+    throw new Error(
+      `Unknown game '${opts.gameId}'. Available games in catalog/games.json: ${valid}`
+    );
   }
 
   const gameGdPath = path.join(ROOT, "games", opts.gameId, "game.gd");
@@ -498,11 +569,17 @@ async function main() {
     MPGM_DEBUG_PLAYERS: String(opts.players),
     MPGM_DEBUG_SMOKE: opts.smoke ? "1" : "0",
     MPGM_DEBUG_SMOKE_SECONDS: String(opts.smokeSeconds),
-    MPGM_DEBUG_SCREENSHOT: screenshotOut ? screenshotOut.replace(/\\/g, "/") : "",
+    MPGM_DEBUG_SCREENSHOT: screenshotOut
+      ? screenshotOut.replace(/\\/g, "/")
+      : "",
     MPGM_DEBUG_SCREENSHOT_DIR: screenshotDir.replace(/\\/g, "/"),
   };
 
-  console.log(`[debug-game] game=${opts.gameId} players=${opts.players} mode=${opts.smoke ? "headless-smoke" : "windowed"}`);
+  console.log(
+    `[debug-game] game=${opts.gameId} players=${opts.players} mode=${
+      opts.smoke ? "headless-smoke" : "windowed"
+    }`
+  );
   console.log(`[debug-game] godot=${godotBin}`);
   console.log(`[debug-game] pck=${pckPath}`);
 
@@ -523,15 +600,18 @@ async function main() {
     child.kill("SIGINT");
   });
 
-  const timeoutMs = (opts.smoke || Boolean(opts.screenshot))
-    ? Math.max(25000, Math.round((opts.smokeSeconds + 20) * 1000))
-    : 0;
+  const timeoutMs =
+    opts.smoke || Boolean(opts.screenshot)
+      ? Math.max(25000, Math.round((opts.smokeSeconds + 20) * 1000))
+      : 0;
 
   const code = await new Promise((resolve) => {
     let timer = null;
     if (timeoutMs > 0) {
       timer = setTimeout(() => {
-        console.error(`[debug-game] Timed out after ${timeoutMs}ms waiting for Godot to exit.`);
+        console.error(
+          `[debug-game] Timed out after ${timeoutMs}ms waiting for Godot to exit.`
+        );
         child.kill("SIGKILL");
         resolve(124);
       }, timeoutMs);

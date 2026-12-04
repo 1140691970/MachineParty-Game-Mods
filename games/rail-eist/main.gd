@@ -1,8 +1,8 @@
 extends Node
 
-## 《装死躲加特林》MPM Core v0.2.0 入口。
+## 《铁轨夺宝 / Rail Heist》MPM Core v0.2.0 入口。
 
-const MOD_ID := "play-dead-gatling"
+const MOD_ID := "rail-eist"
 const REG_RES_DIR := "res://mods_play_dead_gatling/"
 const DEFAULT_ROUNDS := 1
 
@@ -23,14 +23,14 @@ static func _pick_loc(cn: String, tw: String, en: String) -> String:
 
 
 static func _display_name() -> String:
-	return _pick_loc("装死躲加特林", "裝死躲加特林", "PLAY DEAD GATLING")
+	return _pick_loc("铁轨夺宝", "鐵軌奪寶", "RAIL HEIST")
 
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"75秒悬崖过山车夺盔战：全图架设在高空悬崖之上！高位红激光按 [Ctrl] 蹲、贴地蓝激光按 [Space] 跳；大摆锤正面撞仅阻挡，侧面撞会把人撞下悬崖！前方拿三角障碍头盔后坐上两侧过山车返回起点得分，乘车时视角自动转向跑道中央，用鼠标准心瞄准可发射全程唯一 1 枚炮弹击退对手！",
-		"75秒懸崖過山車奪盔戰：全圖架設在高空懸崖之上！高位紅激光按 [Ctrl] 蹲、貼地藍激光按 [Space] 跳；大擺錘正面撞僅阻擋，側面撞會把人撞下懸崖！前方拿三角障礙頭盔後坐上兩側過山車返回起點得分，乘車時視角自動轉向跑道中央，用滑鼠準心瞄準可發射全程唯一 1 枚砲彈擊退對手！",
-		"75s Cliffside Coaster Heist: race across an open cliff viaduct! [Ctrl] crouch under high red lasers, [Space] jump over low blue lasers, and avoid pendulum side-hits that knock you off the cliff! Grab the Traffic Cone Helmet and ride a cliffside coaster back—aim with your mouse crosshair to fire 1 cannonball at rivals on the track!"
+		"冲过悬崖栈道，蹲红光、跳蓝光、防大摆锤侧面撞飞，抢下远端【三角路障头盔】并坐上两侧悬崖过山车驶回起点得分！乘车返程时用鼠标瞄准、左键发射 1 枚黑铁炮弹轰退对手；过山车忙碌期间不刷新头盔，快用鼠标左键推人抢夺别人头上的路障！",
+		"衝過懸崖棧道，蹲紅光、跳藍光、防大擺錘側面撞飛，搶下遠端【三角路障頭盔】並坐上兩側懸崖過山車駛回起點得分！乘車返程時用滑鼠瞄準、左鍵發射 1 枚黑鐵砲彈轟退對手；過山車忙碌期間不刷新頭盔，快用滑鼠左鍵推人搶奪別人頭上的路障！",
+		"Dash across the cliffside runway—crouch red lasers, jump cyan lasers, and avoid pendulum side-hits! Grab the Traffic Cone Helmet and ride a cliff roller coaster back to score, aiming and left-clicking to fire 1 black iron cannonball at rivals. No new helmet spawns while coasters are busy—left-click to shove and steal it!"
 	)
 
 
@@ -55,7 +55,7 @@ static func _controls_data() -> Array:
 			"controller_icons": ["ControllerFaceEast"],
 		},
 		{
-			"control_text": _pick_loc("推人 [左键 / E] · 道具 [F / 右键]", "推人 [左鍵 / E] · 道具 [F / 右鍵]", "SHOVE [LMB / E] · GADGET [F / RMB]"),
+			"control_text": _pick_loc("正前方推人抢盔 / 乘车开炮 [鼠标左键]", "正前方推人搶盔 / 乘車開砲 [滑鼠左鍵]", "SHOVE TO STEAL / COASTER CANNON [LMB]"),
 			"controller_text": "ITEM",
 			"keyboard_icons": ["MouseRightButton"],
 			"controller_icons": ["ControllerFaceWest"],

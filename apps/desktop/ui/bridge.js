@@ -36,7 +36,7 @@ export async function inspectGame(gameRoot) {
     suiteVersion: mockInstalled ? "0.0.2" : null,
     maxPlayers: mockMaxPlayers,
     installedMods: mockInstalled
-      ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "play-dead-gatling"]
+      ? ["mpm-core", "mpgm-multiplayer", "mpgm-bots", "rail-eist"]
       : [],
     disabledMods: [...mockDisabled],
     pckIntegrity: "cleanVanilla",
@@ -71,7 +71,8 @@ export async function setRoomCapacity(gameRoot, maxPlayers) {
 }
 
 export async function toggleModEnabled(gameRoot, modId, enabled) {
-  if (hasTauri()) return invoke("toggle_mod_enabled", { gameRoot, modId, enabled });
+  if (hasTauri())
+    return invoke("toggle_mod_enabled", { gameRoot, modId, enabled });
   if (enabled) mockDisabled = mockDisabled.filter((id) => id !== modId);
   else if (!mockDisabled.includes(modId)) mockDisabled.push(modId);
   return inspectGame(gameRoot);
@@ -98,7 +99,8 @@ export async function pickModZip() {
 }
 
 export async function importExternalMod(gameRoot, sourcePath) {
-  if (hasTauri()) return invoke("import_external_mod", { gameRoot, sourcePath });
+  if (hasTauri())
+    return invoke("import_external_mod", { gameRoot, sourcePath });
   return inspectGame(gameRoot);
 }
 
@@ -109,7 +111,11 @@ export async function removeExternalMod(gameRoot, modId) {
 
 export async function openAuthorUrl() {
   if (hasTauri()) return invoke("open_author_url");
-  window.open("https://github.com/1140691970/MachineParty-Game-Mods", "_blank", "noopener,noreferrer");
+  window.open(
+    "https://github.com/1140691970/MachineParty-Game-Mods",
+    "_blank",
+    "noopener,noreferrer"
+  );
   return null;
 }
 

@@ -1,6 +1,6 @@
 extends Node3D
 
-## 《装死躲加特林 · 悬崖过山车夺盔战》（play-dead-gatling）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
+## 《装死躲加特林 · 悬崖过山车夺盔战》（rail-eist）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
 ##
 ## 玩法：
 ##   - 整条赛道架设在高空悬崖之上：中央为主跑道，左右两侧各有一条悬崖铁架过山车，过山车内侧与外侧均是万丈悬崖！
@@ -1272,7 +1272,7 @@ func _read_local_input(_delta: float) -> Dictionary:
 
 	var want_jump := Input.is_key_pressed(KEY_SPACE)
 	var want_crouch := Input.is_key_pressed(KEY_CTRL)
-	var want_shove := Input.is_key_pressed(KEY_E) or _lmb_shove_queued or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
+	var want_shove := _lmb_shove_queued or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	_lmb_shove_queued = false
 	var want_gadget := Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	return {
@@ -1494,7 +1494,7 @@ func _local_turret_aim_dir(coaster_idx: int) -> Vector3:
 
 
 func _try_local_fire_cannon() -> void:
-	if not _lmb_fire_queued and not Input.is_key_pressed(KEY_E):
+	if not _lmb_fire_queued:
 		return
 	_lmb_fire_queued = false
 	if not _meta.has(_local_pid):
@@ -3100,11 +3100,11 @@ func _mp_load_char_scene() -> PackedScene:
 	if _mp_char_scene_cache != null:
 		return _mp_char_scene_cache
 	if not _mp_ensure_official_pck():
-		push_error("[MPGM][play-dead-gatling] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
+		push_error("[MPGM][rail-eist] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
 		return null
 	var res = ResourceLoader.load(MP_CHAR_GLB)
 	if not (res is PackedScene):
-		push_error("[MPGM][play-dead-gatling] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
+		push_error("[MPGM][rail-eist] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
 		return null
 	_mp_char_scene_cache = res as PackedScene
 	return _mp_char_scene_cache
@@ -3155,14 +3155,14 @@ func _mp_apply_body_materials(cm: MeshInstance3D, idx: int, customization: Array
 func _mp_customize(rig: Node3D, idx: int, customization: Array = []) -> void:
 	var sk := rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
 	if sk == null:
-		push_error("[MPGM][play-dead-gatling] Official character rig missing Armature/Skeleton3D")
+		push_error("[MPGM][rail-eist] Official character rig missing Armature/Skeleton3D")
 		return
 	var has_custom: bool = not customization.is_empty()
 	var cm := sk.get_node_or_null("character mesh") as MeshInstance3D
 	if cm != null:
 		_mp_apply_body_materials(cm, idx, customization)
 	else:
-		push_error("[MPGM][play-dead-gatling] Official character Skeleton3D missing 'character mesh'")
+		push_error("[MPGM][rail-eist] Official character Skeleton3D missing 'character mesh'")
 
 	var hat_cfg = null
 	if has_custom:
@@ -3275,7 +3275,7 @@ func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_s
 		else:
 			if inst != null:
 				inst.free()
-			push_error("[MPGM][play-dead-gatling] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
+			push_error("[MPGM][rail-eist] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
 
 	var shown := nick.left(11) + "-" if nick.length() > 11 else nick
 	var label := Label3D.new()

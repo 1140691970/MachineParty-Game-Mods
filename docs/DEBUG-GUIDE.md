@@ -48,28 +48,28 @@ Mod 小游戏定义在 `catalog/games.json`，通过临时独立 Godot 工程直
 npm run debug:game '--' --list
 ```
 
-该命令会列出 `catalog/games.json` 中注册的全部小游戏（默认为 `play-dead-gatling`，同时包含模板小游戏与社区小游戏）。
+该命令会列出 `catalog/games.json` 中注册的全部小游戏（默认为 `rail-eist`，同时包含模板小游戏与社区小游戏）。
 
 ### 常用启动示例
 
 ```powershell
-# 1. 默认拉起 play-dead-gatling（8 人，1280x720 窗口）
+# 1. 默认拉起 rail-eist（8 人，1280x720 窗口）
 npm run debug:game
 
 # 2. 指定 Mod 小游戏、模拟人数（1~12）与分辨率
-npm run debug:game '--' play-dead-gatling --players=12 --resolution=1280x720
+npm run debug:game '--' rail-eist --players=12 --resolution=1280x720
 npm run debug:game '--' template-arena --players=8
 npm run debug:game '--' template-sprint --players=12
 
 # 3. 显式传入 Godot 与 PCK 路径
-npm run debug:game '--' play-dead-gatling --players=8 --godot="C:\Tools\Godot\Godot_v4.5.2-stable_win64_console.exe" --pck="C:\Program Files (x86)\Steam\steamapps\common\party project\Machine Party_Windows\Machine Party.pck"
+npm run debug:game '--' rail-eist --players=8 --godot="C:\Tools\Godot\Godot_v4.5.2-stable_win64_console.exe" --pck="C:\Program Files (x86)\Steam\steamapps\common\party project\Machine Party_Windows\Machine Party.pck"
 
 # 4. 启动后自动截图并退出（适合快速验证画面）
-npm run debug:game '--' play-dead-gatling --players=8 --screenshot="dist/debug-screenshots/gatling.png"
+npm run debug:game '--' rail-eist --players=8 --screenshot="dist/debug-screenshots/gatling.png"
 
 # 5. 无头 Smoke 自检（校验所有角色官方 GLB 模型加载且无脚本报错）
-npm run debug:game '--' play-dead-gatling --players=8 --smoke
-npm run debug:game '--' play-dead-gatling --players=12 --smoke
+npm run debug:game '--' rail-eist --players=8 --smoke
+npm run debug:game '--' rail-eist --players=12 --smoke
 ```
 
 ### 调试窗口内快捷键
@@ -95,5 +95,5 @@ npm run debug:game '--' --help
 
 ```powershell
 node scripts/debug-game.mjs --list
-node scripts/debug-game.mjs play-dead-gatling --players=8
+node scripts/debug-game.mjs rail-eist --players=8
 ```

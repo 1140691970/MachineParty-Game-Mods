@@ -35,40 +35,40 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 
 ## Repository Structure
 
-| Path | Description |
-| --- | --- |
-| `core/mpm-core/` | Official MIT `mpm-core v0.2.0` shared runtime (Hub v3, Team Party support, FX pool, event bus, hook chain) |
-| `sdk/mpm-core/` | `mpm-core` headless test harness & mod linter (`mock_loader.gd`, `mock_game_env.gd`, `lint.mjs`) |
-| `core/mpgm-multiplayer/` | 12P adaptive multiplayer capacity module (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
-| `core/mpgm-bots/` | Multi-difficulty lobby bot module with per-game AI brains and watchdog recovery |
-| `games/play-dead-gatling/` | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/12P dynamic scaling) |
-| `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below) |
-| `apps/desktop/` | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets) |
-| `catalog/games.json` | Single source of truth for modules and minigames (suite `v0.0.2`) |
-| `scripts/` | Deterministic packager, release builder, contract tests, local debug runner, and scaffold tool |
+| Path                          | Description                                                                                                       |
+| ----------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `core/mpm-core/`              | Official MIT `mpm-core v0.2.0` shared runtime (Hub v3, Team Party support, FX pool, event bus, hook chain)        |
+| `sdk/mpm-core/`               | `mpm-core` headless test harness & mod linter (`mock_loader.gd`, `mock_game_env.gd`, `lint.mjs`)                  |
+| `core/mpgm-multiplayer/`      | 12P adaptive multiplayer capacity module (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
+| `core/mpgm-bots/`             | Multi-difficulty lobby bot module with per-game AI brains and watchdog recovery                                   |
+| `games/rail-eist/`            | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/12P dynamic scaling)                                |
+| `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below)                                      |
+| `apps/desktop/`               | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets)                                  |
+| `catalog/games.json`          | Single source of truth for modules and minigames (suite `v0.0.2`)                                                 |
+| `scripts/`                    | Deterministic packager, release builder, contract tests, local debug runner, and scaffold tool                    |
 
 ## Built-in Modules & Minigames
 
 ### Core Modules (3)
 
-| Module | Version | Author | Notes |
-| --- | --- | --- | --- |
-| `core/mpm-core` | `v0.2.0` | JamesGZM | Official MIT shared runtime (Hub v3, `team_support`, `fx_pool`, `event_bus`, `hook_chain`) |
-| `core/mpgm-multiplayer` | `v0.0.2` | k | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
-| `core/mpgm-bots` | `v0.0.2` | k | 2–12P multi-difficulty lobby bots & auto-fill |
+| Module                  | Version  | Author   | Notes                                                                                             |
+| ----------------------- | -------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `core/mpm-core`         | `v0.2.0` | JamesGZM | Official MIT shared runtime (Hub v3, `team_support`, `fx_pool`, `event_bus`, `hook_chain`)        |
+| `core/mpgm-multiplayer` | `v0.0.2` | k        | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
+| `core/mpgm-bots`        | `v0.0.2` | k        | 2–12P multi-difficulty lobby bots & auto-fill                                                     |
 
 ### Minigames (8)
 
-| Minigame | Version | Author | Category | Description |
-| --- | --- | --- | --- | --- |
-| `play-dead-gatling` | `v0.0.2` | k | Race | 80m wreckage escape: dodge gatling fire and slide under the closing blast door |
-| `roller-carnival` | `v0.1.16` | JamesGZM | Race | Jump or duck as rollers accelerate across dynamic player counts |
-| `bubble-blitz` | `v0.1.10` | JamesGZM | Party | Fast 3-HP water-bubble arena across 4 randomized maps with conveyor belts |
-| `spike-ring` | `v0.1.8` | JamesGZM | Survival | 60s circular pit survival: dodge lasers & shrinking ring while shoving rivals |
-| `core-heist` | `v0.1.5` | JamesGZM | Party | Team-only 75s energy heist (requires Team Party mod) |
-| `bomb-cart` | `v0.1.5` | JamesGZM | Party | 2–4 team 75s adaptive rail assault (requires Team Party mod) |
-| `voltage-greed` | `v0.1.3` | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage |
-| `bonus-standoff` | `v0.1.3` | JamesGZM | Party | 5-round vault round-table showdown (pure mouse controls) |
+| Minigame          | Version   | Author   | Category | Description                                                                    |
+| ----------------- | --------- | -------- | -------- | ------------------------------------------------------------------------------ |
+| `rail-eist`       | `v0.0.2`  | k        | Race     | 80m wreckage escape: dodge gatling fire and slide under the closing blast door |
+| `roller-carnival` | `v0.1.16` | JamesGZM | Race     | Jump or duck as rollers accelerate across dynamic player counts                |
+| `bubble-blitz`    | `v0.1.10` | JamesGZM | Party    | Fast 3-HP water-bubble arena across 4 randomized maps with conveyor belts      |
+| `spike-ring`      | `v0.1.8`  | JamesGZM | Survival | 60s circular pit survival: dodge lasers & shrinking ring while shoving rivals  |
+| `core-heist`      | `v0.1.5`  | JamesGZM | Party    | Team-only 75s energy heist (requires Team Party mod)                           |
+| `bomb-cart`       | `v0.1.5`  | JamesGZM | Party    | 2–4 team 75s adaptive rail assault (requires Team Party mod)                   |
+| `voltage-greed`   | `v0.1.3`  | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage                    |
+| `bonus-standoff`  | `v0.1.3`  | JamesGZM | Party    | 5-round vault round-table showdown (pure mouse controls)                       |
 
 ## Quick Start
 
@@ -90,7 +90,7 @@ npm run build:release
 
 Licensed under the [GNU General Public License v3.0 only](../../LICENSE) (`GPL-3.0-only`).
 
-MachineParty Game Mods is an unofficial community project and is not affiliated with or endorsed by the developer or publisher of *Machine Party*. **All game files, artwork, models, audio, and trademarks belong to their respective rightsholders.** This repository redistributes no copyrighted game assets and only patches user-owned local installations cleanly on disk. See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
+MachineParty Game Mods is an unofficial community project and is not affiliated with or endorsed by the developer or publisher of _Machine Party_. **All game files, artwork, models, audio, and trademarks belong to their respective rightsholders.** This repository redistributes no copyrighted game assets and only patches user-owned local installations cleanly on disk. See [THIRD_PARTY_NOTICES.md](../../THIRD_PARTY_NOTICES.md).
 
 ## Acknowledgements
 

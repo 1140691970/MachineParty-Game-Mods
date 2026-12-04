@@ -29,8 +29,8 @@
 
 ## 核心特性
 
-| 12 人联机动态适配 | 内置安全加载与无损还原 | 面向海量小游戏的懒加载中心 |
-| --- | --- | --- |
+| 12 人联机动态适配                                                                                               | 内置安全加载与无损还原                                                                 | 面向海量小游戏的懒加载中心                                                            |
+| --------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
 | 默认支持最高 **12 人联机**，局内根据实际到场人数自动适配（4 人局走原版 4 人、5–8 人走 8 人、9–12 人动态扩容）。 | 修改前自动检测游戏进程关闭与文件指纹，创建可完整还原的本地备份；支持“一键还原纯净版”。 | 基于 `mpm-core` Hub v3 与按需懒加载注册机制，支持持续扩展海量自研与第三方社区小游戏。 |
 
 - **完全独立运行**：内置洁净自研 Godot `GDPC v3` 无损补丁加载器（`apps/desktop/src-tauri/assets/mpgm_bootstrap.gd` + `src/pck_loader.rs`，支持 MPML API v2 与 `minLoaderApi` / `requireVersions` 校验），不分发任何游戏原版文件。
@@ -40,17 +40,17 @@
 
 ## 目录结构
 
-| 目录 | 说明 |
-| --- | --- |
-| `core/mpm-core/` | 官方 MIT 开源 `mpm-core v0.2.0` 共享运行库（Hub v3、Team Party 适配、对象池、事件总线、Hook 链） |
-| `sdk/mpm-core/` | `mpm-core` 开发与无头验证工具链（`mock_loader.gd`、`mock_game_env.gd`、`lint.mjs`、MIT `LICENSE`） |
-| `core/mpgm-multiplayer/` | 12 人联机扩容底座（默认 12 人，按实际人数自动适配 2–12 人与原版小游戏场景） |
-| `core/mpgm-bots/` | 内置房间人机模组（多难度 AI 行为树与防卡死 Watchdog，单机/联机随时开局） |
-| `games/play-dead-gatling/` | 原创 80m 废墟逃生小游戏（装死躲加特林，含官方 GLB 人物模型与 8/12 人动态扩容） |
+| 目录                                     | 说明                                                                                                                  |
+| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `core/mpm-core/`                         | 官方 MIT 开源 `mpm-core v0.2.0` 共享运行库（Hub v3、Team Party 适配、对象池、事件总线、Hook 链）                      |
+| `sdk/mpm-core/`                          | `mpm-core` 开发与无头验证工具链（`mock_loader.gd`、`mock_game_env.gd`、`lint.mjs`、MIT `LICENSE`）                    |
+| `core/mpgm-multiplayer/`                 | 12 人联机扩容底座（默认 12 人，按实际人数自动适配 2–12 人与原版小游戏场景）                                           |
+| `core/mpgm-bots/`                        | 内置房间人机模组（多难度 AI 行为树与防卡死 Watchdog，单机/联机随时开局）                                              |
+| `games/rail-eist/`                       | 高空悬崖夺盔混战小游戏（铁轨夺宝，含官方 GLB 人物模型与 8/12 人动态扩容）                                             |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
-| `apps/desktop/` | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库） |
-| `catalog/games.json` | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`） |
-| `scripts/` | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架 |
+| `apps/desktop/`                          | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库）                                                      |
+| `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`）                                                                     |
+| `scripts/`                               | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架                                                                |
 
 ## 内置核心模块与小游戏
 
@@ -58,24 +58,24 @@
 
 ### 核心模块（3 个）
 
-| 模块 | 版本 | 作者 | 说明 |
-| --- | --- | --- | --- |
-| `core/mpm-core` | `v0.2.0` | JamesGZM | 官方 MIT 共享运行库（Hub v3、`team_support`、`fx_pool`、`event_bus`、`hook_chain`） |
-| `core/mpgm-multiplayer` | `v0.0.2` | k | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`） |
-| `core/mpgm-bots` | `v0.0.2` | k | 2–12 人大厅内置多难度人机与自动补满 |
+| 模块                    | 版本     | 作者     | 说明                                                                                |
+| ----------------------- | -------- | -------- | ----------------------------------------------------------------------------------- |
+| `core/mpm-core`         | `v0.2.0` | JamesGZM | 官方 MIT 共享运行库（Hub v3、`team_support`、`fx_pool`、`event_bus`、`hook_chain`） |
+| `core/mpgm-multiplayer` | `v0.0.2` | k        | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`）          |
+| `core/mpgm-bots`        | `v0.0.2` | k        | 2–12 人大厅内置多难度人机与自动补满                                                 |
 
 ### 内置小游戏（8 款）
 
-| 小游戏 | 版本 | 作者 | 类型 | 说明 |
-| --- | --- | --- | --- | --- |
-| `games/play-dead-gatling` | `v0.0.2` | k | 竞速 | 装死躲加特林：80m 废墟逃生，躲避加特林扫射并滑铲钻过落闸防爆门 |
-| `games/roller-carnival` | `v0.1.16` | JamesGZM | 竞速 | 滚筒嘉年华：按实际人数自动开局，跳跃与短蹲躲避加速滚筒 |
-| `games/bubble-blitz` | `v0.1.10` | JamesGZM | 派对 | 泡泡爆破：3 滴血结合版泡泡堂对抗，含 4 套随机地图与传送带 |
-| `games/spike-ring` | `v0.1.8` | JamesGZM | 生存 | 尖刺圆环：60 秒重工业环形生存赛，躲激光与缩圈并推搡抢空投 |
-| `games/core-heist` | `v0.1.5` | JamesGZM | 派对 | 能源抢夺战：纯组队 75 秒对抗（需 Team Party），双人合抬核心加速 |
-| `games/bomb-cart` | `v0.1.5` | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
-| `games/voltage-greed` | `v0.1.3` | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手 |
-| `games/bonus-standoff` | `v0.1.3` | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗 |
+| 小游戏                  | 版本      | 作者     | 类型 | 说明                                                            |
+| ----------------------- | --------- | -------- | ---- | --------------------------------------------------------------- |
+| `games/rail-eist`       | `v0.0.2`  | k        | 竞速 | 铁轨夺宝：高空悬崖夺盔混战                                      |
+| `games/roller-carnival` | `v0.1.16` | JamesGZM | 竞速 | 滚筒嘉年华：按实际人数自动开局，跳跃与短蹲躲避加速滚筒          |
+| `games/bubble-blitz`    | `v0.1.10` | JamesGZM | 派对 | 泡泡爆破：3 滴血结合版泡泡堂对抗，含 4 套随机地图与传送带       |
+| `games/spike-ring`      | `v0.1.8`  | JamesGZM | 生存 | 尖刺圆环：60 秒重工业环形生存赛，躲激光与缩圈并推搡抢空投       |
+| `games/core-heist`      | `v0.1.5`  | JamesGZM | 派对 | 能源抢夺战：纯组队 75 秒对抗（需 Team Party），双人合抬核心加速 |
+| `games/bomb-cart`       | `v0.1.5`  | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
+| `games/voltage-greed`   | `v0.1.3`  | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手    |
+| `games/bonus-standoff`  | `v0.1.3`  | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗      |
 
 ## 快速开始
 
@@ -101,6 +101,7 @@ npm run build:release
 ```
 
 产出目录（构建产物均被 `.gitignore` 忽略，不会误提交至代码仓）：
+
 - `dist/installer/MachineParty-Game-Mods-Portable-v0.0.2/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
 - `dist/production/MachineParty-Game-Mods-Prod-v0.0.2.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
 - `dist/production/packages/*.zip` — **单游戏确定性生产包**
