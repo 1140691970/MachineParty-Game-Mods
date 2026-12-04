@@ -1,6 +1,6 @@
 extends Node3D
 
-## 《装死躲加特林 · 悬崖过山车夺盔战》（rail-eist）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
+## 《装死躲加特林 · 悬崖过山车夺盔战》（play-dead-gatling）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
 ##
 ## 玩法：
 ##   - 整条赛道架设在高空悬崖之上：中央为主跑道，左右两侧各有一条悬崖铁架过山车，过山车内侧与外侧均是万丈悬崖！
@@ -14,6 +14,72 @@ extends Node3D
 ## 8–12 人动态扩容：<=8 人走 StandardMode，>8 人走 ExpandedMode。
 
 signal round_finished(scores: Dictionary)
+
+# ---------------------------------------------------------------------------
+# Godot 4.5 骨骼修改器：在 AnimationPlayer 之后执行，确保双手严格朝角色正前方平推
+# ---------------------------------------------------------------------------
+class _ShoveArmModifier extends SkeletonModifier3D:
+	var visual_ref: Node3D = null
+	var shove_weight: float = 0.0
+	var _cached: bool = false
+	var _u_l: int = -1
+	var _f_l: int = -1
+	var _h_l: int = -1
+	var _u_r: int = -1
+	var _f_r: int = -1
+	var _h_r: int = -1
+
+	func _cache_bones(sk: Skeleton3D) -> void:
+		if _cached or sk == null:
+			return
+		_cached = true
+		_u_l = sk.find_bone("upper_arm.L")
+		_f_l = sk.find_bone("forearm.L")
+		_h_l = sk.find_bone("hand.L")
+		_u_r = sk.find_bone("upper_arm.R")
+		_f_r = sk.find_bone("forearm.R")
+		_h_r = sk.find_bone("hand.R")
+
+	func _aim_seg(sk: Skeleton3D, idx: int, child_idx: int, desired_dir_vis: Vector3, blend: float) -> void:
+		if idx < 0 or child_idx < 0 or blend <= 0.001:
+			return
+		var dir_sk: Vector3 = (sk.global_transform.basis.inverse() * visual_ref.global_transform.basis * desired_dir_vis).normalized()
+		if dir_sk.length_squared() < 0.0001:
+			return
+		var p_pose: Transform3D = sk.get_bone_global_pose(idx)
+		var c_pose: Transform3D = sk.get_bone_global_pose(child_idx)
+		var cur_dir: Vector3 = (c_pose.origin - p_pose.origin).normalized()
+		if cur_dir.length_squared() < 0.0001:
+			return
+		var dot_val: float = clampf(cur_dir.dot(dir_sk), -1.0, 1.0)
+		var full_q: Quaternion = Quaternion.IDENTITY
+		if dot_val < -0.998:
+			var ortho: Vector3 = Vector3.UP.cross(cur_dir)
+			if ortho.length_squared() < 0.001:
+				ortho = Vector3.RIGHT.cross(cur_dir)
+			full_q = Quaternion(ortho.normalized(), PI)
+		elif dot_val < 0.9999:
+			full_q = Quaternion(cur_dir, dir_sk)
+		var q_blend: Quaternion = Quaternion.IDENTITY.slerp(full_q, clampf(blend, 0.0, 1.0))
+		p_pose.basis = Basis(q_blend) * p_pose.basis
+		sk.set_bone_global_pose(idx, p_pose)
+
+	func _process_modification() -> void:
+		if shove_weight <= 0.005:
+			return
+		var sk: Skeleton3D = get_skeleton()
+		if sk == null or visual_ref == null or not is_instance_valid(visual_ref):
+			return
+		if not sk.is_inside_tree() or not visual_ref.is_inside_tree():
+			return
+		_cache_bones(sk)
+		var w: float = clampf(shove_weight, 0.0, 1.0)
+		# 角色在 visual 局部空间中严格面向 +Z：双臂平举伸直推向正前方（+Z）
+		_aim_seg(sk, _u_l, _f_l, Vector3(0.14, 0.04, 1.0), 0.96 * w)
+		_aim_seg(sk, _f_l, _h_l, Vector3(0.04, 0.06, 1.0), 0.98 * w)
+		_aim_seg(sk, _u_r, _f_r, Vector3(-0.14, 0.04, 1.0), 0.96 * w)
+		_aim_seg(sk, _f_r, _h_r, Vector3(-0.04, 0.06, 1.0), 0.98 * w)
+
 
 # ---------------------------------------------------------------------------
 # 全局核心参数（75s 悬崖过山车夺盔战）
@@ -52,9 +118,10 @@ const INVULN_DURATION := 1.5
 const LASER_DEATH_TIME := 1.05
 const STEAL_GRACE_TIME := 0.70
 
-const SHOVE_COOLDOWN := 0.85
-const SHOVE_RANGE := 2.35
-const SHOVE_FORCE := 11.5
+const SHOVE_COOLDOWN := 0.70
+const SHOVE_RANGE := 2.65
+const SHOVE_FORCE := 14.5
+const SHOVE_STUN_DURATION := 0.55
 
 const OBS_SPAWN_Z := 40.2
 const OBS_DESPAWN_Z := 6.2
@@ -1201,6 +1268,7 @@ func start_round(roster: Array) -> void:
 			"shove_cd": 0.0,
 			"shove_anim_t": 0.0,
 			"shoved_anim_t": 0.0,
+			"stun_timer": 0.0,
 			"gadget": GADGET_KEYS[i % GADGET_KEYS.size()],
 			"respawns": 0,
 			"dir": Vector2.ZERO,
@@ -2211,6 +2279,7 @@ func _step_players(delta: float) -> void:
 		m["pendulum_cd"] = maxf(0.0, float(m.get("pendulum_cd", 0.0)) - delta)
 		m["shove_anim_t"] = maxf(0.0, float(m.get("shove_anim_t", 0.0)) - delta)
 		m["shoved_anim_t"] = maxf(0.0, float(m.get("shoved_anim_t", 0.0)) - delta)
+		m["stun_timer"] = maxf(0.0, float(m.get("stun_timer", 0.0)) - delta)
 
 		if bool(m.get("dying", false)):
 			m["death_timer"] = float(m.get("death_timer", 0.0)) - delta
@@ -2257,6 +2326,14 @@ func _step_players(delta: float) -> void:
 				r_in["shove"] = false
 				r_in["gadget"] = false
 				_remote_inputs[pid] = r_in
+
+		var is_stunned: bool = float(m.get("stun_timer", 0.0)) > 0.0
+		if is_stunned:
+			move_world = Vector2.ZERO
+			want_jump = false
+			want_crouch = false
+			want_shove = false
+			want_gadget = false
 
 		if want_shove and float(m["shove_cd"]) <= 0.0:
 			_do_shove(pid, m)
@@ -2514,22 +2591,25 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 func _do_shove(pid: int, m: Dictionary) -> void:
 	m["shove_cd"] = SHOVE_COOLDOWN
 	m["shove_anim_t"] = 0.36
-	var ap_self = m.get("anim", null)
-	if ap_self is AnimationPlayer and is_instance_valid(ap_self):
-		var ap_s := ap_self as AnimationPlayer
-		if ap_s.has_animation(&"mp_mod/shove"):
-			ap_s.stop()
-			ap_s.play(&"mp_mod/shove")
 	if bool(m["is_local"]) and _sfx_shove != null:
 		_sfx_shove.play()
 
 	var sx: float = float(m["x"])
 	var sz: float = float(m["z"])
+	# 直接读取角色视觉节点当前真实的朝向角，确保推人方向与角色正面对准完全一致
 	var aim_dir: Vector2 = m.get("facing_dir", Vector2(0.0, 1.0))
-	if aim_dir.length_squared() < 0.05:
+	var vis_node := m.get("visual", null) as Node3D
+	if vis_node != null and is_instance_valid(vis_node):
+		var vyaw: float = vis_node.rotation.y
+		aim_dir = Vector2(sin(vyaw), cos(vyaw))
+	elif aim_dir.length_squared() < 0.05:
 		var fyaw: float = float(m.get("yaw", 0.0))
 		aim_dir = Vector2(sin(fyaw), cos(fyaw))
 	aim_dir = aim_dir.normalized()
+
+	# 推人瞬间轻微向前发力
+	m["vx"] = float(m["vx"]) + aim_dir.x * 2.8
+	m["vz"] = float(m["vz"]) + aim_dir.y * 2.8
 
 	var hit_any := false
 	var stolen_msg := ""
@@ -2544,12 +2624,15 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		var dist := delta_p.length()
 		if dist <= SHOVE_RANGE and dist > 0.05:
 			var to_target: Vector2 = delta_p / dist
-			if to_target.dot(aim_dir) < 0.57:
+			# 严格正前方判定（dot >= 0.78 约 ±38° 且横向偏差 <= 0.95m），必须正对着才能推到
+			var lat_off: float = absf(aim_dir.x * delta_p.y - aim_dir.y * delta_p.x)
+			if to_target.dot(aim_dir) < 0.78 or lat_off > 0.95:
 				continue
-			var push: Vector2 = to_target
-			om["vx"] = float(om["vx"]) + push.x * SHOVE_FORCE
-			om["vz"] = float(om["vz"]) + push.y * SHOVE_FORCE
-			om["shoved_anim_t"] = 0.42
+			var push: Vector2 = aim_dir
+			om["vx"] = push.x * SHOVE_FORCE
+			om["vz"] = push.y * SHOVE_FORCE
+			om["stun_timer"] = SHOVE_STUN_DURATION
+			om["shoved_anim_t"] = SHOVE_STUN_DURATION
 			hit_any = true
 
 			if bool(om.get("has_item", false)) and not bool(m.get("has_item", false)) and float(om.get("steal_grace", 0.0)) <= 0.0:
@@ -2833,20 +2916,33 @@ func _update_visual(pid: int, delta: float) -> void:
 		if ap is AnimationPlayer and is_instance_valid(ap):
 			var player_ap := ap as AnimationPlayer
 			if is_dying or is_riding:
+				player_ap.speed_scale = 1.0
 				if player_ap.has_animation(&"mp_mod/idle") and player_ap.current_animation != &"mp_mod/idle":
-					player_ap.play(&"mp_mod/idle")
+					player_ap.play(&"mp_mod/idle", 0.08)
 			elif shoved_t > 0.0 and player_ap.has_animation(&"mp_mod/shoved"):
+				player_ap.speed_scale = 1.0
 				if player_ap.current_animation != &"mp_mod/shoved":
-					player_ap.play(&"mp_mod/shoved")
-			elif shove_t > 0.0 and player_ap.has_animation(&"mp_mod/shove"):
-				if player_ap.current_animation != &"mp_mod/shove":
-					player_ap.play(&"mp_mod/shove")
+					player_ap.play(&"mp_mod/shoved", 0.06)
 			else:
+				player_ap.speed_scale = 1.0
 				var d_vec: Vector2 = m.get("dir", Vector2.ZERO)
 				var want_run := (d_vec.length_squared() > 0.02 and bool(m["grounded"]))
 				var target_anim := &"mp_mod/run" if (want_run and player_ap.has_animation(&"mp_mod/run")) else &"mp_mod/idle"
 				if player_ap.has_animation(target_anim) and player_ap.current_animation != target_anim:
-					player_ap.play(target_anim)
+					player_ap.play(target_anim, 0.08)
+
+		# 通过 Godot 4.5 SkeletonModifier3D 在 AnimationPlayer 之后强制驱动双臂正前方平推，绝不被覆盖
+		var rig_node := visual.get_node_or_null("OfficialCharacterRig") as Node3D
+		if rig_node != null:
+			var sk_p := rig_node.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
+			if sk_p != null:
+				var smod := sk_p.get_node_or_null("ShoveArmModifier") as _ShoveArmModifier
+				if smod == null:
+					smod = _ShoveArmModifier.new()
+					smod.name = "ShoveArmModifier"
+					smod.visual_ref = visual
+					sk_p.add_child(smod)
+				smod.shove_weight = sin(clampf(shove_t / 0.36, 0.0, 1.0) * PI) if (shove_t > 0.0 and not is_dying and not is_riding) else 0.0
 
 	var carry_node := m.get("carry_node", null) as Node3D
 	if carry_node != null:
@@ -3100,11 +3196,11 @@ func _mp_load_char_scene() -> PackedScene:
 	if _mp_char_scene_cache != null:
 		return _mp_char_scene_cache
 	if not _mp_ensure_official_pck():
-		push_error("[MPGM][rail-eist] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
+		push_error("[MPGM][play-dead-gatling] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
 		return null
 	var res = ResourceLoader.load(MP_CHAR_GLB)
 	if not (res is PackedScene):
-		push_error("[MPGM][rail-eist] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
+		push_error("[MPGM][play-dead-gatling] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
 		return null
 	_mp_char_scene_cache = res as PackedScene
 	return _mp_char_scene_cache
@@ -3155,14 +3251,14 @@ func _mp_apply_body_materials(cm: MeshInstance3D, idx: int, customization: Array
 func _mp_customize(rig: Node3D, idx: int, customization: Array = []) -> void:
 	var sk := rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
 	if sk == null:
-		push_error("[MPGM][rail-eist] Official character rig missing Armature/Skeleton3D")
+		push_error("[MPGM][play-dead-gatling] Official character rig missing Armature/Skeleton3D")
 		return
 	var has_custom: bool = not customization.is_empty()
 	var cm := sk.get_node_or_null("character mesh") as MeshInstance3D
 	if cm != null:
 		_mp_apply_body_materials(cm, idx, customization)
 	else:
-		push_error("[MPGM][rail-eist] Official character Skeleton3D missing 'character mesh'")
+		push_error("[MPGM][play-dead-gatling] Official character Skeleton3D missing 'character mesh'")
 
 	var hat_cfg = null
 	if has_custom:
@@ -3275,7 +3371,7 @@ func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_s
 		else:
 			if inst != null:
 				inst.free()
-			push_error("[MPGM][rail-eist] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
+			push_error("[MPGM][play-dead-gatling] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
 
 	var shown := nick.left(11) + "-" if nick.length() > 11 else nick
 	var label := Label3D.new()
@@ -3295,113 +3391,71 @@ func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_s
 	root.add_child(label)
 	return {"root": root, "visual": visual, "label": label, "anim": anim}
 
-func _mp_scan_dir_for_shove_anim(dir_path: String) -> Animation:
-	var d := DirAccess.open(dir_path)
-	if d == null:
-		return null
-	d.list_dir_begin()
-	var fname: String = d.get_next()
-	while not fname.is_empty():
-		if not d.current_is_dir():
-			var low: String = fname.to_lower()
-			if (low.ends_with(".res") or low.ends_with(".tres") or low.ends_with(".anim")) and (low.contains("shove") or low.contains("push")) and not low.contains("shoved") and not low.contains("pushed"):
-				var full_p: String = dir_path.path_join(fname)
-				var res = _mp_opt(full_p)
-				if res is Animation:
-					var dup: Animation = (res as Animation).duplicate()
-					dup.loop_mode = Animation.LOOP_NONE
-					d.list_dir_end()
-					return dup
-		fname = d.get_next()
-	d.list_dir_end()
-	return null
+func _aim_shove_bone(sk: Skeleton3D, visual: Node3D, idx: int, child_idx: int, desired_dir_vis: Vector3, blend: float) -> void:
+	if idx < 0 or child_idx < 0 or blend <= 0.001:
+		return
+	var dir_sk: Vector3 = (sk.global_transform.basis.inverse() * visual.global_transform.basis * desired_dir_vis).normalized()
+	if dir_sk.length_squared() < 0.0001:
+		return
+	var p_pose: Transform3D = sk.get_bone_global_pose(idx)
+	var c_pose: Transform3D = sk.get_bone_global_pose(child_idx)
+	var cur_dir: Vector3 = (c_pose.origin - p_pose.origin).normalized()
+	if cur_dir.length_squared() < 0.0001:
+		return
+	var dot_val: float = clampf(cur_dir.dot(dir_sk), -1.0, 1.0)
+	var full_q: Quaternion = Quaternion.IDENTITY
+	if dot_val < -0.998:
+		var ortho: Vector3 = Vector3.UP.cross(cur_dir)
+		if ortho.length_squared() < 0.001:
+			ortho = Vector3.RIGHT.cross(cur_dir)
+		full_q = Quaternion(ortho.normalized(), PI)
+	elif dot_val < 0.9999:
+		full_q = Quaternion(cur_dir, dir_sk)
+	var q_blend: Quaternion = Quaternion.IDENTITY.slerp(full_q, clampf(blend, 0.0, 1.0))
+	p_pose.basis = Basis(q_blend) * p_pose.basis
+	sk.set_bone_global_pose(idx, p_pose)
 
 
-func _mp_load_or_build_shove_anim(ap: AnimationPlayer, rig: Node3D) -> Animation:
+func _apply_forward_shove_arms_ik(sk: Skeleton3D, visual: Node3D, w: float) -> void:
+	var u_l: int = sk.find_bone("upper_arm.L")
+	var f_l: int = sk.find_bone("forearm.L")
+	var h_l: int = sk.find_bone("hand.L")
+	var u_r: int = sk.find_bone("upper_arm.R")
+	var f_r: int = sk.find_bone("forearm.R")
+	var h_r: int = sk.find_bone("hand.R")
+	# 在 visual 局部空间中，角色正前方恒为 +Z：将左右上臂与前臂严格伸直推向正前方
+	_aim_shove_bone(sk, visual, u_l, f_l, Vector3(0.16, 0.04, 1.0), 0.92 * w)
+	_aim_shove_bone(sk, visual, f_l, h_l, Vector3(0.06, 0.06, 1.0), 0.96 * w)
+	_aim_shove_bone(sk, visual, u_r, f_r, Vector3(-0.16, 0.04, 1.0), 0.92 * w)
+	_aim_shove_bone(sk, visual, f_r, h_r, Vector3(-0.06, 0.06, 1.0), 0.96 * w)
+
+
+func _mp_load_or_build_shove_anim(_ap: AnimationPlayer, _rig: Node3D) -> Animation:
 	if _mp_shove_anim_checked:
 		return _mp_shove_anim_cache
 	_mp_shove_anim_checked = true
-
-	for raw_name in ap.get_animation_list():
-		var aname: String = str(raw_name).to_lower()
-		if (aname.contains("shove") or aname.contains("push")) and not aname.contains("shoved") and not aname.contains("pushed"):
-			var built_a: Animation = ap.get_animation(StringName(raw_name))
-			if built_a is Animation:
-				var dup_b: Animation = (built_a as Animation).duplicate()
-				dup_b.loop_mode = Animation.LOOP_NONE
-				_mp_shove_anim_cache = dup_b
-				return _mp_shove_anim_cache
-
-	var direct_paths: Array[String] = [
-		"res://minigames/disco_dodge/animations/shove_main2.res",
-		"res://minigames/disco_dodge/animations/shove_main.res",
-		"res://minigames/disco_dodge/animations/shove.res",
-		"res://minigames/disco_dodge/animations/shoving.res",
-		"res://animations/shove.res",
-		"res://animations/shove_main.res",
-		"res://animations/push.res",
-		"res://animations/pushing.res",
-	]
-	for dp in direct_paths:
-		var res = _mp_opt(dp)
-		if res is Animation:
-			var dup_d: Animation = (res as Animation).duplicate()
-			dup_d.loop_mode = Animation.LOOP_NONE
-			_mp_shove_anim_cache = dup_d
-			return _mp_shove_anim_cache
-
-	var scan_dirs: Array[String] = [
-		"res://minigames/disco_dodge/animations",
-		"res://animations",
-	]
-	var mg_root := DirAccess.open("res://minigames")
-	if mg_root != null:
-		mg_root.list_dir_begin()
-		var sub: String = mg_root.get_next()
-		while not sub.is_empty():
-			if mg_root.current_is_dir() and not sub.begins_with("."):
-				scan_dirs.append("res://minigames/" + sub + "/animations")
-			sub = mg_root.get_next()
-		mg_root.list_dir_end()
-
-	for sd in scan_dirs:
-		var found: Animation = _mp_scan_dir_for_shove_anim(sd)
-		if found != null:
-			_mp_shove_anim_cache = found
-			return _mp_shove_anim_cache
-
-	var sk := rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
-	if sk == null:
-		return null
+	# 复用本仓库 bomb-cart / core-heist / spike-ring 验证通过的官方标准双手向前推人骨骼动画
 	var anim := Animation.new()
-	anim.length = 0.36
+	anim.length = 0.34
 	anim.loop_mode = Animation.LOOP_NONE
-	var bone_deltas: Array = [
-		["spine", Vector3(deg_to_rad(6.0), 0.0, 0.0), Vector3(deg_to_rad(14.0), 0.0, 0.0)],
-		["chest", Vector3(deg_to_rad(6.0), 0.0, 0.0), Vector3(deg_to_rad(16.0), 0.0, 0.0)],
-		["shoulder.L", Vector3(deg_to_rad(-8.0), 0.0, deg_to_rad(-14.0)), Vector3(deg_to_rad(-16.0), deg_to_rad(10.0), deg_to_rad(-28.0))],
-		["upper_arm.L", Vector3(deg_to_rad(-14.0), deg_to_rad(10.0), deg_to_rad(-42.0)), Vector3(deg_to_rad(-20.0), deg_to_rad(16.0), deg_to_rad(-86.0))],
-		["forearm.L", Vector3(deg_to_rad(42.0), 0.0, deg_to_rad(24.0)), Vector3(deg_to_rad(6.0), 0.0, deg_to_rad(4.0))],
-		["hand.L", Vector3(deg_to_rad(10.0), 0.0, 0.0), Vector3(deg_to_rad(-42.0), 0.0, 0.0)],
-		["shoulder.R", Vector3(deg_to_rad(8.0), 0.0, deg_to_rad(-14.0)), Vector3(deg_to_rad(16.0), deg_to_rad(-10.0), deg_to_rad(-28.0))],
-		["upper_arm.R", Vector3(deg_to_rad(14.0), deg_to_rad(-10.0), deg_to_rad(-42.0)), Vector3(deg_to_rad(20.0), deg_to_rad(-16.0), deg_to_rad(-86.0))],
-		["forearm.R", Vector3(deg_to_rad(-42.0), 0.0, deg_to_rad(24.0)), Vector3(deg_to_rad(-6.0), 0.0, deg_to_rad(4.0))],
-		["hand.R", Vector3(deg_to_rad(-10.0), 0.0, 0.0), Vector3(deg_to_rad(42.0), 0.0, 0.0)],
+	var tracks: Array = [
+		["Armature/Skeleton3D:spine", Quaternion(0.0, 0.0, 0.0, 1.0), Quaternion(0.14, 0.0, 0.0, 0.99)],
+		["Armature/Skeleton3D:chest", Quaternion(0.0, 0.0, 0.0, 1.0), Quaternion(0.18, 0.0, 0.0, 0.98)],
+		["Armature/Skeleton3D:shoulder.L", Quaternion(-0.45, 0.04, 0.03, 0.89), Quaternion(-0.73, 0.05, 0.04, 0.68)],
+		["Armature/Skeleton3D:upper_arm.L", Quaternion(-0.25, 0.02, -0.06, 0.96), Quaternion(-0.57, 0.03, -0.10, 0.82)],
+		["Armature/Skeleton3D:forearm.L", Quaternion(-0.35, 0.02, -0.10, 0.93), Quaternion(-0.08, 0.02, -0.10, 0.99)],
+		["Armature/Skeleton3D:shoulder.R", Quaternion(0.45, -0.05, 0.04, 0.89), Quaternion(0.74, -0.07, 0.06, 0.66)],
+		["Armature/Skeleton3D:upper_arm.R", Quaternion(0.25, -0.01, -0.05, 0.96), Quaternion(0.56, -0.01, -0.07, 0.82)],
+		["Armature/Skeleton3D:forearm.R", Quaternion(0.35, 0.05, -0.10, 0.93), Quaternion(0.16, 0.06, -0.12, 0.97)],
 	]
-	for bd in bone_deltas:
-		var bname: String = str(bd[0])
-		var b_idx: int = sk.find_bone(bname)
-		if b_idx < 0:
-			continue
-		var rest_q: Quaternion = sk.get_bone_rest(b_idx).basis.get_rotation_quaternion().normalized()
-		var q_wind: Quaternion = (rest_q * Quaternion.from_euler(bd[1] as Vector3)).normalized()
-		var q_push: Quaternion = (rest_q * Quaternion.from_euler(bd[2] as Vector3)).normalized()
-		var tidx: int = anim.add_track(Animation.TYPE_ROTATION_3D)
-		anim.track_set_path(tidx, NodePath("Armature/Skeleton3D:" + bname))
-		anim.rotation_track_insert_key(tidx, 0.0, rest_q)
-		anim.rotation_track_insert_key(tidx, 0.06, q_wind)
-		anim.rotation_track_insert_key(tidx, 0.14, q_push)
-		anim.rotation_track_insert_key(tidx, 0.24, q_push)
-		anim.rotation_track_insert_key(tidx, 0.36, rest_q)
+	for tr in tracks:
+		var idx: int = anim.add_track(Animation.TYPE_ROTATION_3D)
+		anim.track_set_path(idx, NodePath(str(tr[0])))
+		var q_rest: Quaternion = (tr[1] as Quaternion).normalized()
+		var q_push: Quaternion = (tr[2] as Quaternion).normalized()
+		anim.rotation_track_insert_key(idx, 0.0, q_rest)
+		anim.rotation_track_insert_key(idx, 0.09, q_push)
+		anim.rotation_track_insert_key(idx, 0.21, q_push)
+		anim.rotation_track_insert_key(idx, 0.34, q_rest)
 	_mp_shove_anim_cache = anim
 	return _mp_shove_anim_cache
