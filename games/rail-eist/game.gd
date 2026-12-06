@@ -1,6 +1,6 @@
 extends Node3D
 
-## 《装死躲加特林 · 悬崖过山车夺盔战》（play-dead-gatling）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
+## 《铁轨夺宝 · 悬崖过山车夺盔战》（rail-eist）— 悬崖栈道 + 过山车火炮夺盔关卡（单文件自包含）
 ##
 ## 玩法：
 ##   - 整条赛道架设在高空悬崖之上：中央为主跑道，左右两侧各有一条悬崖铁架过山车，过山车内侧与外侧均是万丈悬崖！
@@ -21,6 +21,10 @@ signal round_finished(scores: Dictionary)
 class _ShoveArmModifier extends SkeletonModifier3D:
 	var visual_ref: Node3D = null
 	var shove_weight: float = 0.0
+	var carry_weight: float = 0.0
+	var cannon_hold_weight: float = 0.0
+	var hand_mid_world: Vector3 = Vector3.ZERO
+	var has_hand_mid: bool = false
 	var _cached: bool = false
 	var _u_l: int = -1
 	var _f_l: int = -1
@@ -65,7 +69,7 @@ class _ShoveArmModifier extends SkeletonModifier3D:
 		sk.set_bone_global_pose(idx, p_pose)
 
 	func _process_modification() -> void:
-		if shove_weight <= 0.005:
+		if shove_weight <= 0.005 and carry_weight <= 0.005 and cannon_hold_weight <= 0.005:
 			return
 		var sk: Skeleton3D = get_skeleton()
 		if sk == null or visual_ref == null or not is_instance_valid(visual_ref):
@@ -73,18 +77,38 @@ class _ShoveArmModifier extends SkeletonModifier3D:
 		if not sk.is_inside_tree() or not visual_ref.is_inside_tree():
 			return
 		_cache_bones(sk)
-		var w: float = clampf(shove_weight, 0.0, 1.0)
-		# 角色在 visual 局部空间中严格面向 +Z：双臂平举伸直推向正前方（+Z）
-		_aim_seg(sk, _u_l, _f_l, Vector3(0.14, 0.04, 1.0), 0.96 * w)
-		_aim_seg(sk, _f_l, _h_l, Vector3(0.04, 0.06, 1.0), 0.98 * w)
-		_aim_seg(sk, _u_r, _f_r, Vector3(-0.14, 0.04, 1.0), 0.96 * w)
-		_aim_seg(sk, _f_r, _h_r, Vector3(-0.04, 0.06, 1.0), 0.98 * w)
+		if shove_weight > 0.005:
+			var w: float = clampf(shove_weight, 0.0, 1.0)
+			# 角色在 visual 局部空间中严格面向 +Z：双臂平举伸直推向正前方（+Z）
+			_aim_seg(sk, _u_l, _f_l, Vector3(0.14, 0.04, 1.0), 0.96 * w)
+			_aim_seg(sk, _f_l, _h_l, Vector3(0.04, 0.06, 1.0), 0.98 * w)
+			_aim_seg(sk, _u_r, _f_r, Vector3(-0.14, 0.04, 1.0), 0.96 * w)
+			_aim_seg(sk, _f_r, _h_r, Vector3(-0.04, 0.06, 1.0), 0.98 * w)
+		elif cannon_hold_weight > 0.005:
+			var cw: float = clampf(cannon_hold_weight, 0.0, 1.0)
+			# 乘过山车时双手向前扶住火炮与炮弹
+			_aim_seg(sk, _u_l, _f_l, Vector3(0.06, -0.10, 0.98), 0.92 * cw)
+			_aim_seg(sk, _f_l, _h_l, Vector3(-0.12, 0.08, 0.98), 0.95 * cw)
+			_aim_seg(sk, _u_r, _f_r, Vector3(-0.06, -0.10, 0.98), 0.92 * cw)
+			_aim_seg(sk, _f_r, _h_r, Vector3(0.12, 0.08, 0.98), 0.95 * cw)
+		elif carry_weight > 0.005:
+			var hw: float = clampf(carry_weight, 0.0, 1.0)
+			# 步行携带装备时双臂前伸微弯，双手紧抱胸前的三角路障两侧
+			_aim_seg(sk, _u_l, _f_l, Vector3(0.10, -0.22, 0.97), 0.94 * hw)
+			_aim_seg(sk, _f_l, _h_l, Vector3(-0.42, 0.14, 0.90), 0.96 * hw)
+			_aim_seg(sk, _u_r, _f_r, Vector3(-0.10, -0.22, 0.97), 0.94 * hw)
+			_aim_seg(sk, _f_r, _h_r, Vector3(0.42, 0.14, 0.90), 0.96 * hw)
+		if _h_l >= 0 and _h_r >= 0:
+			var hl_w: Vector3 = sk.global_transform * sk.get_bone_global_pose(_h_l).origin
+			var hr_w: Vector3 = sk.global_transform * sk.get_bone_global_pose(_h_r).origin
+			hand_mid_world = (hl_w + hr_w) * 0.5
+			has_hand_mid = true
 
 
 # ---------------------------------------------------------------------------
 # 全局核心参数（75s 悬崖过山车夺盔战）
 # ---------------------------------------------------------------------------
-const ROUND_TIME := 75.0
+const ROUND_TIME := 120.0
 const TRACK_DEPTH := 48.0           # 紧凑 48m 纵深（2 座大摆锤距离）
 const START_RETURN_Z := 5.8         # 起点平台边界 Z
 const ZONE_A_END := 8.0             # 起跑段 Z: 0~8
@@ -93,34 +117,50 @@ const ZONE_C_END := 38.0            # 熔岩悬崖断桥 Z: 26~38
 const DOOR_Z := 46.0                # 远端悬崖站台框 Z=46
 const ITEM_PEDESTAL_Z := 44.6       # 对面放置三角形障碍头盔的祭坛 Z 坐标
 const ITEM_PICKUP_RADIUS := 2.3     # 祭坛拾取半径
+const PEDESTAL_RESPAWN_TIME := 3.0  # 装备被拿取后 3 秒原位刷新新装备
+const DROPPED_ITEM_LIFE := 12.0     # 受击掉落装备在地面存在时长 (秒)
+const DROPPED_ITEM_PROTECT := 0.55  # 装备落地后的短暂拾取保护 (秒)
+const DROPPED_ITEM_PICKUP_R := 1.45 # 地面掉落装备拾取半径
+const BOOST_SWITCH_INTERVAL := 4.5  # 中段加速钢板左右轮换周期 (秒)
+const BOOST_DURATION := 1.35        # 踩中加速钢板后的移速爆发时长 (秒)
+const BOOST_SPEED_MULT := 1.55      # 加速钢板移速倍率
+const CONVEYOR_DRIFT_SPEED := 4.10  # 尽头三横传送带向左右边缘高速推移速度 (m/s)
+const COYOTE_TIME := 0.20           # 走出边缘后仍可按 Space 起跳救回的土狼时间 (秒)
+const SPRING_PUNCH_CYCLE := 3.60    # 终点拳击弹簧完整伸缩周期 (秒)
+const SPRING_PUNCH_FORCE := 13.5    # 拳击弹簧击飞力度
 
 const COASTER_START_Z := 2.6        # 过山车起点下客位置
 const COASTER_BOARD_Z := 43.2       # 过山车远端上车位置
 const COASTER_BOARD_RADIUS := 2.35  # 坐上过山车判定半径
-const COASTER_RIDE_SPEED := 4.8     # 载人慢慢驶回起点的速度 (m/s)
-const COASTER_RETURN_SPEED := 10.5  # 空车返回远端接人的速度 (m/s)
+const COASTER_RIDE_SPEED := 7.2     # 载人驶回起点的速度 (m/s)
+const COASTER_RETURN_SPEED := 18.5  # 空车高速返回远端接人的速度 (m/s)
 
 const CANNON_SPEED := 16.0          # 过山车炮弹初速 (m/s)
 const CANNON_GRAVITY := -6.5        # 轻微抛物线重力
 const CANNON_HIT_RADIUS := 1.25     # 炮弹命中判定半径
 const CANNON_KNOCKBACK := 12.0      # 炮弹命中后退击退力度
+const CANNON_COOLDOWN := 1.0        # 炮弹发射冷却时间（发射后隔 1 秒可继续发射）
+const OBS_WARN_LEAD := 1.25         # 激光发射前提前预警时长 (秒)
 
 const BASE_RUN_SPEED := 5.5
-const CARRY_RUN_SPEED := 5.05
+const CARRY_RUN_SPEED := 6.65
 const CROUCH_RUN_SPEED := 3.6
-const CARRY_CROUCH_SPEED := 3.3
+const CARRY_CROUCH_SPEED := 4.35
 const PLAYER_STAND_HEIGHT := 1.75
 const PLAYER_CROUCH_HEIGHT := 0.80
-const JUMP_VELOCITY := 8.8
-const GRAVITY := -22.0
+const JUMP_VELOCITY := 7.6
+const GRAVITY := -28.0
 const SLIDE_OIL := 7.2
 const INVULN_DURATION := 1.5
 const LASER_DEATH_TIME := 1.05
 const STEAL_GRACE_TIME := 0.70
 
 const SHOVE_COOLDOWN := 0.70
-const SHOVE_RANGE := 2.65
-const SHOVE_FORCE := 14.5
+const SHOVE_RANGE := 1.25
+const SHOVE_LAT_MAX := 0.55
+const SHOVE_MIN_DOT := 0.82
+const SHOVE_MAX_DY := 1.15
+const SHOVE_FORCE := 7.25
 const SHOVE_STUN_DURATION := 0.55
 
 const OBS_SPAWN_Z := 40.2
@@ -181,6 +221,12 @@ var _obstacles: Array = []
 var _obs_spawn_timer: float = 2.6
 var _obs_seq: int = 0
 var _last_obs_type: String = ""
+var _obs_warn_active: bool = false
+var _obs_warn_type: String = ""
+var _obs_warn_time: float = 0.0
+var _obs_warn_node: Node3D = null
+var _obs_warn_beam: MeshInstance3D = null
+var _obs_warn_beacons: Array = []
 var _airdrop_timer: float = 8.0
 
 var _pendulums: Array = []
@@ -190,13 +236,22 @@ var _cannon_seq: int = 0
 var _blood_stains: Array = []
 var _pedestal_core: Node3D = null
 var _pedestal_lbl: Label3D = null
+var _pedestal_lift: Node3D = null
+var _pedestal_claws: Array = []
+var _pedestal_strobe_mats: Array = []
+var _pedestal_light: OmniLight3D = null
 var _pedestal_available: bool = true
 var _pedestal_cd: float = 0.0
+var _bridge_blocks: Array = []
 var _start_line_mat: StandardMaterial3D = null
 
 var _gadgets: Array = []
 var _airdrops: Array = []
 var _tracers: Array = []
+var _dropped_items: Array = []
+var _drop_seq: int = 0
+var _boost_pads: Array = []
+var _boxing_springs: Array = []
 
 var _is_server_sim: bool = true
 var _local_pid: int = 1
@@ -302,15 +357,11 @@ func _spawn_points(count: int) -> Array:
 
 
 func _bridge_xs() -> Dictionary:
-	var half_w: float = _layout["lane_half_width"]
-	if _mode == MODE_EXPANDED:
-		return {
-			"main": [-half_w * 0.58, 0.0, half_w * 0.58],
-			"short": [-half_w * 0.85, half_w * 0.85],
-		}
+	var rw_half: float = _runway_half_w()
+	var col_off: float = rw_half * 0.66
 	return {
-		"main": [-half_w * 0.48, half_w * 0.48],
-		"short": [0.0],
+		"main": [-col_off, 0.0, col_off],
+		"short": [],
 	}
 
 
@@ -410,6 +461,47 @@ func _pbr_mat(color: Color, rough: float, metal: float, noise_seed: int = 0, fre
 	return m
 
 
+func _load_local_concrete_wall_mat(tint: Color = Color(0.72, 0.72, 0.74), rough: float = 0.88, uv_s: float = 0.16) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = tint
+	mat.roughness = rough
+	mat.metallic = 0.04
+	mat.uv1_triplanar = true
+	mat.uv1_scale = Vector3(uv_s, uv_s, uv_s)
+	var tex_path: String = ""
+	var dbg_gd: String = OS.get_environment("MPGM_DEBUG_GAME_GD")
+	if not dbg_gd.is_empty():
+		var cand1: String = dbg_gd.get_base_dir().path_join("concrete_wall.png")
+		if FileAccess.file_exists(cand1):
+			tex_path = cand1
+	if tex_path.is_empty():
+		var ml = get_node_or_null("/root/ModLoader")
+		if ml != null and ml.has_method("dir_of"):
+			var cand2: String = str(ml.call("dir_of", "rail-eist")).path_join("concrete_wall.png")
+			if FileAccess.file_exists(cand2):
+				tex_path = cand2
+	if tex_path.is_empty():
+		var self_sc: Script = get_script()
+		if self_sc != null and not self_sc.resource_path.is_empty():
+			var cand3: String = ProjectSettings.globalize_path(self_sc.resource_path.get_base_dir()).path_join("concrete_wall.png")
+			if FileAccess.file_exists(cand3):
+				tex_path = cand3
+	if not tex_path.is_empty():
+		var img := Image.load_from_file(tex_path)
+		if img != null and not img.is_empty():
+			img.generate_mipmaps()
+			mat.albedo_texture = ImageTexture.create_from_image(img)
+			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
+	else:
+		var fb = _mp_opt(MP_TEX_FLOOR)
+		if fb is Texture2D:
+			mat.albedo_texture = fb as Texture2D
+	mat.normal_enabled = true
+	mat.normal_texture = _make_noise_tex(419, 0.14, true, 2.2)
+	mat.normal_scale = 0.45
+	return mat
+
+
 func _mp_tex_mat(tex_path: String, fallback_col: Color, rough: float, metal: float, uv_scale: Vector3 = Vector3(0.35, 0.35, 0.35), glow: Color = Color.BLACK, energy: float = 0.0) -> StandardMaterial3D:
 	var m := StandardMaterial3D.new()
 	var tex = _mp_opt(tex_path)
@@ -478,22 +570,22 @@ void fragment() {
 	uv.y -= u_time * 0.18;
 	uv.x += sin(uv.y * 0.8 + u_time * 0.5) * 0.25;
 
-	float crack1 = voronoi_cracks(uv, u_time);
-	float crack2 = voronoi_cracks(uv * 2.3 + vec2(3.1, -u_time * 0.25), u_time * 1.3);
-	float heat = smoothstep(0.36, 0.02, crack1) * 0.85 + smoothstep(0.28, 0.02, crack2) * 0.45;
-	heat = clamp(heat + 0.08 * sin(u_time * 3.0 + uv.x * 2.0), 0.0, 1.25);
+	float crack1 = voronoi_cracks(uv, u_time * 0.65);
+	float crack2 = voronoi_cracks(uv * 2.4 + vec2(3.1, -u_time * 0.18), u_time * 0.9);
+	float heat = smoothstep(0.17, 0.015, crack1) * 0.82 + smoothstep(0.14, 0.015, crack2) * 0.38;
+	heat = clamp(heat + 0.04 * sin(u_time * 2.2 + uv.x * 1.6), 0.0, 1.05);
 
-	vec3 crust_col = vec3(0.08, 0.04, 0.03);
-	vec3 red_magma = vec3(0.95, 0.18, 0.02);
-	vec3 yellow_core = vec3(1.0, 0.78, 0.22);
+	vec3 crust_col = vec3(0.055, 0.042, 0.038);
+	vec3 red_magma = vec3(0.68, 0.13, 0.02);
+	vec3 ember_core = vec3(0.96, 0.44, 0.07);
 
-	vec3 col = mix(crust_col, red_magma, smoothstep(0.12, 0.55, heat));
-	col = mix(col, yellow_core, smoothstep(0.58, 1.05, heat));
+	vec3 col = mix(crust_col, red_magma, smoothstep(0.15, 0.60, heat));
+	col = mix(col, ember_core, smoothstep(0.62, 1.0, heat));
 
 	ALBEDO = col;
-	ROUGHNESS = mix(0.92, 0.22, smoothstep(0.15, 0.7, heat));
-	METALLIC = 0.05;
-	EMISSION = col * (heat * 3.6);
+	ROUGHNESS = mix(0.94, 0.35, smoothstep(0.15, 0.75, heat));
+	METALLIC = 0.04;
+	EMISSION = col * (heat * 1.45);
 }
 """
 	var sm := ShaderMaterial.new()
@@ -671,7 +763,21 @@ func _build_hud() -> void:
 	ch_v.color = Color(1.0, 0.85, 0.25, 0.92)
 	_crosshair_root.add_child(ch_v)
 
-	# 顶部中央仅保留倒计时（去除所有提示文字、趟数及横幅）
+	_ammo_label = Label.new()
+	_ammo_label.offset_left = -110
+	_ammo_label.offset_right = 110
+	_ammo_label.offset_top = 20
+	_ammo_label.offset_bottom = 48
+	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_ammo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ammo_label.add_theme_font_size_override("font_size", 18)
+	_ammo_label.add_theme_color_override("font_color", Color("#ffe066"))
+	_ammo_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_ammo_label.add_theme_constant_override("outline_size", 5)
+	_ammo_label.text = "火炮就绪 [左键发射]"
+	_crosshair_root.add_child(_ammo_label)
+
+	# 顶部中央仅保留倒计时
 	var top_box := VBoxContainer.new()
 	top_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
 	top_box.offset_left = -180
@@ -687,12 +793,11 @@ func _build_hud() -> void:
 	_timer_label.add_theme_color_override("font_color", Color.WHITE)
 	_timer_label.add_theme_color_override("font_outline_color", Color.BLACK)
 	_timer_label.add_theme_constant_override("outline_size", 7)
-	_timer_label.text = "01:15"
+	_timer_label.text = "02:00"
 	top_box.add_child(_timer_label)
 
 	_hud_label = null
 	_coaster_hud_label = null
-	_ammo_label = null
 	_alert_panel = null
 	_banner_label = null
 	_gadget_label = null
@@ -733,9 +838,17 @@ func _build_level() -> void:
 			(v as Node).queue_free()
 	_scene.clear()
 	_pendulums.clear()
+	_boost_pads.clear()
+	_boxing_springs.clear()
+	_dropped_items.clear()
 	_side_coasters.clear()
 	_pedestal_core = null
 	_pedestal_lbl = null
+	_pedestal_lift = null
+	_pedestal_claws.clear()
+	_pedestal_strobe_mats.clear()
+	_pedestal_light = null
+	_bridge_blocks.clear()
 	_start_line_mat = null
 	_clear_dynamic_fx()
 
@@ -766,22 +879,40 @@ func _build_level() -> void:
 	level_decor.append(_box(self, Vector3(rw_half * 2.0, 0.02, 0.30), Vector3(0.0, 0.012, ITEM_PEDESTAL_Z - 3.6), gold_strip_mat))
 	_scene["level_decor"] = level_decor
 
-	# 2. 高空悬崖山体与深渊远景（起点/中段/远端下方巨型悬崖岩柱 + 铁架过山车外侧深渊峭壁）
+	# 2. 重工业写实混凝土峡谷护墙（加载高清无缝 concrete_wall.png PBR 贴图 + 扶壁柱 + 钢横梁，已移除路灯）
 	var cliff_nodes: Array = []
-	# 起点与远端悬崖岩基
-	cliff_nodes.append(_box(self, Vector3(deck_half * 2.05, 18.0, 7.0), Vector3(0.0, -9.8, 3.0), cliff_rock_mat))
-	cliff_nodes.append(_box(self, Vector3(deck_half * 2.05, 18.0, 10.6), Vector3(0.0, -9.8, 43.2), cliff_rock_mat))
-	# 中段跑道下方窄悬崖石脊（两侧留出明显深渊落差，一眼看出左右都是悬崖）
-	cliff_nodes.append(_box(self, Vector3(rw_half * 1.75, 18.0, ZONE_B_END - 6.2), Vector3(0.0, -9.7, (6.2 + ZONE_B_END) * 0.5), cliff_rock_mat))
-	# 铁架过山车靠外侧的远景峡谷峭壁与独立石峰（距离轨道外侧 9~15m，突出两边都是万丈深渊）
-	for side in [-1.0, 1.0]:
-		var fside: float = float(side)
-		for k in range(5):
-			var kz: float = -2.0 + float(k) * 12.5
-			var dist_out: float = cx_abs + 11.5 + float(k % 2) * 3.5
-			var peak_h: float = 22.0 + float((k * 7) % 11)
-			cliff_nodes.append(_box(self, Vector3(6.5, peak_h, 9.0), Vector3(fside * dist_out, peak_h * 0.5 - 16.0, kz), cliff_dark_mat))
-	# 峡谷深渊底部云雾岩床（Y = -16.5m）
+	var wall_main_mat := _load_local_concrete_wall_mat(Color(0.76, 0.76, 0.78), 0.86, 0.16)
+	var wall_dark_mat := _load_local_concrete_wall_mat(Color(0.54, 0.54, 0.56), 0.90, 0.14)
+	var wall_trim_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.44, 0.84, Vector3(0.4, 0.4, 0.4))
+
+	# 起点与远端混凝土基座 + 中段跑道混凝土桥墩
+	cliff_nodes.append(_box(self, Vector3(deck_half * 1.98, 18.0, 6.8), Vector3(0.0, -9.8, 3.0), wall_dark_mat))
+	cliff_nodes.append(_box(self, Vector3(deck_half * 1.98, 18.0, 10.4), Vector3(0.0, -9.8, 43.2), wall_dark_mat))
+	for sp_z in [10.0, 16.5, 23.0]:
+		cliff_nodes.append(_box(self, Vector3(rw_half * 1.38, 16.0, 2.2), Vector3(0.0, -8.8, float(sp_z)), wall_main_mat))
+		cliff_nodes.append(_box(self, Vector3(rw_half * 1.76, 1.4, 2.8), Vector3(0.0, -1.35, float(sp_z)), wall_trim_mat))
+
+	# 左右两侧：承托过山车轨道的混凝土挡墙 + 外侧高耸重工业混凝土峡谷墙体（带建筑扶壁柱与伸缩钢梁）
+	for side_idx in range(2):
+		var fside: float = -1.0 if side_idx == 0 else 1.0
+		# 轨道下方垂直混凝土悬崖挡土墙（顶面紧贴轨道底部，直落深渊）
+		cliff_nodes.append(_box(self, Vector3(5.6, 17.5, 62.0), Vector3(fside * (cx_abs + 1.98), -8.82, 24.0), wall_main_mat, "TrackConcreteLedge_%d" % side_idx))
+		cliff_nodes.append(_box(self, Vector3(0.26, 0.32, 62.0), Vector3(fside * (cx_abs - 0.78), -0.18, 24.0), wall_trim_mat))
+
+		# 轨道外侧紧贴站台边缘的厚重混凝土峡谷大墙（内表面齐平 cx_abs + 0.98，无缝封边、绝不穿模露空）
+		var outer_x: float = fside * (cx_abs + 3.48)
+		cliff_nodes.append(_box(self, Vector3(5.0, 26.0, 68.0), Vector3(outer_x, 8.6, 24.0), wall_main_mat, "OuterConcreteWall_%d" % side_idx))
+		# 墙体横向钢制伸缩梁
+		for hy in [0.18, 4.2, 8.8, 13.6]:
+			cliff_nodes.append(_box(self, Vector3(0.18, 0.28, 68.0), Vector3(fside * (cx_abs + 0.94), float(hy), 24.0), wall_trim_mat))
+		# 间隔 8m 的混凝土垂直扶壁立柱与轨道下方加劲肋
+		for pz_i in range(-4, 56, 8):
+			var pz_f: float = float(pz_i)
+			cliff_nodes.append(_box(self, Vector3(0.42, 22.0, 1.05), Vector3(fside * (cx_abs + 0.90), 8.2, pz_f), wall_dark_mat))
+			cliff_nodes.append(_box(self, Vector3(0.50, 0.32, 1.18), Vector3(fside * (cx_abs + 0.90), 4.20, pz_f), wall_trim_mat))
+			cliff_nodes.append(_box(self, Vector3(0.48, 17.0, 0.88), Vector3(fside * (cx_abs - 0.72), -8.6, pz_f), wall_dark_mat))
+
+	# 峡谷深渊底部暗岩床（Y = -16.5m）
 	cliff_nodes.append(_box(self, Vector3(68.0, 1.0, 80.0), Vector3(0.0, -16.5, 24.0), cliff_dark_mat))
 
 	# 开放式高空钢桁架门框（仅在大摆锤位置立起，不封闭墙顶，保留开阔悬崖视野）
@@ -799,8 +930,10 @@ func _build_level() -> void:
 	_build_side_coasters()
 	_build_covers_and_props()
 	_build_pendulums()
+	_build_boost_pads()
 	_build_bridges_and_lava()
 	_build_item_pedestal()
+	_build_boxing_springs()
 
 
 func _build_coaster_cart(parent: Node, pos: Vector3, facing_inward: float, cart_idx: int) -> Dictionary:
@@ -818,42 +951,57 @@ func _build_coaster_cart(parent: Node, pos: Vector3, facing_inward: float, cart_
 	cart.position = pos
 	parent.add_child(cart)
 
-	var cw := 1.24
-	var cl := 1.48
-	_box(cart, Vector3(cw, 0.14, cl), Vector3(0.0, 0.24, 0.0), steel_mat)
-	for bz in [-cl * 0.5 - 0.05, cl * 0.5 + 0.05]:
-		_box(cart, Vector3(cw * 0.82, 0.12, 0.10), Vector3(0.0, 0.24, float(bz)), frame_mat)
-	for wx in [-cw * 0.46, cw * 0.46]:
-		for wz in [-cl * 0.34, cl * 0.34]:
-			var wh := _cyl(cart, 0.15, 0.15, 0.08, Vector3(float(wx), 0.15, float(wz)), wheel_mat, "", 14)
+	# 还原参考图风格：重工业外倾梯形铆接铁皮矿车（带强化纵肋、翻边顶框、铸铁轴箱与双轮缘钢轮）
+	var cw := 1.18
+	var cl := 1.62
+	var hull_h := 0.78
+	var top_w := cw + 0.34
+	var top_l := cl + 0.28
+
+	# 重型铸铁底盘大梁 + 前后防撞铁栓 + 双轮缘铁轨车轮与车轴
+	_box(cart, Vector3(cw * 0.92, 0.15, cl * 0.96), Vector3(0.0, 0.25, 0.0), steel_mat)
+	for bz in [-cl * 0.50, cl * 0.50]:
+		_box(cart, Vector3(cw * 0.86, 0.14, 0.12), Vector3(0.0, 0.25, float(bz)), frame_mat)
+	for wz in [-cl * 0.32, cl * 0.32]:
+		var axle := _cyl(cart, 0.055, 0.055, cw * 0.96, Vector3(0.0, 0.16, float(wz)), wheel_mat, "", 10)
+		axle.rotation_degrees.z = 90.0
+		for wx in [-0.48, 0.48]:
+			var wh := _cyl(cart, 0.16, 0.16, 0.08, Vector3(float(wx), 0.16, float(wz)), wheel_mat, "", 16)
 			wh.rotation_degrees.z = 90.0
+			var flange := _cyl(cart, 0.195, 0.195, 0.025, Vector3(float(wx) * 0.90, 0.16, float(wz)), steel_mat, "", 16)
+			flange.rotation_degrees.z = 90.0
+			_box(cart, Vector3(0.14, 0.16, 0.20), Vector3(float(wx) * 0.98, 0.22, float(wz)), steel_mat)
 
-	# 镂空过山车铁架防滚笼
-	var cage_h := 0.84
-	for cx in [-cw * 0.46, cw * 0.46]:
-		for cz in [-cl * 0.45, cl * 0.45]:
-			_cyl(cart, 0.036, 0.036, cage_h, Vector3(float(cx), 0.31 + cage_h * 0.5, float(cz)), frame_mat, "", 8)
-	for cx in [-cw * 0.46, cw * 0.46]:
-		var rail_z := _cyl(cart, 0.034, 0.034, cl * 0.92, Vector3(float(cx), 0.31 + cage_h, 0.0), frame_mat, "", 8)
-		rail_z.rotation_degrees.x = 90.0
-		var mid_z := _cyl(cart, 0.028, 0.028, cl * 0.92, Vector3(float(cx), 0.66, 0.0), frame_mat, "", 8)
-		mid_z.rotation_degrees.x = 90.0
-	for cz in [-cl * 0.45, cl * 0.45]:
-		var bar_x := _cyl(cart, 0.034, 0.034, cw * 0.94, Vector3(0.0, 0.31 + cage_h, float(cz)), frame_mat, "", 8)
-		bar_x.rotation_degrees.z = 90.0
-		var low_x := _cyl(cart, 0.028, 0.028, cw * 0.94, Vector3(0.0, 0.56, float(cz)), frame_mat, "", 8)
-		low_x.rotation_degrees.z = 90.0
+	# 4 面外倾梯形锈蚀铁皮斗壁
+	for sx in [-1.0, 1.0]:
+		var side_wall := _box(cart, Vector3(0.08, hull_h, cl + 0.12), Vector3(float(sx) * (cw * 0.5 + 0.07), 0.30 + hull_h * 0.48, 0.0), frame_mat)
+		side_wall.rotation_degrees.z = -float(sx) * 13.0
+		# 侧壁 3 条铆接垂直加强钢肋
+		for rz in [-0.52, 0.0, 0.52]:
+			var rib := _box(cart, Vector3(0.06, hull_h * 0.98, 0.09), Vector3(float(sx) * (cw * 0.5 + 0.11), 0.30 + hull_h * 0.48, float(rz)), steel_mat)
+			rib.rotation_degrees.z = -float(sx) * 13.0
+	for sz in [-1.0, 1.0]:
+		var end_wall := _box(cart, Vector3(cw + 0.18, hull_h, 0.08), Vector3(0.0, 0.30 + hull_h * 0.48, float(sz) * (cl * 0.5 + 0.05)), frame_mat)
+		end_wall.rotation_degrees.x = float(sz) * 11.0
+		for rx in [-0.36, 0.36]:
+			var erib := _box(cart, Vector3(0.09, hull_h * 0.98, 0.06), Vector3(float(rx), 0.30 + hull_h * 0.48, float(sz) * (cl * 0.5 + 0.09)), steel_mat)
+			erib.rotation_degrees.x = float(sz) * 11.0
 
-	_box(cart, Vector3(cw * 0.78, 0.10, cl * 0.52), Vector3(0.0, 0.36, 0.08), seat_mat)
-	_box(cart, Vector3(cw * 0.78, 0.42, 0.12), Vector3(0.0, 0.58, 0.34), seat_mat)
-	var lap := _cyl(cart, 0.032, 0.032, cw * 0.74, Vector3(0.0, 0.66, -0.16), lap_mat, "", 8)
-	lap.rotation_degrees.z = 90.0
-	_box(cart, Vector3(0.07, 0.10, cl * 0.88), Vector3(facing_inward * (cw * 0.50), 0.32, 0.0), ind_mat)
+	# 车斗顶部厚重钢制翻边围框 + 四角铆钉护角
+	var rim_y: float = 0.30 + hull_h * 0.96
+	for sx in [-1.0, 1.0]:
+		_box(cart, Vector3(0.11, 0.09, top_l), Vector3(float(sx) * (top_w * 0.5 - 0.04), rim_y, 0.0), steel_mat)
+	for sz in [-1.0, 1.0]:
+		_box(cart, Vector3(top_w, 0.09, 0.11), Vector3(0.0, rim_y, float(sz) * (top_l * 0.5 - 0.04)), steel_mat)
+
+	# 车内厚木/铁板座椅 + 内侧状态指示灯条
+	_box(cart, Vector3(cw * 0.72, 0.10, cl * 0.46), Vector3(0.0, 0.36, 0.10), seat_mat)
+	_box(cart, Vector3(0.06, 0.08, top_l * 0.76), Vector3(facing_inward * (top_w * 0.5 + 0.02), rim_y - 0.14, 0.0), ind_mat)
 
 	# 车内靠跑道一侧安装精细锻造黑铁火炮发射装置 + 装填可见的黑色铸铁炮弹
 	var cannon_pivot := Node3D.new()
 	cannon_pivot.name = "CoasterCannon"
-	cannon_pivot.position = Vector3(facing_inward * 0.42, 1.06, 0.0)
+	cannon_pivot.position = Vector3(facing_inward * 0.56, 1.14, 0.0)
 	cart.add_child(cannon_pivot)
 	var iron_dark_mat := _pbr_mat(Color(0.055, 0.058, 0.064), 0.34, 0.92, 731, 0.20, 9.0)
 	var brass_ring_mat := _pbr_mat(Color(0.58, 0.44, 0.18), 0.30, 0.88)
@@ -1034,6 +1182,58 @@ func _build_covers_and_props() -> void:
 	_scene["airdrop_pads"] = []
 
 
+func _build_boost_pads() -> void:
+	var rw_half: float = _runway_half_w()
+	var lane_off: float = rw_half * 0.52
+	var pad_w: float = 1.10
+	var pad_l: float = 2.65
+	var frame_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.16, 0.17, 0.19), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var pad_zs := [10.0, 17.5]
+	var nodes: Array = []
+
+	for g_idx in range(pad_zs.size()):
+		var pz: float = float(pad_zs[g_idx])
+		for side_idx in range(2):
+			var sx: float = -lane_off if side_idx == 0 else lane_off
+			var pad_root := Node3D.new()
+			pad_root.name = "BoostPad_%d_%d" % [g_idx, side_idx]
+			pad_root.position = Vector3(sx, 0.0, pz)
+			add_child(pad_root)
+			nodes.append(pad_root)
+
+			# 窄幅重工业加速带钢框
+			_box(pad_root, Vector3(pad_w + 0.14, 0.04, pad_l + 0.14), Vector3(0.0, 0.015, 0.0), frame_mat)
+
+			# 常亮绿青工业加速底板
+			var glow_mat := _pbr_mat(Color(0.14, 0.42, 0.28), 0.28, 0.65, 0, 0.1, 1.0, Color(0.10, 0.98, 0.56), 1.45)
+			_box(pad_root, Vector3(pad_w, 0.032, pad_l), Vector3(0.0, 0.028, 0.0), glow_mat)
+
+			# 3 组朝前方的窄幅 V 型流光箭头
+			var arrow_mats: Array = []
+			for k in range(3):
+				var amat := _pbr_mat(Color(0.24, 1.0, 0.66), 0.15, 0.10, 0, 0.1, 1.0, Color(0.16, 1.0, 0.62), 2.4)
+				arrow_mats.append(amat)
+				var az: float = -0.74 + float(k) * 0.74
+				var arm_l := _box(pad_root, Vector3(0.42, 0.025, 0.11), Vector3(-0.14, 0.048, az), amat)
+				arm_l.rotation_degrees.y = -32.0
+				var arm_r := _box(pad_root, Vector3(0.42, 0.025, 0.11), Vector3(0.14, 0.048, az), amat)
+				arm_r.rotation_degrees.y = 32.0
+
+			_boost_pads.append({
+				"group": g_idx,
+				"side": side_idx,
+				"x": sx,
+				"z": pz,
+				"half_w": pad_w * 0.56,
+				"half_l": pad_l * 0.54,
+				"glow_mat": glow_mat,
+				"arrow_mats": arrow_mats,
+				"active": true,
+			})
+
+	_scene["boost_pads"] = nodes
+
+
 func _build_bridges_and_lava() -> void:
 	var rw_half: float = _runway_half_w()
 	var bridge_len: float = ZONE_C_END - ZONE_B_END
@@ -1042,7 +1242,7 @@ func _build_bridges_and_lava() -> void:
 	# 深谷底层熔岩河（Y = -12.0m，营造深邃高空悬崖感）
 	_lava_mat = _create_lava_shader_mat()
 	var lava_mesh := PlaneMesh.new()
-	lava_mesh.size = Vector2(40.0, 72.0)
+	lava_mesh.size = Vector2(96.0, 110.0)
 	lava_mesh.subdivide_width = 36
 	lava_mesh.subdivide_depth = 48
 	var lava_mi := MeshInstance3D.new()
@@ -1065,26 +1265,59 @@ func _build_bridges_and_lava() -> void:
 		lava_lights.append(ol)
 	_scene["lava_lights"] = lava_lights
 
-	var xs := _bridge_xs()
-	var steel_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.30, 0.29, 0.28), 0.48, 0.78, Vector3(0.35, 0.35, 0.35))
-	var edge_mat := _pbr_mat(Color(0.86, 0.58, 0.12), 0.52, 0.30)
-	var rust_beam_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.42, 0.24, 0.16), 0.58, 0.72, Vector3(0.4, 0.4, 0.4))
+	# 尽头前 12m（Z: 26~38）：3 条横向工业传送带平台，平台间留有跳跃缝隙，站上去会持续往左/右岩浆悬崖边推移！
+	var belt_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.52, 0.72, Vector3(0.50, 0.50, 0.50))
+	var frame_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.27, 0.26), 0.44, 0.84, Vector3(0.4, 0.4, 0.4))
+	var edge_mat := _pbr_mat(Color(0.90, 0.56, 0.12), 0.46, 0.32)
+	var rust_pillar_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.34, 0.20, 0.14), 0.58, 0.76, Vector3(0.4, 0.4, 0.4))
 	var bridges: Array = []
 
-	for bx in xs["main"]:
-		var fbx: float = clampf(float(bx), -rw_half + 1.0, rw_half - 1.0)
-		var bw: float = minf(float(_layout["main_bridge_width"]), rw_half * 0.78)
-		bridges.append(_box(self, Vector3(bw, 0.14, bridge_len), Vector3(fbx, -0.07, mid_z), steel_mat))
-		bridges.append(_box(self, Vector3(0.35, 0.55, bridge_len), Vector3(fbx, -0.40, mid_z), steel_mat))
-		bridges.append(_box(self, Vector3(bw * 0.75, 0.14, bridge_len), Vector3(fbx, -0.70, mid_z), steel_mat))
-		for s in [-1.0, 1.0]:
-			bridges.append(_box(self, Vector3(0.11, 0.16, bridge_len), Vector3(fbx + float(s) * (bw * 0.5 - 0.055), -0.06, mid_z), edge_mat))
+	var strip_w: float = rw_half * 2.0
+	var strip_l: float = 2.85
+	var row_zs := [28.05, 32.00, 35.95]
+	var row_dirs := [-1.0, 1.0, -1.0] # 第 1、3 条向左推，第 2 条向右推（站着不动就会被带向岩浆边缘）
 
-	for sx in xs["short"]:
-		var fsx: float = clampf(float(sx), -rw_half + 0.6, rw_half - 0.6)
-		var sw: float = _layout["shortcut_width"]
-		bridges.append(_box(self, Vector3(sw, 0.14, bridge_len), Vector3(fsx, -0.07, mid_z), rust_beam_mat))
-		bridges.append(_box(self, Vector3(0.22, 0.45, bridge_len), Vector3(fsx, -0.35, mid_z), rust_beam_mat))
+	for row_i in range(row_zs.size()):
+		var bz: float = float(row_zs[row_i])
+		var push_dir: float = float(row_dirs[row_i])
+		var bnode := Node3D.new()
+		bnode.name = "LateralBelt_%d" % row_i
+		bnode.position = Vector3(0.0, 0.0, bz)
+		add_child(bnode)
+		bridges.append(bnode)
+
+		# 横向传送带厚重钢槽底座 + 两侧滚筒轴 + 前后警示黄边 + 悬崖支撑柱
+		_box(bnode, Vector3(strip_w, 0.24, strip_l), Vector3(0.0, -0.12, 0.0), belt_mat)
+		_box(bnode, Vector3(strip_w * 0.94, 0.34, strip_l * 0.80), Vector3(0.0, -0.40, 0.0), frame_mat)
+		for s in [-1.0, 1.0]:
+			var roller := _cyl(bnode, 0.16, 0.16, strip_l + 0.12, Vector3(float(s) * (rw_half - 0.06), -0.12, 0.0), frame_mat, "", 14)
+			roller.rotation_degrees.x = 90.0
+			_box(bnode, Vector3(strip_w, 0.05, 0.12), Vector3(0.0, 0.014, float(s) * (strip_l * 0.5 - 0.06)), edge_mat)
+			_box(bnode, Vector3(0.28, 11.5, 0.28), Vector3(float(s) * (rw_half * 0.58), -6.25, 0.0), rust_pillar_mat)
+
+		# 横向流光方向箭头（<<< 或 >>>），清晰指示该传送带往哪侧悬崖推人
+		var arrow_mats: Array = []
+		var num_arrows: int = 5 if _mode == MODE_STANDARD else 7
+		var span_x: float = strip_w - 1.2
+		for k in range(num_arrows):
+			var ax: float = -span_x * 0.5 + (float(k) / float(maxi(1, num_arrows - 1))) * span_x
+			var amat := _pbr_mat(Color(1.0, 0.62, 0.14), 0.18, 0.12, 0, 0.1, 1.0, Color(1.0, 0.52, 0.08), 2.0)
+			arrow_mats.append(amat)
+			# 指向 push_dir (+X 或 -X) 的横置 V 型箭头
+			var arm_t := _box(bnode, Vector3(0.14, 0.026, 0.72), Vector3(ax, 0.018, -0.24), amat)
+			arm_t.rotation_degrees.y = 32.0 * push_dir
+			var arm_b := _box(bnode, Vector3(0.14, 0.026, 0.72), Vector3(ax, 0.018, 0.24), amat)
+			arm_b.rotation_degrees.y = -32.0 * push_dir
+
+		_bridge_blocks.append({
+			"row": row_i,
+			"x": 0.0,
+			"z": bz,
+			"half_w": rw_half,
+			"half_l": strip_l * 0.5,
+			"push_dir": push_dir,
+			"arrow_mats": arrow_mats,
+		})
 
 	_scene["bridges"] = bridges
 
@@ -1093,37 +1326,227 @@ func _build_item_pedestal() -> void:
 	var deck_half: float = _coaster_x_abs() + 0.95
 	var nodes: Array = []
 
-	var ped_mat := _pbr_mat(Color(0.22, 0.20, 0.18), 0.42, 0.82, 777, 0.15, 2.5)
-	var ring_mat := _pbr_mat(Color(1.0, 0.56, 0.14), 0.25, 0.35, 0, 0.1, 1.0, Color(1.0, 0.48, 0.10), 1.8, 0.85)
-	var beam_mat := _pbr_mat(Color(1.0, 0.60, 0.18), 0.1, 0.0, 0, 0.1, 1.0, Color(1.0, 0.52, 0.12), 2.0, 0.16)
+	var dark_steel := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.16, 0.17, 0.19), 0.40, 0.88, Vector3(0.45, 0.45, 0.45))
+	var plate_steel := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.27, 0.26), 0.48, 0.78, Vector3(0.40, 0.40, 0.40))
+	var rust_iron := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.36, 0.22, 0.15), 0.56, 0.76, Vector3(0.40, 0.40, 0.40))
+	var chrome_mat := _pbr_mat(Color(0.70, 0.72, 0.75), 0.18, 0.96)
+	var hazard_mat := _pbr_mat(Color(0.86, 0.54, 0.10), 0.46, 0.26)
+	var shaft_mat := _pbr_mat(Color(0.04, 0.04, 0.05), 0.92, 0.10)
+	var led_box_mat := _pbr_mat(Color(0.06, 0.07, 0.08), 0.35, 0.60)
 
-	nodes.append(_cyl(self, ITEM_PICKUP_RADIUS, ITEM_PICKUP_RADIUS, 0.04, Vector3(0.0, 0.02, ITEM_PEDESTAL_Z), ring_mat, "ItemPickupRing", 32))
-	nodes.append(_box(self, Vector3(1.55, 0.46, 1.55), Vector3(0.0, 0.23, ITEM_PEDESTAL_Z), ped_mat, "ItemPedestalBase"))
-	nodes.append(_cyl(self, 0.85, 0.95, 5.5, Vector3(0.0, 2.85, ITEM_PEDESTAL_Z), beam_mat, "ItemBeaconBeam", 20))
+	var station := Node3D.new()
+	station.name = "IndustrialEquipmentStation"
+	station.position = Vector3(0.0, 0.0, ITEM_PEDESTAL_Z)
+	add_child(station)
+	nodes.append(station)
 
+	# 1. 多层铆接重钢基座 + 四角防撞立柱 + 内凹升降井口
+	_box(station, Vector3(2.85, 0.10, 2.55), Vector3(0.0, 0.05, 0.0), dark_steel)
+	_box(station, Vector3(2.35, 0.18, 2.05), Vector3(0.0, 0.19, 0.0), plate_steel)
+	for sx in [-1.0, 1.0]:
+		_box(station, Vector3(0.10, 0.04, 2.48), Vector3(float(sx) * 1.37, 0.11, 0.0), hazard_mat)
+	for sz in [-1.0, 1.0]:
+		_box(station, Vector3(2.78, 0.04, 0.10), Vector3(0.0, 0.11, float(sz) * 1.22), hazard_mat)
+	# 四角防撞栓
+	for cx in [-1.26, 1.26]:
+		for cz in [-1.10, 1.10]:
+			_cyl(station, 0.085, 0.10, 0.54, Vector3(float(cx), 0.32, float(cz)), dark_steel, "", 12)
+			_cyl(station, 0.092, 0.092, 0.09, Vector3(float(cx), 0.48, float(cz)), hazard_mat, "", 12)
+
+	# 中央内凹液压升降井口与防护围框
+	_cyl(station, 0.72, 0.72, 0.04, Vector3(0.0, 0.285, 0.0), shaft_mat, "", 24)
+	var rim_mi := MeshInstance3D.new()
+	var rim_tm := TorusMesh.new()
+	rim_tm.inner_radius = 0.66
+	rim_tm.outer_radius = 0.78
+	rim_tm.rings = 24
+	rim_tm.ring_segments = 12
+	rim_mi.mesh = rim_tm
+	rim_mi.material_override = dark_steel
+	rim_mi.position = Vector3(0.0, 0.30, 0.0)
+	station.add_child(rim_mi)
+
+	# 2. 液压升降托盘 + 镀铬顶杆 + 四爪机械卡箍（实时响应 5 秒刷新升降动画）
+	_pedestal_lift = Node3D.new()
+	_pedestal_lift.name = "HydraulicLiftPlate"
+	_pedestal_lift.position = Vector3(0.0, 0.54, 0.0)
+	station.add_child(_pedestal_lift)
+
+	_cyl(_pedestal_lift, 0.14, 0.14, 0.70, Vector3(0.0, -0.38, 0.0), chrome_mat, "", 16)
+	_cyl(_pedestal_lift, 0.56, 0.60, 0.12, Vector3(0.0, -0.04, 0.0), plate_steel, "", 24)
+	_cyl(_pedestal_lift, 0.48, 0.50, 0.04, Vector3(0.0, 0.03, 0.0), dark_steel, "", 24)
+
+	for claw_i in range(4):
+		var ang: float = float(claw_i) * PI * 0.5 + PI * 0.25
+		var pivot := Node3D.new()
+		pivot.position = Vector3(cos(ang) * 0.46, 0.04, sin(ang) * 0.46)
+		pivot.rotation.y = -ang + PI * 0.5
+		_pedestal_lift.add_child(pivot)
+		_box(pivot, Vector3(0.11, 0.28, 0.08), Vector3(0.0, 0.14, -0.02), rust_iron)
+		_box(pivot, Vector3(0.09, 0.14, 0.07), Vector3(0.0, 0.30, -0.06), hazard_mat)
+		_pedestal_claws.append(pivot)
+
+	# 装备本体直接坐落在液压托盘中央，不再凭空漂浮
 	_pedestal_core = Node3D.new()
 	_pedestal_core.name = "PedestalConeHelmet"
-	_pedestal_core.position = Vector3(0.0, 1.35, ITEM_PEDESTAL_Z)
-	add_child(_pedestal_core)
-	_pedestal_core.add_child(_create_cone_visual(1.35))
-	nodes.append(_pedestal_core)
+	_pedestal_core.position = Vector3(0.0, 0.08, 0.0)
+	_pedestal_lift.add_child(_pedestal_core)
+	_pedestal_core.add_child(_create_cone_visual(1.18))
 
-	var ped_light := OmniLight3D.new()
-	ped_light.position = Vector3(0.0, 2.2, ITEM_PEDESTAL_Z)
-	ped_light.light_color = Color(1.0, 0.65, 0.22)
-	ped_light.light_energy = 3.6
-	ped_light.omni_range = 12.0
-	ped_light.shadow_enabled = false
-	add_child(ped_light)
-	nodes.append(ped_light)
+	# 3. 双柱重工业龙门吊架 + 斜撑 + 顶部双笼式琥珀警示灯
+	for sx in [-1.32, 1.32]:
+		var fsx: float = float(sx)
+		_box(station, Vector3(0.24, 3.05, 0.28), Vector3(fsx, 1.56, 0.12), rust_iron)
+		_box(station, Vector3(0.32, 0.16, 0.36), Vector3(fsx, 0.14, 0.12), dark_steel)
+		# 内侧加固斜撑
+		var strut := _box(station, Vector3(0.12, 0.85, 0.14), Vector3(fsx * 0.76, 2.74, 0.12), dark_steel)
+		strut.rotation_degrees.z = 42.0 if fsx < 0.0 else -42.0
+	_box(station, Vector3(3.04, 0.28, 0.34), Vector3(0.0, 3.04, 0.12), dark_steel)
+	_box(station, Vector3(2.70, 0.06, 0.38), Vector3(0.0, 2.89, 0.12), hazard_mat)
 
-	_pedestal_lbl = null
-	nodes.append(_pedestal_lbl)
+	# 顶部双笼式工业警示灯（刷新倒计时最后 1.5s 高频闪烁提示）
+	for sx in [-1.10, 1.10]:
+		var fsx: float = float(sx)
+		_cyl(station, 0.11, 0.13, 0.08, Vector3(fsx, 3.22, 0.12), dark_steel, "", 12)
+		var smat := _pbr_mat(Color(1.0, 0.62, 0.12), 0.15, 0.10, 0, 0.1, 1.0, Color(1.0, 0.56, 0.08), 1.4)
+		_pedestal_strobe_mats.append(smat)
+		_cyl(station, 0.085, 0.085, 0.18, Vector3(fsx, 3.34, 0.12), smat, "", 12)
+		_cyl(station, 0.105, 0.105, 0.04, Vector3(fsx, 3.44, 0.12), dark_steel, "", 12)
 
-	var wall_pad_mat := _pbr_mat(Color(0.28, 0.24, 0.20), 0.55, 0.45)
-	nodes.append(_box(self, Vector3(deck_half * 1.9, 0.04, 3.4), Vector3(0.0, 0.02, ITEM_PEDESTAL_Z), wall_pad_mat))
+	# 4. 龙门横梁正面的嵌入式工业数码倒计时屏（面朝跑道，简洁清晰）
+	_box(station, Vector3(1.18, 0.44, 0.14), Vector3(0.0, 3.04, -0.09), led_box_mat)
+	_pedestal_lbl = Label3D.new()
+	_pedestal_lbl.name = "PedestalCountdownLabel"
+	_pedestal_lbl.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+	_pedestal_lbl.no_depth_test = false
+	_pedestal_lbl.font_size = 44
+	_pedestal_lbl.pixel_size = 0.0085
+	_pedestal_lbl.outline_size = 8
+	_pedestal_lbl.outline_modulate = Color.BLACK
+	_pedestal_lbl.modulate = Color("#6effa8")
+	_pedestal_lbl.position = Vector3(0.0, 3.04, -0.175)
+	_pedestal_lbl.rotation_degrees.y = 180.0
+	_pedestal_lbl.text = "READY"
+	var font = _mp_opt(MP_FONT)
+	if font is Font:
+		_pedestal_lbl.font = font as Font
+	station.add_child(_pedestal_lbl)
+
+	# 井口暖琥珀局部补光
+	_pedestal_light = OmniLight3D.new()
+	_pedestal_light.position = Vector3(0.0, 1.45, -0.15)
+	_pedestal_light.light_color = Color(1.0, 0.68, 0.28)
+	_pedestal_light.light_energy = 2.6
+	_pedestal_light.omni_range = 8.5
+	_pedestal_light.shadow_enabled = false
+	station.add_child(_pedestal_light)
+
+	var wall_pad_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.24, 0.22, 0.20), 0.62, 0.48, Vector3(0.35, 0.35, 0.35))
+	nodes.append(_box(self, Vector3(deck_half * 1.9, 0.03, 3.4), Vector3(0.0, 0.015, ITEM_PEDESTAL_Z), wall_pad_mat))
 
 	_scene["item_pedestal"] = nodes
+
+
+func _build_boxing_springs() -> void:
+	var rw_half: float = _runway_half_w()
+	var housing_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var rust_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.36, 0.22, 0.16), 0.55, 0.78, Vector3(0.4, 0.4, 0.4))
+	var spring_mat := _pbr_mat(Color(0.76, 0.78, 0.82), 0.22, 0.94)
+	var glove_mat := _pbr_mat(Color(0.86, 0.10, 0.10), 0.34, 0.08, 0, 0.1, 1.0, Color(0.45, 0.04, 0.04), 0.25)
+	var cuff_mat := _pbr_mat(Color(0.92, 0.92, 0.94), 0.55, 0.05)
+	var nodes: Array = []
+
+	# 4 座有规律伸缩的终点拳击弹簧：
+	# - 后墙左右各 1 座（朝 -Z 方向直拳，覆盖装备台通往左右过山车的通道）
+	# - 远端平台入口左右各 1 座（朝跑道中央横拳，拦截刚跳过三横传送带冲上来的玩家）
+	var specs: Array = [
+		{"pos": Vector3(-2.35, 0.92, 47.35), "dir": Vector2(0.0, -1.0), "reach": 3.1, "phase": 0.0},
+		{"pos": Vector3(2.35, 0.92, 47.35), "dir": Vector2(0.0, -1.0), "reach": 3.1, "phase": 1.8},
+		{"pos": Vector3(-(rw_half + 0.55), 0.92, 40.35), "dir": Vector2(1.0, 0.0), "reach": 2.7, "phase": 0.9},
+		{"pos": Vector3(rw_half + 0.55, 0.92, 40.35), "dir": Vector2(-1.0, 0.0), "reach": 2.7, "phase": 2.7},
+	]
+
+	for i in range(specs.size()):
+		var sp: Dictionary = specs[i]
+		var base_pos: Vector3 = sp["pos"]
+		var pdir: Vector2 = (sp["dir"] as Vector2).normalized()
+		var reach: float = float(sp["reach"])
+		var phase: float = float(sp["phase"])
+		var yaw: float = atan2(pdir.x, pdir.y)
+
+		var root := Node3D.new()
+		root.name = "BoxingSpring_%d" % i
+		root.position = base_pos
+		root.rotation.y = yaw
+		add_child(root)
+		nodes.append(root)
+
+		# 重工业弹簧发射箱底座 + 支柱
+		_box(root, Vector3(0.92, 0.92, 0.78), Vector3(0.0, 0.0, -0.32), housing_mat)
+		_box(root, Vector3(0.56, 0.96, 0.56), Vector3(0.0, -0.46, -0.32), rust_mat)
+		_cyl(root, 0.34, 0.34, 0.14, Vector3(0.0, 0.0, 0.08), rust_mat, "", 16).rotation_degrees.x = 90.0
+
+		# 顶部预警灯（弹出前 0.65s 高频红闪）
+		var lamp_mat := _pbr_mat(Color(1.0, 0.32, 0.12), 0.18, 0.10, 0, 0.1, 1.0, Color(1.0, 0.20, 0.08), 0.25)
+		_cyl(root, 0.12, 0.12, 0.18, Vector3(0.0, 0.55, -0.28), lamp_mat, "", 12)
+
+		# 伸缩螺旋钢弹簧（6 节钢环随伸出比例动态拉长）
+		var coils: Array = []
+		for c_i in range(6):
+			var ring_mi := MeshInstance3D.new()
+			var tm := TorusMesh.new()
+			tm.inner_radius = 0.14
+			tm.outer_radius = 0.21
+			tm.rings = 16
+			tm.ring_segments = 8
+			ring_mi.mesh = tm
+			ring_mi.material_override = spring_mat
+			ring_mi.rotation_degrees.x = 90.0
+			ring_mi.position = Vector3(0.0, 0.0, 0.12 + float(c_i) * 0.05)
+			root.add_child(ring_mi)
+			coils.append(ring_mi)
+
+		# 巨型红色拳击手套（拳面 + 拇指 + 白色护腕）
+		var glove := Node3D.new()
+		glove.name = "BoxingGlove"
+		glove.position = Vector3(0.0, 0.0, 0.42)
+		root.add_child(glove)
+		_cyl(glove, 0.22, 0.20, 0.26, Vector3(0.0, 0.0, -0.18), cuff_mat, "", 14).rotation_degrees.x = 90.0
+		var fist := MeshInstance3D.new()
+		var fsm := SphereMesh.new()
+		fsm.radius = 0.38
+		fsm.height = 0.72
+		fsm.radial_segments = 16
+		fsm.rings = 10
+		fist.mesh = fsm
+		fist.material_override = glove_mat
+		fist.scale = Vector3(1.0, 0.92, 1.15)
+		fist.position = Vector3(0.0, 0.02, 0.16)
+		glove.add_child(fist)
+		var thumb := MeshInstance3D.new()
+		var tsm := SphereMesh.new()
+		tsm.radius = 0.17
+		tsm.height = 0.34
+		thumb.mesh = tsm
+		thumb.material_override = glove_mat
+		thumb.position = Vector3(0.28, -0.10, 0.12)
+		glove.add_child(thumb)
+
+		_boxing_springs.append({
+			"node": root,
+			"glove": glove,
+			"coils": coils,
+			"lamp_mat": lamp_mat,
+			"base_x": base_pos.x,
+			"base_z": base_pos.z,
+			"dir": pdir,
+			"reach": reach,
+			"phase": phase,
+			"ext": 0.0,
+			"active_punch": false,
+		})
+
+	_scene["boxing_springs"] = nodes
 
 
 # ---------------------------------------------------------------------------
@@ -1134,12 +1557,18 @@ func _is_bot_peer(pid: int, is_local_player: bool) -> bool:
 		return false
 	if not is_inside_tree() or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return true
+	if multiplayer.multiplayer_peer is OfflineMultiplayerPeer:
+		return true
 	if Engine.has_meta(&"mpgm_bots"):
 		var meta = Engine.get_meta(&"mpgm_bots")
 		if meta is Dictionary:
 			var bots = (meta as Dictionary).get("bots", {})
 			if bots is Dictionary and (bots as Dictionary).has(pid):
 				return true
+	if multiplayer.is_server():
+		var active_peers: PackedInt32Array = multiplayer.get_peers()
+		if not active_peers.has(pid):
+			return true
 	return false
 
 
@@ -1184,7 +1613,9 @@ func start_round(roster: Array) -> void:
 	_obs_spawn_timer = 2.6
 	_obs_seq = 0
 	_cannon_seq = 0
+	_drop_seq = 0
 	_last_obs_type = ""
+	_clear_laser_warning()
 	_airdrop_timer = 6.0
 	_pedestal_available = true
 	_pedestal_cd = 0.0
@@ -1197,7 +1628,7 @@ func start_round(roster: Array) -> void:
 
 	var points := _spawn_points(roster.size())
 	var local_id: int = 1
-	var is_online: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
+	var is_online: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
 	if is_online:
 		local_id = multiplayer.get_unique_id()
 	_local_pid = local_id
@@ -1247,6 +1678,9 @@ func start_round(roster: Array) -> void:
 			"net_z": float(pt["z"]),
 			"vy": 0.0,
 			"grounded": true,
+			"coyote_timer": 0.0,
+			"air_move_vel": Vector2.ZERO,
+			"spring_cd": 0.0,
 			"vx": 0.0,
 			"vz": 0.0,
 			"alive": true,
@@ -1258,11 +1692,13 @@ func start_round(roster: Array) -> void:
 			"pendulum_cd": 0.0,
 			"riding_coaster": -1,
 			"coaster_ammo": 0,
+			"cannon_cd": 0.0,
 			"bot_fire_delay": 1.2,
 			"deliveries": 0,
 			"last_delivery_order": 999999,
 			"crouching": false,
 			"oil_slide": 0.0,
+			"boost_timer": 0.0,
 			"oil_dir": Vector2(0.0, 1.0),
 			"invuln": 0.0,
 			"shove_cd": 0.0,
@@ -1283,6 +1719,11 @@ func start_round(roster: Array) -> void:
 			"facing_dir": Vector2(0.0, 1.0),
 			"bot_target_bx": _nearest_bridge_x(float(pt["x"])),
 			"bot_gadget_timer": randf_range(4.0, 11.0),
+			"bot_skill": randf_range(0.48, 0.92),
+			"bot_lane_x": clampf(float(pt["x"]) + randf_range(-0.9, 0.9), -_runway_half_w() + 0.9, _runway_half_w() - 0.9),
+			"bot_lane_timer": randf_range(1.4, 3.6),
+			"bot_react_jitter": randf_range(-0.22, 0.30),
+			"bot_jump_cd": 0.0,
 		}
 
 	_spawn_airdrop_crates()
@@ -1390,9 +1831,17 @@ func _rpc_spawn_cannonball(ball_id: int, origin: Vector3, vel: Vector3, owner_pi
 
 
 @rpc("authority", "call_remote", "reliable")
+func _rpc_warn_obstacle(pick: String, warn_dur: float) -> void:
+	if _is_server_sim:
+		return
+	_start_laser_warning(pick, warn_dur)
+
+
+@rpc("authority", "call_remote", "reliable")
 func _rpc_spawn_obstacle(obs_id: int, pick: String, base_speed: float) -> void:
 	if _is_server_sim:
 		return
+	_clear_laser_warning()
 	_create_obstacle_visual(obs_id, pick, base_speed)
 
 
@@ -1403,14 +1852,29 @@ func _rpc_blood_stain(bx: float, bz: float) -> void:
 	_spawn_blood_stain(bx, bz)
 
 
+@rpc("authority", "call_remote", "reliable")
+func _rpc_spawn_dropped_item(drop_id: int, dx: float, dz: float) -> void:
+	if _is_server_sim:
+		return
+	_create_dropped_item_visual(drop_id, dx, dz)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_remove_dropped_item(drop_id: int) -> void:
+	if _is_server_sim:
+		return
+	_remove_dropped_item_by_id(drop_id)
+
+
 @rpc("authority", "call_remote", "unreliable_ordered")
-func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, pedestal_avail: bool, coasters_state: Array, players_state: Dictionary) -> void:
+func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, pedestal_avail: bool, pedestal_cd: float, coasters_state: Array, players_state: Dictionary) -> void:
 	if _is_server_sim:
 		return
 	_elapsed = elapsed
 	_time_left = time_left
 	_countdown = countdown
 	_pedestal_available = pedestal_avail
+	_pedestal_cd = maxf(0.0, pedestal_cd)
 
 	for ci in range(mini(coasters_state.size(), _side_coasters.size())):
 		var cst: Array = coasters_state[ci] as Array
@@ -1461,7 +1925,8 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, pedesta
 		m["last_delivery_order"] = int(st[19])
 		m["shove_anim_t"] = maxf(float(m.get("shove_anim_t", 0.0)), float(st[20]))
 		m["shoved_anim_t"] = maxf(float(m.get("shoved_anim_t", 0.0)), float(st[21]))
-		m["coaster_ammo"] = int(st[22])
+		m["cannon_cd"] = float(st[22])
+		m["coaster_ammo"] = 1 if float(st[22]) <= 0.0 else 0
 
 		if not bool(m.get("is_local", false)):
 			m["dir"] = Vector2(float(st[14]), float(st[15]))
@@ -1531,9 +1996,9 @@ func _broadcast_state_snapshot() -> void:
 			int(m.get("last_delivery_order", 999999)),
 			float(m.get("shove_anim_t", 0.0)),
 			float(m.get("shoved_anim_t", 0.0)),
-			int(m.get("coaster_ammo", 0)),
+			float(m.get("cannon_cd", 0.0)),
 		]
-	_rpc_sync_state.rpc(_elapsed, _time_left, _countdown, _pedestal_available, coasters_state, players_state)
+	_rpc_sync_state.rpc(_elapsed, _time_left, _countdown, _pedestal_available, _pedestal_cd, coasters_state, players_state)
 
 
 func _enter_turret_mode() -> void:
@@ -1569,7 +2034,7 @@ func _try_local_fire_cannon() -> void:
 		return
 	var lm: Dictionary = _meta[_local_pid]
 	var rc: int = int(lm.get("riding_coaster", -1))
-	if rc < 0 or rc >= _side_coasters.size() or int(lm.get("coaster_ammo", 0)) <= 0:
+	if rc < 0 or rc >= _side_coasters.size() or float(lm.get("cannon_cd", 0.0)) > 0.0:
 		return
 	var aim: Vector3 = _local_turret_aim_dir(rc)
 	var c: Dictionary = _side_coasters[rc]
@@ -1577,9 +2042,12 @@ func _try_local_fire_cannon() -> void:
 	if _is_server_sim:
 		_server_fire_cannon(_local_pid, origin, aim)
 	elif is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+		lm["cannon_cd"] = CANNON_COOLDOWN
 		lm["coaster_ammo"] = 0
 		_rpc_fire_cannon.rpc_id(1, origin, aim)
-		_show_banner("炮弹已发射！(本趟剩余 0/1 发)", Color("#ffe066"), 1.8)
+		_shake_trauma = maxf(_shake_trauma, 0.25)
+		if _sfx_shove != null:
+			_sfx_shove.play()
 
 
 func _server_fire_cannon(pid: int, origin: Vector3, aim_dir: Vector3) -> void:
@@ -1587,8 +2055,9 @@ func _server_fire_cannon(pid: int, origin: Vector3, aim_dir: Vector3) -> void:
 		return
 	var m: Dictionary = _meta[pid]
 	var rc: int = int(m.get("riding_coaster", -1))
-	if rc < 0 or int(m.get("coaster_ammo", 0)) <= 0:
+	if rc < 0 or float(m.get("cannon_cd", 0.0)) > 0.0:
 		return
+	m["cannon_cd"] = CANNON_COOLDOWN
 	m["coaster_ammo"] = 0
 	var dir_n: Vector3 = aim_dir.normalized() if aim_dir.length_squared() > 0.01 else Vector3(1.0 if rc == 0 else -1.0, -0.1, 0.0).normalized()
 	var vel: Vector3 = dir_n * CANNON_SPEED
@@ -1706,33 +2175,80 @@ func _create_cannonball_visual(ball_id: int, origin: Vector3, vel: Vector3, owne
 		"pos": origin,
 		"vel": vel,
 		"owner": owner_pid,
-		"life": 3.5,
+		"life": 14.0,
 	})
 
 
+func _pos_has_ground(px: float, pz: float) -> bool:
+	var deck_half: float = _coaster_x_abs() + 0.95
+	var rw_half: float = _runway_half_w()
+	if pz < 0.0 or pz > TRACK_DEPTH:
+		return false
+	if pz <= 6.2 or pz >= ZONE_C_END:
+		return absf(px) <= deck_half
+	if pz < ZONE_B_END:
+		return absf(px) <= rw_half
+	for blk in _bridge_blocks:
+		if absf(px) <= float(blk["half_w"]) and absf(pz - float(blk["z"])) <= float(blk["half_l"]) + 0.06:
+			return true
+	return false
+
+
 func _step_cannonballs(delta: float, check_hits: bool) -> void:
+	var ball_r := 0.28
+	var wall_x_limit: float = _coaster_x_abs() + 0.72
 	for i in range(_cannonballs.size() - 1, -1, -1):
 		var b: Dictionary = _cannonballs[i]
 		b["life"] = float(b["life"]) - delta
+		var prev_pos: Vector3 = b["pos"] as Vector3
 		var vel: Vector3 = b["vel"]
 		vel.y += CANNON_GRAVITY * delta
+		var pos: Vector3 = prev_pos + vel * delta
+
+		# 撞到两侧固定混凝土外墙时反弹，不穿透墙体
+		if absf(pos.x) > wall_x_limit and pos.y > -2.0:
+			pos.x = clampf(pos.x, -wall_x_limit, wall_x_limit)
+			vel.x = -vel.x * 0.45
+
+		# 真实落地弹跳、地面滚动摩擦与自然停下；滚出悬崖边后自由落体直至坠入深渊消失
+		var over_ground: bool = _pos_has_ground(pos.x, pos.z)
+		if over_ground and prev_pos.y >= ball_r - 0.18 and pos.y <= ball_r:
+			pos.y = ball_r
+			if vel.y < -1.8:
+				vel.y = -vel.y * 0.42
+				vel.x *= 0.78
+				vel.z *= 0.78
+			else:
+				vel.y = 0.0
+				vel.x = lerpf(vel.x, 0.0, clampf(delta * 1.95, 0.0, 1.0))
+				vel.z = lerpf(vel.z, 0.0, clampf(delta * 1.95, 0.0, 1.0))
+				if Vector2(vel.x, vel.z).length() < 0.18:
+					vel.x = 0.0
+					vel.z = 0.0
+				for blk in _bridge_blocks:
+					if absf(pos.z - float(blk["z"])) <= float(blk["half_l"]) + 0.06:
+						pos.x += float(blk.get("push_dir", 0.0)) * CONVEYOR_DRIFT_SPEED * 0.65 * delta
+						break
+
 		b["vel"] = vel
-		var pos: Vector3 = (b["pos"] as Vector3) + vel * delta
 		b["pos"] = pos
 		var node := b["node"] as Node3D
 		if is_instance_valid(node):
 			node.position = pos
 		var spin_node := b.get("spin", null) as Node3D
 		if is_instance_valid(spin_node):
-			spin_node.rotate_x(delta * 9.5)
-			spin_node.rotate_z(delta * 4.2)
+			var h_spd: float = Vector2(vel.x, vel.z).length()
+			if h_spd > 0.15:
+				spin_node.rotate_x(delta * h_spd * 1.2)
+				spin_node.rotate_z(delta * h_spd * 0.6)
 		var ember := b.get("ember", null) as Node3D
 		if is_instance_valid(ember):
 			var pulse: float = 0.85 + 0.30 * absf(sin(float(b["life"]) * 34.0))
 			ember.scale = Vector3(pulse, pulse, pulse)
 
 		var remove_me := float(b["life"]) <= 0.0 or pos.y < -12.0
-		if check_hits and not remove_me:
+		var ball_speed: float = vel.length()
+		if check_hits and not remove_me and ball_speed > 2.2:
 			var owner_pid: int = int(b["owner"])
 			for pid in _meta:
 				if pid == owner_pid:
@@ -1742,19 +2258,24 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 					continue
 				var p3 := Vector3(float(om["x"]), float(om["y"]) + 0.9, float(om["z"]))
 				if pos.distance_to(p3) <= CANNON_HIT_RADIUS:
-					# 被炮弹击中：沿炮弹发射冲击方向后退数个身位
 					var push_xz := Vector2(vel.x, vel.z)
 					if push_xz.length_squared() < 0.01:
 						push_xz = Vector2(0.0, -1.0)
 					else:
 						push_xz = push_xz.normalized()
-					om["vx"] = float(om["vx"]) + push_xz.x * CANNON_KNOCKBACK
-					om["vz"] = float(om["vz"]) + push_xz.y * CANNON_KNOCKBACK
+					var kb_scale: float = clampf(ball_speed / CANNON_SPEED, 0.45, 1.0)
+					om["vx"] = float(om["vx"]) + push_xz.x * CANNON_KNOCKBACK * kb_scale
+					om["vz"] = float(om["vz"]) + push_xz.y * CANNON_KNOCKBACK * kb_scale
 					om["shoved_anim_t"] = 0.48
+					if bool(om.get("has_item", false)):
+						_drop_player_item(om)
 					if bool(om["is_local"]):
 						_shake_trauma = maxf(_shake_trauma, 0.42)
 						_show_banner("被过山车炮弹击中，向后击退！", Color("#ff8844"), 2.0)
-					remove_me = true
+					vel.x *= -0.25
+					vel.z *= -0.25
+					vel.y = maxf(vel.y, 2.2)
+					b["vel"] = vel
 					break
 		if remove_me:
 			if is_instance_valid(node):
@@ -1820,7 +2341,17 @@ func _physics_process(delta: float) -> void:
 				if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
 					var cur_yaw: float = float(_meta[_local_pid].get("yaw", 0.0)) if _meta.has(_local_pid) else 0.0
 					_rpc_client_input.rpc_id(1, move_v.x, move_v.y, cur_yaw, flags)
+		if _meta.has(_local_pid):
+			var lm_cd: float = maxf(0.0, float(_meta[_local_pid].get("cannon_cd", 0.0)) - delta)
+			_meta[_local_pid]["cannon_cd"] = lm_cd
+			_meta[_local_pid]["coaster_ammo"] = 1 if lm_cd <= 0.0 else 0
 		_step_pendulums(delta)
+		_step_boost_pads(delta, false)
+		_step_boxing_springs(delta, false)
+		_step_dropped_items(delta, false)
+		if not _pedestal_available:
+			_pedestal_cd = maxf(0.0, _pedestal_cd - delta)
+		_update_laser_warning_visuals(delta)
 		_advance_obstacles(delta)
 		_step_cannonballs(delta, false)
 		var lerp_t: float = clampf(delta * 18.0, 0.0, 1.0)
@@ -1845,6 +2376,9 @@ func _physics_process(delta: float) -> void:
 		_spawn_airdrop_crates()
 
 	_step_pendulums(delta)
+	_step_boost_pads(delta, true)
+	_step_boxing_springs(delta, true)
+	_step_dropped_items(delta, true)
 	_step_obstacles(delta)
 	_step_side_coasters(delta)
 	_step_cannonballs(delta, true)
@@ -1889,14 +2423,11 @@ func _waiting_carriers_count() -> int:
 
 
 func _step_pedestal_refresh(delta: float) -> void:
-	if _any_coaster_busy():
-		if _waiting_carriers_count() > 0 or _free_coaster_count() == 0:
-			_pedestal_available = false
-			return
 	if not _pedestal_available:
-		_pedestal_cd -= delta
-		if _pedestal_cd <= 0.0 and _free_coaster_count() > 0:
+		_pedestal_cd = maxf(0.0, _pedestal_cd - delta)
+		if _pedestal_cd <= 0.0:
 			_pedestal_available = true
+			_pedestal_cd = 0.0
 
 
 func _step_side_coasters(delta: float) -> void:
@@ -1920,9 +2451,12 @@ func _step_side_coasters(delta: float) -> void:
 				rm["grounded"] = true
 				rm["crouching"] = false
 				rm["dir"] = Vector2(0.0, -1.0)
-				# 人机乘过山车时瞄准跑道上的对手发射唯一 1 枚炮弹
-				if bool(rm.get("is_bot", false)) and int(rm.get("coaster_ammo", 0)) > 0:
-					rm["bot_fire_delay"] = float(rm.get("bot_fire_delay", 1.2)) - delta
+				var cur_ccd: float = maxf(0.0, float(rm.get("cannon_cd", 0.0)) - delta)
+				rm["cannon_cd"] = cur_ccd
+				rm["coaster_ammo"] = 1 if cur_ccd <= 0.0 else 0
+				# 人机乘过山车时瞄准跑道上的对手开炮（发射后隔 2 秒可再次发射）
+				if bool(rm.get("is_bot", false)) and cur_ccd <= 0.0:
+					rm["bot_fire_delay"] = float(rm.get("bot_fire_delay", 0.8)) - delta
 					if float(rm["bot_fire_delay"]) <= 0.0:
 						for opid in _meta:
 							if opid == rpid:
@@ -1933,6 +2467,7 @@ func _step_side_coasters(delta: float) -> void:
 								var target_p := Vector3(float(om["x"]), float(om["y"]) + 0.9, float(om["z"]))
 								if origin.distance_to(target_p) <= 18.0:
 									_server_fire_cannon(rpid, origin, (target_p - origin).normalized())
+									rm["bot_fire_delay"] = randf_range(0.35, 0.95)
 									break
 			if cz <= COASTER_START_Z + 0.05:
 				if _meta.has(rpid) and bool(_meta[rpid]["alive"]):
@@ -1962,6 +2497,7 @@ func _complete_coaster_trip(pid: int, coaster_idx: int) -> void:
 	m["has_item"] = false
 	m["riding_coaster"] = -1
 	m["coaster_ammo"] = 0
+	m["cannon_cd"] = 0.0
 	m["facing_dir"] = Vector2(0.0, 1.0)
 	m["yaw"] = 0.0
 	m["invuln"] = 1.2
@@ -1974,6 +2510,9 @@ func _complete_coaster_trip(pid: int, coaster_idx: int) -> void:
 	m["vx"] = 0.0
 	m["vz"] = 0.0
 	m["grounded"] = true
+	m["coyote_timer"] = 0.0
+	m["air_move_vel"] = Vector2.ZERO
+	m["spring_cd"] = 0.0
 	if bool(m["is_local"]):
 		_exit_turret_mode()
 		_show_banner("成功乘过山车回到起点！累计完成 %d 趟，继续前进！" % int(m["deliveries"]), Color("#6effa8"), 2.8)
@@ -1998,6 +2537,14 @@ func _update_hud(delta: float) -> void:
 
 	if _crosshair_root != null:
 		_crosshair_root.visible = (local_riding >= 0)
+		if _ammo_label != null and local_riding >= 0:
+			var l_ccd: float = float(local_m.get("cannon_cd", 0.0))
+			if l_ccd <= 0.0:
+				_ammo_label.text = "火炮就绪 [左键发射]"
+				_ammo_label.add_theme_color_override("font_color", Color("#ffe066"))
+			else:
+				_ammo_label.text = "装填中 %.1fs" % l_ccd
+				_ammo_label.add_theme_color_override("font_color", Color("#ff9d5c"))
 
 	for i in range(_side_coasters.size()):
 		var c: Dictionary = _side_coasters[i]
@@ -2006,7 +2553,7 @@ func _update_hud(delta: float) -> void:
 		if is_instance_valid(lb):
 			var rpid: int = int(c.get("rider_pid", -1))
 			if rpid >= 0 and _meta.has(rpid):
-				lb.visible = (int(_meta[rpid].get("coaster_ammo", 0)) > 0)
+				lb.visible = (float(_meta[rpid].get("cannon_cd", 0.0)) <= 0.0)
 			else:
 				lb.visible = (st == "idle_far")
 		var imat := c.get("ind_mat", null) as StandardMaterial3D
@@ -2024,6 +2571,36 @@ func _update_hud(delta: float) -> void:
 
 	if is_instance_valid(_pedestal_core):
 		_pedestal_core.visible = _pedestal_available
+	var ped_prog: float = 1.0 if _pedestal_available else clampf(1.0 - _pedestal_cd / PEDESTAL_RESPAWN_TIME, 0.0, 1.0)
+	var ped_imminent := (not _pedestal_available) and (_pedestal_cd <= 1.0)
+	var ped_flash: float = 0.5 + 0.5 * sin(_elapsed * (26.0 if ped_imminent else 8.0))
+	if is_instance_valid(_pedestal_lift):
+		var target_ly: float = 0.54 if _pedestal_available else lerpf(0.10, 0.52, ped_prog)
+		_pedestal_lift.position.y = lerpf(_pedestal_lift.position.y, target_ly, clampf(delta * 10.0, 0.0, 1.0))
+	for cl in _pedestal_claws:
+		if is_instance_valid(cl):
+			var claw_n := cl as Node3D
+			var target_tilt: float = deg_to_rad(-10.0) if _pedestal_available else deg_to_rad(lerpf(36.0, -6.0, ped_prog))
+			claw_n.rotation.x = lerp_angle(claw_n.rotation.x, target_tilt, clampf(delta * 10.0, 0.0, 1.0))
+	for smat_raw in _pedestal_strobe_mats:
+		var smat := smat_raw as StandardMaterial3D
+		if smat != null:
+			if _pedestal_available:
+				smat.emission_energy_multiplier = 1.2
+			elif ped_imminent:
+				smat.emission_energy_multiplier = 5.2 if ped_flash > 0.4 else 0.3
+			else:
+				smat.emission_energy_multiplier = 2.0 if ped_flash > 0.5 else 0.35
+	if is_instance_valid(_pedestal_light):
+		_pedestal_light.light_energy = 2.6 if _pedestal_available else ((4.2 if ped_flash > 0.4 else 1.2) if ped_imminent else lerpf(0.8, 2.2, ped_prog))
+	if is_instance_valid(_pedestal_lbl):
+		_pedestal_lbl.visible = true
+		if _pedestal_available:
+			_pedestal_lbl.text = "READY"
+			_pedestal_lbl.modulate = Color("#6effa8")
+		else:
+			_pedestal_lbl.text = "%.1fs" % maxf(0.0, _pedestal_cd)
+			_pedestal_lbl.modulate = Color("#fff08a") if (ped_imminent and ped_flash > 0.45) else Color("#ff8833")
 
 	if _danger_vignette != null:
 		var target_col := Color(1.0, 0.10, 0.06, 0.0)
@@ -2043,7 +2620,7 @@ func _spawn_blood_stain(bx: float, bz: float) -> void:
 	if _fx_root == null:
 		return
 	if not _mat_cache.has("blood_mat"):
-		_mat_cache["blood_mat"] = _pbr_mat(Color(0.42, 0.015, 0.018), 0.14, 0.08, 0, 0.1, 1.0, Color(0.16, 0.005, 0.005), 0.25, 0.94)
+		_mat_cache["blood_mat"] = _pbr_mat(Color(0.15, 0.042, 0.045), 0.74, 0.04, 0, 0.1, 1.0, Color.BLACK, 0.0, 0.72)
 	var bmat: Material = _mat_cache["blood_mat"]
 
 	while _blood_stains.size() >= 24:
@@ -2065,6 +2642,240 @@ func _spawn_blood_stain(bx: float, bz: float) -> void:
 # ---------------------------------------------------------------------------
 # 机关系统：2 座悬崖大摆锤（正面阻挡 / 侧面撞飞下悬崖）+ 红(蹲)/蓝(跳)单线激光
 # ---------------------------------------------------------------------------
+func _drop_player_item(m: Dictionary) -> void:
+	if not bool(m.get("has_item", false)):
+		return
+	m["has_item"] = false
+	var rw_half: float = _runway_half_w()
+	var dx: float = clampf(float(m["x"]), -rw_half + 0.55, rw_half - 0.55)
+	var dz: float = clampf(float(m["z"]), 6.6, TRACK_DEPTH - 1.2)
+	_drop_seq += 1
+	var did: int = _drop_seq
+	_create_dropped_item_visual(did, dx, dz)
+	if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+		_rpc_spawn_dropped_item.rpc(did, dx, dz)
+
+
+func _create_dropped_item_visual(drop_id: int, dx: float, dz: float) -> void:
+	if _fx_root == null:
+		return
+	var root := Node3D.new()
+	root.name = "DroppedCone_%d" % drop_id
+	root.position = Vector3(dx, 0.0, dz)
+	_fx_root.add_child(root)
+
+	var cone := _create_cone_visual(0.95)
+	cone.position = Vector3(0.0, 0.65, 0.0)
+	root.add_child(cone)
+
+	var rmat := _pbr_mat(Color(1.0, 0.60, 0.14), 0.2, 0.2, 0, 0.1, 1.0, Color(1.0, 0.52, 0.10), 2.2, 0.72)
+	var ring := _cyl(root, 0.92, 0.92, 0.03, Vector3(0.0, 0.025, 0.0), rmat, "", 20)
+
+	_dropped_items.append({
+		"id": drop_id,
+		"node": root,
+		"cone": cone,
+		"ring": ring,
+		"x": dx,
+		"z": dz,
+		"age": 0.0,
+		"life": DROPPED_ITEM_LIFE,
+	})
+
+
+func _remove_dropped_item_by_id(drop_id: int) -> void:
+	for i in range(_dropped_items.size() - 1, -1, -1):
+		if int(_dropped_items[i]["id"]) == drop_id:
+			var n := _dropped_items[i]["node"] as Node3D
+			if is_instance_valid(n):
+				n.queue_free()
+			_dropped_items.remove_at(i)
+			return
+
+
+func _step_dropped_items(delta: float, check_pickups: bool) -> void:
+	for i in range(_dropped_items.size() - 1, -1, -1):
+		var d: Dictionary = _dropped_items[i]
+		d["age"] = float(d["age"]) + delta
+		d["life"] = float(d["life"]) - delta
+		var age: float = float(d["age"])
+		var life: float = float(d["life"])
+		var cone := d.get("cone", null) as Node3D
+		var root := d.get("node", null) as Node3D
+
+		if is_instance_valid(cone):
+			# 掉落弹跳落地 + 缓慢旋转吸引注意
+			var bounce_y: float = 0.0
+			if age < 0.45:
+				var p := age / 0.45
+				bounce_y = sin(p * PI) * 0.78 + (1.0 - p) * 0.25
+			else:
+				bounce_y = 0.08 + absf(sin(age * 4.2)) * 0.10
+			cone.position.y = bounce_y
+			cone.rotation.y += delta * 2.8
+			if age < DROPPED_ITEM_PROTECT or life < 2.0:
+				cone.visible = (int(floor(_elapsed * 16.0)) % 2) == 0
+			else:
+				cone.visible = true
+
+		var removed := false
+		if check_pickups and age >= DROPPED_ITEM_PROTECT and life > 0.0:
+			var dx: float = float(d["x"])
+			var dz: float = float(d["z"])
+			for pid in _meta:
+				var m: Dictionary = _meta[pid]
+				if not bool(m["alive"]) or bool(m.get("dying", false)) or int(m.get("riding_coaster", -1)) >= 0:
+					continue
+				if bool(m.get("has_item", false)):
+					continue
+				if Vector2(float(m["x"]) - dx, float(m["z"]) - dz).length() <= DROPPED_ITEM_PICKUP_R:
+					m["has_item"] = true
+					m["steal_grace"] = STEAL_GRACE_TIME
+					var drop_id: int = int(d["id"])
+					if is_instance_valid(root):
+						root.queue_free()
+					_dropped_items.remove_at(i)
+					if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+						_rpc_remove_dropped_item.rpc(drop_id)
+					removed = true
+					break
+
+		if not removed and life <= 0.0:
+			var drop_id2: int = int(d["id"])
+			if is_instance_valid(root):
+				root.queue_free()
+			_dropped_items.remove_at(i)
+			if check_pickups and _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+				_rpc_remove_dropped_item.rpc(drop_id2)
+
+
+func _step_boost_pads(_delta: float, apply_boost: bool) -> void:
+	if _boost_pads.is_empty():
+		return
+	for pad in _boost_pads:
+		pad["active"] = true
+		var gmat := pad.get("glow_mat", null) as StandardMaterial3D
+		if gmat != null:
+			gmat.emission_energy_multiplier = 1.35 + 0.25 * sin(_elapsed * 6.0)
+		var amats: Array = pad.get("arrow_mats", []) as Array
+		for k in range(amats.size()):
+			var amat := amats[k] as StandardMaterial3D
+			if amat != null:
+				var wave: float = 0.5 + 0.5 * sin(_elapsed * 10.0 - float(k) * 1.45)
+				amat.emission_energy_multiplier = 1.1 + 2.4 * wave
+
+		if apply_boost:
+			var px_pad: float = float(pad["x"])
+			var pz_pad: float = float(pad["z"])
+			var hw: float = float(pad["half_w"])
+			var hl: float = float(pad["half_l"])
+			for pid in _meta:
+				var m: Dictionary = _meta[pid]
+				if not bool(m["alive"]) or bool(m.get("dying", false)) or int(m.get("riding_coaster", -1)) >= 0 or not bool(m.get("grounded", true)):
+					continue
+				if absf(float(m["x"]) - px_pad) <= hw and absf(float(m["z"]) - pz_pad) <= hl:
+					m["boost_timer"] = BOOST_DURATION
+
+	# 尽头 3 条横向传送带：流光箭头沿推移方向滚动，且站在带上的玩家持续被往左/右悬崖边推去
+	for blk in _bridge_blocks:
+		var pdir: float = float(blk.get("push_dir", 0.0))
+		var b_amats: Array = blk.get("arrow_mats", []) as Array
+		for k in range(b_amats.size()):
+			var amat2 := b_amats[k] as StandardMaterial3D
+			if amat2 != null:
+				var phase_k: float = float(k) * (1.15 if pdir > 0.0 else -1.15)
+				var wave2: float = 0.5 + 0.5 * sin(_elapsed * 15.0 - phase_k)
+				amat2.emission_energy_multiplier = 0.9 + 2.4 * wave2
+		if apply_boost and absf(pdir) > 0.1:
+			var bz_b: float = float(blk["z"])
+			var hw_b: float = float(blk["half_w"])
+			var hl_b: float = float(blk["half_l"]) + 0.10
+			for pid in _meta:
+				var m: Dictionary = _meta[pid]
+				if not bool(m["alive"]) or bool(m.get("dying", false)) or int(m.get("riding_coaster", -1)) >= 0 or not bool(m.get("grounded", true)):
+					continue
+				if absf(float(m["x"])) <= hw_b and absf(float(m["z"]) - bz_b) <= hl_b:
+					m["x"] = float(m["x"]) + pdir * CONVEYOR_DRIFT_SPEED * _delta
+
+
+func _step_boxing_springs(_delta: float, check_hits: bool) -> void:
+	if _boxing_springs.is_empty():
+		return
+	for sp in _boxing_springs:
+		var phase: float = float(sp["phase"])
+		var reach: float = float(sp["reach"])
+		var t_cyc: float = fmod(_elapsed + phase, SPRING_PUNCH_CYCLE)
+		var ext: float = 0.0
+		var telegraphing := false
+		var punching_out := false
+
+		if t_cyc < 2.00:
+			ext = 0.0
+		elif t_cyc < 2.65:
+			telegraphing = true
+			ext = 0.03 * absf(sin(_elapsed * 42.0))
+		elif t_cyc < 2.88:
+			punching_out = true
+			var p: float = (t_cyc - 2.65) / 0.23
+			ext = 1.0 - pow(1.0 - clampf(p, 0.0, 1.0), 3.0)
+		elif t_cyc < 3.12:
+			ext = 1.0
+		else:
+			var r: float = (t_cyc - 3.12) / (SPRING_PUNCH_CYCLE - 3.12)
+			ext = 1.0 - clampf(r, 0.0, 1.0)
+
+		sp["ext"] = ext
+		sp["active_punch"] = punching_out or (ext >= 0.85 and t_cyc < 3.05)
+
+		var dist_out: float = 0.42 + ext * reach
+		var glove := sp.get("glove", null) as Node3D
+		if is_instance_valid(glove):
+			glove.position.z = dist_out
+		var coils: Array = sp.get("coils", []) as Array
+		for ci in range(coils.size()):
+			var cn := coils[ci] as Node3D
+			if is_instance_valid(cn):
+				var frac: float = float(ci + 1) / float(coils.size() + 1)
+				cn.position.z = lerpf(0.10, dist_out - 0.16, frac)
+		var lmat := sp.get("lamp_mat", null) as StandardMaterial3D
+		if lmat != null:
+			if telegraphing:
+				var flash_s: float = 0.5 + 0.5 * sin(_elapsed * 32.0)
+				lmat.emission_energy_multiplier = 4.8 if flash_s > 0.35 else 0.4
+			elif punching_out or ext > 0.5:
+				lmat.emission_energy_multiplier = 3.2
+			else:
+				lmat.emission_energy_multiplier = 0.25
+
+		if check_hits and bool(sp["active_punch"]):
+			var pdir: Vector2 = sp["dir"]
+			var gx: float = float(sp["base_x"]) + pdir.x * (dist_out + 0.16)
+			var gz: float = float(sp["base_z"]) + pdir.y * (dist_out + 0.16)
+			for pid in _meta:
+				var m: Dictionary = _meta[pid]
+				if not bool(m["alive"]) or bool(m.get("dying", false)) or int(m.get("riding_coaster", -1)) >= 0:
+					continue
+				if float(m.get("spring_cd", 0.0)) > 0.0:
+					continue
+				var py: float = float(m.get("y", 0.0))
+				if py < -0.5 or py > 1.85:
+					continue
+				if Vector2(float(m["x"]) - gx, float(m["z"]) - gz).length() <= 0.92:
+					m["vx"] = pdir.x * SPRING_PUNCH_FORCE
+					m["vz"] = pdir.y * SPRING_PUNCH_FORCE
+					m["vy"] = 3.8
+					m["grounded"] = false
+					m["spring_cd"] = 0.65
+					m["stun_timer"] = 0.42
+					m["shoved_anim_t"] = 0.45
+					if bool(m.get("has_item", false)):
+						_drop_player_item(m)
+					if bool(m["is_local"]):
+						_shake_trauma = maxf(_shake_trauma, 0.38)
+						if _sfx_shove != null:
+							_sfx_shove.play()
+
+
 func _step_pendulums(_delta: float) -> void:
 	for p in _pendulums:
 		var spd: float = float(p["speed"])
@@ -2097,27 +2908,103 @@ func _advance_obstacles(delta: float) -> void:
 			_obstacles.remove_at(i)
 
 
+func _pick_next_obstacle_type() -> String:
+	var types: Array[String] = ["red_crouch", "cyan_jump"]
+	var pick: String = types[randi() % types.size()]
+	if pick == _last_obs_type and randf() < 0.72:
+		pick = "cyan_jump" if pick == "red_crouch" else "red_crouch"
+	_last_obs_type = pick
+	return pick
+
+
+func _clear_laser_warning() -> void:
+	_obs_warn_active = false
+	_obs_warn_type = ""
+	_obs_warn_time = 0.0
+	if is_instance_valid(_obs_warn_node):
+		_obs_warn_node.queue_free()
+	_obs_warn_node = null
+	_obs_warn_beam = null
+	_obs_warn_beacons.clear()
+
+
+func _start_laser_warning(pick: String, warn_dur: float) -> void:
+	_clear_laser_warning()
+	_obs_warn_active = true
+	_obs_warn_type = pick
+	_obs_warn_time = maxf(0.15, warn_dur)
+	if _fx_root == null:
+		return
+	var laser_half_w: float = _coaster_x_abs() - 0.72
+	var is_jump := (pick == "cyan_jump")
+	var beam_ys: Array = [0.22, 0.54] if is_jump else [1.24, 1.62]
+	var col := Color(0.05, 0.92, 1.0) if is_jump else Color(1.0, 0.10, 0.12)
+
+	var wroot := Node3D.new()
+	wroot.name = "LaserWarningGate"
+	wroot.position = Vector3(0.0, 0.0, OBS_SPAWN_Z)
+	_fx_root.add_child(wroot)
+
+	var beam_mat := _pbr_mat(col, 0.12, 0.0, 0, 0.1, 1.0, col, 3.0, 0.55)
+	var beam: MeshInstance3D = null
+	for by_raw in beam_ys:
+		var by: float = float(by_raw)
+		var b_cyl := _cyl(wroot, 0.036, 0.036, laser_half_w * 2.0, Vector3(0.0, by, 0.0), beam_mat, "", 12)
+		b_cyl.rotation_degrees.z = 90.0
+		if beam == null:
+			beam = b_cyl
+		else:
+			_obs_warn_beacons.append(b_cyl)
+
+	var beacon_mat := _pbr_mat(col, 0.12, 0.0, 0, 0.1, 1.0, col, 3.8, 0.95)
+	var mid_by: float = (float(beam_ys[0]) + float(beam_ys[1])) * 0.5
+	for sx in [-laser_half_w, laser_half_w]:
+		var bnode := _box(wroot, Vector3(0.34, 0.56, 0.38), Vector3(float(sx), mid_by, 0.0), beacon_mat)
+		_obs_warn_beacons.append(bnode)
+
+	_obs_warn_node = wroot
+	_obs_warn_beam = beam
+
+
+func _update_laser_warning_visuals(delta: float) -> void:
+	if not _obs_warn_active:
+		return
+	_obs_warn_time = maxf(0.0, _obs_warn_time - delta)
+	var blink_on: bool = sin(_elapsed * 26.0) > -0.15
+	if is_instance_valid(_obs_warn_beam):
+		_obs_warn_beam.visible = blink_on
+	for bn in _obs_warn_beacons:
+		if is_instance_valid(bn):
+			(bn as Node3D).visible = blink_on
+
+
 func _step_obstacles(delta: float) -> void:
 	var t := clampf(_elapsed / ROUND_TIME, 0.0, 1.0)
 	var cur_interval := lerpf(OBS_INTERVAL_START, OBS_INTERVAL_END, t)
 	var cur_speed := lerpf(OBS_SPEED_START, OBS_SPEED_END, t)
 
 	_obs_spawn_timer -= delta
+	if not _obs_warn_active and _obs_spawn_timer <= OBS_WARN_LEAD and _obs_spawn_timer > 0.0:
+		var next_pick: String = _pick_next_obstacle_type()
+		_start_laser_warning(next_pick, _obs_spawn_timer)
+		if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+			_rpc_warn_obstacle.rpc(next_pick, _obs_spawn_timer)
+
+	_update_laser_warning_visuals(delta)
+
 	if _obs_spawn_timer <= 0.0:
+		var spawn_pick: String = _obs_warn_type if _obs_warn_active and not _obs_warn_type.is_empty() else _pick_next_obstacle_type()
+		_clear_laser_warning()
 		_obs_spawn_timer = cur_interval
-		_spawn_obstacle(cur_speed)
+		_spawn_obstacle(cur_speed, spawn_pick)
 
 	_advance_obstacles(delta)
 
 
-func _spawn_obstacle(base_speed: float) -> void:
+func _spawn_obstacle(base_speed: float, forced_pick: String = "") -> void:
 	if _fx_root == null:
 		return
-	var types: Array[String] = ["red_crouch", "cyan_jump"]
-	var pick: String = types[randi() % types.size()]
-	if pick == _last_obs_type and randf() < 0.72:
-		pick = "cyan_jump" if pick == "red_crouch" else "red_crouch"
-	_last_obs_type = pick
+	var pick: String = forced_pick if not forced_pick.is_empty() else _pick_next_obstacle_type()
 	_obs_seq += 1
 	_create_obstacle_visual(_obs_seq, pick, base_speed)
 	if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
@@ -2128,41 +3015,54 @@ func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float) -> vo
 	if _fx_root == null:
 		return
 	var laser_half_w: float = _runway_half_w()
+	# 视觉光束直贯两侧悬崖峭壁岩面（碰撞判定仍严格限定在中央跑道范围内）
+	var vis_half_w: float = _coaster_x_abs() - 0.72
 	var root := Node3D.new()
 	root.position = Vector3(0.0, 0.0, OBS_SPAWN_Z)
 	_fx_root.add_child(root)
 
-	if not _mat_cache.has("laser_red"):
-		_mat_cache["laser_red"] = _pbr_mat(Color(1.0, 0.02, 0.05), 0.12, 0.0, 0, 0.1, 1.0, Color(1.0, 0.02, 0.05), 2.7)
-	if not _mat_cache.has("laser_cyan"):
-		_mat_cache["laser_cyan"] = _pbr_mat(Color(0.04, 0.88, 1.0), 0.12, 0.0, 0, 0.1, 1.0, Color(0.02, 0.82, 1.0), 2.8)
-	if not _mat_cache.has("laser_cyan_floor"):
-		_mat_cache["laser_cyan_floor"] = _pbr_mat(Color(0.04, 0.88, 1.0), 0.2, 0.0, 0, 0.1, 1.0, Color(0.02, 0.82, 1.0), 1.6, 0.42)
-	if not _mat_cache.has("laser_emitter"):
-		_mat_cache["laser_emitter"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.17, 0.16), 0.45, 0.85, Vector3(0.4, 0.4, 0.4))
+	if not _mat_cache.has("laser_red_core"):
+		_mat_cache["laser_red_core"] = _pbr_mat(Color(1.0, 0.92, 0.92), 0.05, 0.0, 0, 0.1, 1.0, Color(1.0, 0.82, 0.82), 5.5)
+		var r_halo := _pbr_mat(Color(1.0, 0.08, 0.10), 0.08, 0.0, 0, 0.1, 1.0, Color(1.0, 0.06, 0.08), 3.8, 0.36)
+		r_halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_mat_cache["laser_red_halo"] = r_halo
+		_mat_cache["laser_cyan_core"] = _pbr_mat(Color(0.90, 1.0, 1.0), 0.05, 0.0, 0, 0.1, 1.0, Color(0.82, 1.0, 1.0), 5.5)
+		var c_halo := _pbr_mat(Color(0.06, 0.95, 1.0), 0.08, 0.0, 0, 0.1, 1.0, Color(0.04, 0.90, 1.0), 3.8, 0.36)
+		c_halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+		_mat_cache["laser_cyan_halo"] = c_halo
+		_mat_cache["laser_emitter"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.16, 0.16, 0.17), 0.42, 0.88, Vector3(0.4, 0.4, 0.4))
 
 	var emit_mat: Material = _mat_cache["laser_emitter"]
-	var min_y: float = 1.12
-	var max_y: float = 1.88
-	var beam_y: float = 1.52
-	var beam_mat: Material = _mat_cache["laser_red"]
+	var is_cyan := (pick == "cyan_jump")
+	var min_y: float = 0.0 if is_cyan else 1.12
+	var max_y: float = 0.66 if is_cyan else 1.88
+	# 清晰双线区分：跳跃激光 = 底部双蓝线（0.22m & 0.54m），下蹲激光 = 头部高度双红线（1.24m & 1.62m）
+	var beam_ys: Array = [0.22, 0.54] if is_cyan else [1.24, 1.62]
+	var mid_by: float = (float(beam_ys[0]) + float(beam_ys[1])) * 0.5
+	var core_mat: Material = _mat_cache["laser_cyan_core"] if is_cyan else _mat_cache["laser_red_core"]
+	var halo_mat: Material = _mat_cache["laser_cyan_halo"] if is_cyan else _mat_cache["laser_red_halo"]
+	var glow_col: Color = Color(0.06, 0.92, 1.0) if is_cyan else Color(1.0, 0.10, 0.12)
 
-	if pick == "cyan_jump":
-		min_y = 0.0
-		max_y = 0.68
-		beam_y = 0.34
-		beam_mat = _mat_cache["laser_cyan"]
-		_box(root, Vector3(laser_half_w * 2.0, 0.02, 0.24), Vector3(0.0, 0.025, 0.0), _mat_cache["laser_cyan_floor"])
-	else:
-		min_y = 1.12
-		max_y = 1.88
-		beam_y = 1.52
-		beam_mat = _mat_cache["laser_red"]
+	for by_raw in beam_ys:
+		var by: float = float(by_raw)
+		var core_beam := _cyl(root, 0.032, 0.032, vis_half_w * 2.0, Vector3(0.0, by, 0.0), core_mat, "", 12)
+		core_beam.rotation_degrees.z = 90.0
+		var halo_beam := _cyl(root, 0.115, 0.115, vis_half_w * 2.0, Vector3(0.0, by, 0.0), halo_mat, "", 14)
+		halo_beam.rotation_degrees.z = 90.0
+		for sx in [-vis_half_w, vis_half_w]:
+			var port := _cyl(root, 0.18, 0.22, 0.22, Vector3(float(sx), by, 0.0), emit_mat, "", 12)
+			port.rotation_degrees.z = 90.0
+			var flare := _cyl(root, 0.20, 0.20, 0.07, Vector3(float(sx) - signf(float(sx)) * 0.09, by, 0.0), halo_mat, "", 12)
+			flare.rotation_degrees.z = 90.0
 
-	var beam := _cyl(root, 0.072, 0.072, laser_half_w * 2.0, Vector3(0.0, beam_y, 0.0), beam_mat, "", 12)
-	beam.rotation_degrees.z = 90.0
-	for sx in [-laser_half_w, laser_half_w]:
-		_box(root, Vector3(0.24, 0.28, 0.28), Vector3(float(sx), beam_y, 0.0), emit_mat)
+	# 随激光推进的红/青动态光源，实时照亮跑道铁板与两侧峡谷墙体
+	var llight := OmniLight3D.new()
+	llight.position = Vector3(0.0, mid_by + 0.12, 0.0)
+	llight.light_color = glow_col
+	llight.light_energy = 3.8
+	llight.omni_range = 9.0
+	llight.shadow_enabled = false
+	root.add_child(llight)
 
 	_obstacles.append({
 		"id": obs_id,
@@ -2189,7 +3089,8 @@ func _trigger_laser_death(pid: int, m: Dictionary) -> void:
 	m["vy"] = 0.0
 	m["crouching"] = false
 	m["dir"] = Vector2.ZERO
-	m["has_item"] = false
+	if bool(m.get("has_item", false)):
+		_drop_player_item(m)
 
 	if _on_bridge_or_ground(m):
 		_spawn_blood_stain(px, pz)
@@ -2236,6 +3137,8 @@ func _check_obstacle_hits() -> void:
 							m["grounded"] = false
 							m["pendulum_cd"] = 0.55
 							m["shoved_anim_t"] = 0.45
+							if bool(m.get("has_item", false)):
+								_drop_player_item(m)
 							if bool(m["is_local"]):
 								_shake_trauma = maxf(_shake_trauma, 0.40)
 								_show_banner("被大摆锤侧面撞飞，小心跌落悬崖！", Color("#ff8844"), 1.8)
@@ -2247,8 +3150,8 @@ func _check_obstacle_hits() -> void:
 							pz = float(m["z"])
 						break
 
-		# 2. 红/蓝单线激光
-		if float(m["invuln"]) > 0.0 or bool(m.get("has_item", false)):
+		# 2. 红/蓝单线激光（取消持装无敌，持装被扫中将原地掉落装备）
+		if float(m["invuln"]) > 0.0:
 			continue
 		for obs in _obstacles:
 			var oz: float = float(obs["z"])
@@ -2266,7 +3169,7 @@ func _check_obstacle_hits() -> void:
 # 玩家移动、悬崖坠落、拿头盔、坐过山车与正前方推搡抢夺
 # ---------------------------------------------------------------------------
 func _step_players(delta: float) -> void:
-	var outer_x_bound: float = _coaster_x_abs() + 6.5
+	var outer_x_bound: float = _coaster_x_abs() - 0.85
 
 	for pid in _meta:
 		var m: Dictionary = _meta[pid]
@@ -2280,6 +3183,9 @@ func _step_players(delta: float) -> void:
 		m["shove_anim_t"] = maxf(0.0, float(m.get("shove_anim_t", 0.0)) - delta)
 		m["shoved_anim_t"] = maxf(0.0, float(m.get("shoved_anim_t", 0.0)) - delta)
 		m["stun_timer"] = maxf(0.0, float(m.get("stun_timer", 0.0)) - delta)
+		m["boost_timer"] = maxf(0.0, float(m.get("boost_timer", 0.0)) - delta)
+		m["spring_cd"] = maxf(0.0, float(m.get("spring_cd", 0.0)) - delta)
+		m["coyote_timer"] = maxf(0.0, float(m.get("coyote_timer", 0.0)) - delta)
 
 		if bool(m.get("dying", false)):
 			m["death_timer"] = float(m.get("death_timer", 0.0)) - delta
@@ -2340,25 +3246,46 @@ func _step_players(delta: float) -> void:
 		if want_gadget and not str(m.get("gadget", "")).is_empty():
 			_use_gadget(pid, m)
 
-		if want_jump and bool(m["grounded"]):
+		var is_crouching_pre: bool = want_crouch and bool(m["grounded"])
+		var carrying := bool(m.get("has_item", false))
+		var cur_spd: float = (CARRY_CROUCH_SPEED if carrying else CROUCH_RUN_SPEED) if is_crouching_pre else (CARRY_RUN_SPEED if carrying else BASE_RUN_SPEED)
+		if float(m.get("boost_timer", 0.0)) > 0.0:
+			cur_spd *= BOOST_SPEED_MULT
+
+		var can_jump: bool = bool(m["grounded"]) or float(m.get("coyote_timer", 0.0)) > 0.0
+		var just_jumped := false
+		if want_jump and can_jump:
 			m["vy"] = JUMP_VELOCITY
 			m["grounded"] = false
+			m["coyote_timer"] = 0.0
 			m["crouching"] = false
+			# 起跳瞬间锁定水平惯性速度，空中无法反向拉回控制
+			var jump_spd: float = (CARRY_RUN_SPEED if carrying else BASE_RUN_SPEED) * (BOOST_SPEED_MULT if float(m.get("boost_timer", 0.0)) > 0.0 else 1.0)
+			m["air_move_vel"] = move_world * jump_spd
+			just_jumped = true
 		else:
 			m["crouching"] = want_crouch and bool(m["grounded"])
 
-		m["dir"] = move_world
-		if move_world.length_squared() > 0.01:
-			var fdir: Vector2 = move_world.normalized()
-			m["facing_dir"] = fdir
-			m["yaw"] = atan2(fdir.x, fdir.y)
+		var eff_move_vel: Vector2
+		if bool(m["grounded"]):
+			eff_move_vel = move_world * cur_spd
+			m["air_move_vel"] = eff_move_vel
+			m["dir"] = move_world
+			if move_world.length_squared() > 0.01:
+				var fdir: Vector2 = move_world.normalized()
+				m["facing_dir"] = fdir
+				m["yaw"] = atan2(fdir.x, fdir.y)
+		else:
+			# 空中保持起跳/离地时的水平惯性，禁止空中变向或倒回
+			eff_move_vel = m.get("air_move_vel", Vector2.ZERO) as Vector2
+			if just_jumped and move_world.length_squared() > 0.01:
+				var jfdir: Vector2 = move_world.normalized()
+				m["facing_dir"] = jfdir
+				m["yaw"] = atan2(jfdir.x, jfdir.y)
+			m["dir"] = eff_move_vel.normalized() if eff_move_vel.length_squared() > 0.05 else Vector2.ZERO
 
-		var is_crouching := bool(m["crouching"])
-		var carrying := bool(m.get("has_item", false))
-		var cur_spd: float = (CARRY_CROUCH_SPEED if carrying else CROUCH_RUN_SPEED) if is_crouching else (CARRY_RUN_SPEED if carrying else BASE_RUN_SPEED)
-
-		var dx: float = move_world.x * cur_spd * delta
-		var dz: float = move_world.y * cur_spd * delta
+		var dx: float = eff_move_vel.x * delta
+		var dz: float = eff_move_vel.y * delta
 
 		if float(m["oil_slide"]) > 0.0:
 			var odir: Vector2 = m.get("oil_dir", Vector2(0.0, 1.0))
@@ -2371,20 +3298,40 @@ func _step_players(delta: float) -> void:
 		m["vx"] = lerpf(float(m["vx"]), 0.0, delta * 5.2)
 		m["vz"] = lerpf(float(m["vz"]), 0.0, delta * 5.2)
 
-		# 不再在主跑道边强行阻挡 X，允许被大摆锤侧面撞飞或走偏时掉下悬崖！
-		m["x"] = clampf(float(m["x"]) + dx, -outer_x_bound, outer_x_bound)
-		m["z"] = clampf(float(m["z"]) + dz, 0.5, TRACK_DEPTH - 0.6)
+		var prev_x: float = float(m["x"])
+		var prev_z: float = float(m["z"])
+		var prev_y: float = float(m["y"])
+		var was_grounded: bool = bool(m["grounded"])
+
+		var cand_x: float = clampf(prev_x + dx, -outer_x_bound, outer_x_bound)
+		var cand_z: float = clampf(prev_z + dz, 0.5, TRACK_DEPTH - 0.6)
+
+		# 正常平台物理：若已跌落到台面以下（y < -0.18），不能横向穿墙走回岩壁/地板内部；但在台面高度附近仍可正常跳跃救回！
+		if prev_y < -0.18:
+			m["x"] = cand_x
+			m["z"] = cand_z
+			if _on_bridge_or_ground(m):
+				m["x"] = prev_x
+				m["z"] = prev_z
+		else:
+			m["x"] = cand_x
+			m["z"] = cand_z
 
 		m["vy"] = float(m["vy"]) + GRAVITY * delta
-		m["y"] = float(m["y"]) + float(m["vy"]) * delta
-		if _on_bridge_or_ground(m):
+		m["y"] = prev_y + float(m["vy"]) * delta
+		var on_ground: bool = _on_bridge_or_ground(m)
+		if on_ground and prev_y >= -0.15 and float(m["vy"]) <= 0.0:
 			if float(m["y"]) <= 0.0:
 				m["y"] = 0.0
 				m["vy"] = 0.0
 				m["grounded"] = true
+				m["coyote_timer"] = COYOTE_TIME
 		else:
-			if float(m["y"]) < 0.0:
-				m["grounded"] = false
+			if was_grounded and not on_ground and float(m["vy"]) <= 0.0:
+				m["coyote_timer"] = COYOTE_TIME
+			m["grounded"] = false
+			if float(m["y"]) < -0.65 and bool(m.get("has_item", false)):
+				_drop_player_item(m)
 			if float(m["y"]) <= -3.6:
 				_respawn_at_start(pid, "跌落悬崖，已返回起点！")
 				continue
@@ -2406,7 +3353,7 @@ func _check_item_pickup(_pid: int, m: Dictionary) -> void:
 		m["has_item"] = true
 		m["steal_grace"] = STEAL_GRACE_TIME
 		_pedestal_available = false
-		_pedestal_cd = 0.75
+		_pedestal_cd = PEDESTAL_RESPAWN_TIME
 		if bool(m["is_local"]):
 			if _free_coaster_count() > 0:
 				_show_banner("拿到三角障碍头盔！快坐上左右两侧悬崖过山车！", Color("#ffcf70"), 2.6)
@@ -2415,6 +3362,8 @@ func _check_item_pickup(_pid: int, m: Dictionary) -> void:
 
 
 func _check_coaster_boarding(pid: int, m: Dictionary) -> void:
+	if not bool(m.get("alive", true)) or bool(m.get("dying", false)):
+		return
 	if not bool(m.get("has_item", false)) or int(m.get("riding_coaster", -1)) >= 0:
 		return
 	var px: float = float(m["x"])
@@ -2431,7 +3380,8 @@ func _check_coaster_boarding(pid: int, m: Dictionary) -> void:
 			c["rider_pid"] = pid
 			m["riding_coaster"] = i
 			m["coaster_ammo"] = 1
-			m["bot_fire_delay"] = randf_range(1.0, 2.6)
+			m["cannon_cd"] = 0.0
+			m["bot_fire_delay"] = randf_range(0.8, 1.8)
 			m["x"] = float(c["x"])
 			m["z"] = float(c["z"])
 			m["y"] = 0.38
@@ -2449,12 +3399,22 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 	var z: float = float(m["z"])
 	var rw_half: float = _runway_half_w()
 	var has_item: bool = bool(m.get("has_item", false))
+	var skill: float = float(m.get("bot_skill", 0.72))
+	var jitter: float = float(m.get("bot_react_jitter", 0.0))
+	m["bot_jump_cd"] = maxf(0.0, float(m.get("bot_jump_cd", 0.0)) - delta)
+	m["bot_lane_timer"] = float(m.get("bot_lane_timer", 2.0)) - delta
+	if float(m["bot_lane_timer"]) <= 0.0:
+		m["bot_lane_timer"] = randf_range(1.6, 3.8)
+		m["bot_lane_x"] = randf_range(-rw_half + 0.95, rw_half - 0.95)
+		m["bot_react_jitter"] = randf_range(-0.22, 0.28)
+
 	var dir := Vector2(0.0, 1.0)
 	var want_jump := false
 	var want_crouch := false
 	var want_shove := false
 
 	if has_item:
+		# 拿到装备后：优先冲向最近空闲悬崖过山车；若过山车忙碌则在安全区绕圈风筝追兵
 		var target_c: Dictionary = {}
 		var best_cd := 999.0
 		for c in _side_coasters:
@@ -2467,18 +3427,71 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 			var to_c := Vector2(float(target_c["x"]) - x, float(target_c["z"]) - z)
 			dir = to_c.normalized() if to_c.length() > 0.1 else Vector2.ZERO
 		else:
-			var wait_p := Vector2(sin(_elapsed * 1.4 + float(pid)) * 2.2, COASTER_BOARD_Z - 0.5)
+			# 躲开最近的无装备追兵，同时保持在远端站台安全范围内
+			var evade := Vector2.ZERO
+			for opid in _meta:
+				if opid == pid:
+					continue
+				var om: Dictionary = _meta[opid]
+				if not bool(om["alive"]) or bool(om.get("dying", false)) or int(om.get("riding_coaster", -1)) >= 0:
+					continue
+				var away := Vector2(x - float(om["x"]), z - float(om["z"]))
+				var dist_o := away.length()
+				if dist_o > 0.05 and dist_o < 3.6:
+					evade += away.normalized() * (3.6 - dist_o)
+			var wait_p := Vector2(sin(_elapsed * 1.35 + float(pid) * 1.3) * (rw_half * 0.65), COASTER_BOARD_Z - 0.6)
 			var to_w := wait_p - Vector2(x, z)
-			dir = to_w.normalized() if to_w.length() > 0.4 else Vector2.ZERO
+			var comb := (to_w.normalized() if to_w.length() > 0.35 else Vector2.ZERO) + evade * 0.65
+			dir = comb.normalized() if comb.length() > 0.1 else Vector2.ZERO
 	else:
-		if z >= 22.0 and z <= ZONE_C_END + 1.0:
-			var bx: float = clampf(float(m.get("bot_target_bx", 0.0)), -rw_half + 0.9, rw_half - 0.9)
-			if absf(x - bx) > 0.35:
-				dir.x = clampf((bx - x) * 1.9, -1.0, 1.0)
-		elif z >= 38.5:
+		# 优先抢捡附近掉落在地上的装备
+		var grabbed_drop := false
+		var best_drop_d := 9.0
+		var best_drop_pos := Vector2.ZERO
+		for d_item in _dropped_items:
+			if float(d_item.get("age", 0.0)) < DROPPED_ITEM_PROTECT * 0.5:
+				continue
+			var dp_i := Vector2(float(d_item["x"]) - x, float(d_item["z"]) - z)
+			var dd := dp_i.length()
+			if dd < best_drop_d:
+				best_drop_d = dd
+				best_drop_pos = dp_i
+				grabbed_drop = true
+		if grabbed_drop:
+			dir = best_drop_pos.normalized() if best_drop_pos.length() > 0.12 else Vector2.ZERO
+		# 前进段：优先贴近前方亮起的加速钢板，否则沿各自偏好车道推进
+		var lane_x: float = float(m.get("bot_lane_x", 0.0))
+		if not grabbed_drop and z < 38.5:
+			var target_x: float = lane_x
+			for pad in _boost_pads:
+				if not bool(pad.get("active", false)):
+					continue
+				var pdz_b: float = float(pad["z"]) - z
+				if pdz_b > -0.5 and pdz_b < 5.5 and skill > 0.55:
+					target_x = float(pad["x"])
+					break
+			if absf(x - target_x) > 0.35:
+				dir.x = clampf((target_x - x) * 0.95, -0.85, 0.85)
+			if z >= 25.0 and z <= ZONE_C_END + 0.5:
+				# 在 3 条横向传送带上：主动反向微调抵消侧推，并在条带缝隙边缘起跳
+				for blk in _bridge_blocks:
+					if absf(z - float(blk["z"])) <= float(blk["half_l"]) + 0.15:
+						var pdir_b: float = float(blk.get("push_dir", 0.0))
+						dir.x = clampf(dir.x - pdir_b * (0.68 + skill * 0.26), -1.0, 1.0)
+						break
+				if bool(m["grounded"]) and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
+					var jump_edges := [25.70, 29.22, 33.18, 37.12]
+					for edge_z in jump_edges:
+						var dist_e: float = float(edge_z) - z
+						if dist_e >= -0.22 and dist_e <= 0.45 + jitter * 0.4:
+							want_jump = true
+							m["bot_jump_cd"] = 0.52
+							break
+		else:
+			# 抵达远端祭坛区：有装备冲祭坛，无装备则追击持盔者并贴身正前方推搡抢夺
 			if _pedestal_available:
 				var to_ped := Vector2(-x, ITEM_PEDESTAL_Z - z)
-				dir = to_ped.normalized() if to_ped.length() > 0.2 else Vector2.ZERO
+				dir = to_ped.normalized() if to_ped.length() > 0.18 else Vector2.ZERO
 			else:
 				var best_carrier: Dictionary = {}
 				var best_d := 14.0
@@ -2493,63 +3506,82 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 							best_carrier = om
 				if not best_carrier.is_empty():
 					var to_t := Vector2(float(best_carrier["x"]) - x, float(best_carrier["z"]) - z)
-					dir = to_t.normalized() if to_t.length() > 0.2 else Vector2.ZERO
-					if best_d <= SHOVE_RANGE - 0.15 and float(m["shove_cd"]) <= 0.0:
+					dir = to_t.normalized() if to_t.length() > 0.15 else Vector2.ZERO
+					var f_dir: Vector2 = (m.get("facing_dir", Vector2(0.0, 1.0)) as Vector2).normalized()
+					if best_d <= SHOVE_RANGE - 0.08 and float(m["shove_cd"]) <= 0.0 and dir.dot(f_dir) >= 0.72:
 						want_shove = true
 				else:
-					var idle_p := Vector2(sin(float(pid) * 1.7) * 1.8, ITEM_PEDESTAL_Z - 1.5)
+					var idle_p := Vector2(sin(_elapsed * 0.9 + float(pid) * 1.7) * 1.9, ITEM_PEDESTAL_Z - 1.4)
 					var to_i := idle_p - Vector2(x, z)
-					dir = to_i.normalized() if to_i.length() > 0.5 else Vector2.ZERO
+					dir = to_i.normalized() if to_i.length() > 0.45 else Vector2.ZERO
 
-		# 保持远离悬崖边缘
-		if z > 6.0 and z < ZONE_B_END:
-			if x > rw_half - 0.85:
-				dir.x = -0.8
-			elif x < -rw_half + 0.85:
-				dir.x = 0.8
+		# 保持远离悬崖边缘（模拟真人不敢贴崖边走）
+		if z > 6.0 and z < ZONE_C_END + 1.0:
+			if x > rw_half - 0.90:
+				dir.x = minf(dir.x, -0.75)
+			elif x < -rw_half + 0.90:
+				dir.x = maxf(dir.x, 0.75)
 
-		for obs in _obstacles:
-			var dz: float = float(obs["z"]) - z
-			if dz >= -0.40 and dz <= 3.6 and bool(m["grounded"]):
-				if str(obs.get("type", "")) == "cyan_jump":
+	# 躲避红(蹲)/蓝(跳)激光（带拟人化反应提前量与少量失误率）
+	for obs in _obstacles:
+		var dz: float = float(obs["z"]) - z
+		var is_cyan := (str(obs.get("type", "")) == "cyan_jump")
+		if is_cyan:
+			var jump_win_max: float = 2.15 + jitter
+			if dz >= 0.25 and dz <= jump_win_max and bool(m["grounded"]) and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
+				if randf() < clampf(skill + 0.14, 0.55, 0.96):
 					want_jump = true
-				else:
-					want_crouch = true
+					m["bot_jump_cd"] = 0.45
+				break
+		else:
+			var crouch_win_max: float = 2.75 + jitter
+			if dz >= -0.45 and dz <= crouch_win_max and bool(m["grounded"]):
+				want_crouch = true
 				break
 
-	# 躲避大摆锤侧面撞击
+	# 靠近尽头时根据闪烁预警提前准备蹲/跳
+	if _obs_warn_active and _obs_warn_time <= 0.35 and z >= OBS_SPAWN_Z - 3.0 and z <= OBS_SPAWN_Z + 0.6 and bool(m["grounded"]):
+		if _obs_warn_type == "cyan_jump" and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
+			want_jump = true
+			m["bot_jump_cd"] = 0.45
+		elif _obs_warn_type == "red_crouch":
+			want_crouch = true
+
+	# 躲避大摆锤侧面撞击：预判摆锤扫过位置，必要时短暂停步或侧移绕开
 	for p in _pendulums:
 		var pdz: float = float(p["z"]) - z
-		if pdz > -0.5 and pdz < 4.2:
-			var pred_ang: float = sin((_elapsed + 0.25) * float(p["speed"]) + float(p["phase"])) * float(p["max_angle"])
+		if pdz > -0.6 and pdz < 4.4:
+			var lookahead: float = 0.22 + (1.0 - skill) * 0.12
+			var pred_ang: float = sin((_elapsed + lookahead) * float(p["speed"]) + float(p["phase"])) * float(p["max_angle"])
 			var pred_hx: float = sin(pred_ang) * float(p["arm_len"])
 			var pred_hy: float = PENDULUM_PIVOT_Y - cos(pred_ang) * float(p["arm_len"])
-			if pred_hy < 2.25 and absf(x - pred_hx) < float(p["half_w"]) + 1.0:
-				var evade_side := 1.0 if (x >= pred_hx and pred_hx < rw_half - 1.2) or (pred_hx <= -rw_half + 1.2) else -1.0
-				dir.x = clampf(evade_side * 0.9, -1.0, 1.0)
+			if pred_hy < 2.35 and absf(x - pred_hx) < float(p["half_w"]) + 1.05:
+				var evade_side := 1.0 if (x >= pred_hx and pred_hx < rw_half - 1.3) or (pred_hx <= -rw_half + 1.3) else -1.0
+				dir.x = clampf(evade_side * 0.95, -1.0, 1.0)
+				if pdz > 0.6 and pdz < 2.2:
+					dir.y *= 0.25
 				break
 
-	m["bot_gadget_timer"] = float(m["bot_gadget_timer"]) - delta
-	var want_gadget := false
-	if float(m["bot_gadget_timer"]) <= 0.0 and z > 10.0 and not str(m.get("gadget", "")).is_empty():
-		want_gadget = true
-
+	# 近身贴脸正前方推搡抢盔或骚扰对手
 	if not want_shove and float(m["shove_cd"]) <= 0.0:
+		var f_dir2: Vector2 = (m.get("facing_dir", Vector2(0.0, 1.0)) as Vector2).normalized()
 		for opid in _meta:
 			if opid == pid:
 				continue
 			var om: Dictionary = _meta[opid]
 			if not bool(om["alive"]) or bool(om.get("dying", false)) or int(om.get("riding_coaster", -1)) >= 0 or float(om.get("invuln", 0.0)) > 0.0:
 				continue
-			var dist := Vector2(float(om["x"]) - x, float(om["z"]) - z).length()
-			if bool(om.get("has_item", false)) and dist <= SHOVE_RANGE - 0.1 and randf() < 0.55:
-				want_shove = true
-				break
-			elif dist <= 1.75 and randf() < 0.03:
-				want_shove = true
-				break
+			var dp := Vector2(float(om["x"]) - x, float(om["z"]) - z)
+			var dist := dp.length()
+			if dist > 0.05 and dist <= SHOVE_RANGE - 0.08 and (dp / dist).dot(f_dir2) >= 0.78:
+				if bool(om.get("has_item", false)) and randf() < 0.65:
+					want_shove = true
+					break
+				elif randf() < 0.04:
+					want_shove = true
+					break
 
-	return {"dir": dir.limit_length(1.0), "jump": want_jump, "crouch": want_crouch, "shove": want_shove, "gadget": want_gadget}
+	return {"dir": dir.limit_length(1.0), "jump": want_jump, "crouch": want_crouch, "shove": want_shove, "gadget": false}
 
 
 func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
@@ -2571,8 +3603,12 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 	m["vz"] = 0.0
 	m["vy"] = 0.0
 	m["grounded"] = true
+	m["coyote_timer"] = 0.0
+	m["air_move_vel"] = Vector2.ZERO
+	m["spring_cd"] = 0.0
 	m["crouching"] = false
 	m["oil_slide"] = 0.0
+	m["boost_timer"] = 0.0
 	m["pendulum_cd"] = 0.0
 	m["facing_dir"] = Vector2(0.0, 1.0)
 	m["yaw"] = 0.0
@@ -2607,10 +3643,6 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		aim_dir = Vector2(sin(fyaw), cos(fyaw))
 	aim_dir = aim_dir.normalized()
 
-	# 推人瞬间轻微向前发力
-	m["vx"] = float(m["vx"]) + aim_dir.x * 2.8
-	m["vz"] = float(m["vz"]) + aim_dir.y * 2.8
-
 	var hit_any := false
 	var stolen_msg := ""
 
@@ -2620,13 +3652,17 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		var om: Dictionary = _meta[opid]
 		if not bool(om["alive"]) or bool(om.get("dying", false)) or int(om.get("riding_coaster", -1)) >= 0 or float(om.get("invuln", 0.0)) > 0.0:
 			continue
+		var sy: float = float(m.get("y", 0.0))
+		var oy: float = float(om.get("y", 0.0))
+		if absf(oy - sy) > SHOVE_MAX_DY:
+			continue
 		var delta_p := Vector2(float(om["x"]) - sx, float(om["z"]) - sz)
 		var dist := delta_p.length()
 		if dist <= SHOVE_RANGE and dist > 0.05:
 			var to_target: Vector2 = delta_p / dist
-			# 严格正前方判定（dot >= 0.78 约 ±38° 且横向偏差 <= 0.95m），必须正对着才能推到
+			# 严格近身正前方判定（距离 <= 1.25m、dot >= 0.82 约 ±35°、横向偏差 <= 0.55m）
 			var lat_off: float = absf(aim_dir.x * delta_p.y - aim_dir.y * delta_p.x)
-			if to_target.dot(aim_dir) < 0.78 or lat_off > 0.95:
+			if to_target.dot(aim_dir) < SHOVE_MIN_DOT or lat_off > SHOVE_LAT_MAX:
 				continue
 			var push: Vector2 = aim_dir
 			om["vx"] = push.x * SHOVE_FORCE
@@ -2787,20 +3823,13 @@ func _on_bridge_or_ground(m: Dictionary) -> bool:
 	if z <= 6.2 or z >= ZONE_C_END:
 		return absf(x) <= deck_half
 
-	# 中段临崖栈道：超出左右边缘即坠落悬崖！
+	# 中段临崖栈道：对齐实际跑道边缘，走出边缘进入正常下坠（土狼时间内可跳回）
 	if z < ZONE_B_END:
 		return absf(x) <= rw_half
 
-	# 熔岩断桥段
-	var xs := _bridge_xs()
-	var bw_half: float = minf(float(_layout["main_bridge_width"]), rw_half * 0.78) * 0.5
-	for bx in xs["main"]:
-		var fbx: float = clampf(float(bx), -rw_half + 1.0, rw_half - 1.0)
-		if absf(x - fbx) <= bw_half:
-			return true
-	for sx in xs["short"]:
-		var fsx: float = clampf(float(sx), -rw_half + 0.6, rw_half - 0.6)
-		if absf(x - fsx) <= float(_layout["shortcut_width"]) * 0.5:
+	# 尽头前 3 条横向传送带段：对齐实际带面边缘，踏入前后缝隙或滑出左右边即自然下坠
+	for blk in _bridge_blocks:
+		if absf(x) <= float(blk["half_w"]) and absf(z - float(blk["z"])) <= float(blk["half_l"]) + 0.06:
 			return true
 	return false
 
@@ -2827,14 +3856,14 @@ func _update_tp_camera(delta: float) -> void:
 
 	var rc: int = int(local_m.get("riding_coaster", -1))
 	if rc >= 0 and rc < _side_coasters.size():
-		# 乘坐过山车时：相机位于炮台后上方，视野正对跑道中央且能清晰看到车内黑铁火炮与待发黑铁炮弹
+		# 乘坐过山车时：第一人称炮手视角（隐藏本地角色背影），相机位于黑铁火炮正上方便于无遮挡瞄准
 		var c: Dictionary = _side_coasters[rc]
 		var aim: Vector3 = _local_turret_aim_dir(rc)
-		var cam_pos := Vector3(float(c["x"]) - float(c["facing_inward"]) * 0.35, 1.68, float(c["z"]))
+		var cam_pos := Vector3(float(c["x"]) + float(c["facing_inward"]) * 0.12, 1.56, float(c["z"]))
 		_cam.position = _cam.position.lerp(cam_pos, clampf(delta * 14.0, 0.0, 1.0)) + shake
 		_cam.look_at(_cam.position + aim * 12.0, Vector3.UP)
 
-		# 同步旋转过山车上的 3D 炮管朝向准心，并控制待发黑色炮弹显隐
+		# 同步旋转过山车上的 3D 炮管朝向准心，并控制待发黑色炮弹显隐（冷却完毕重新装填显示）
 		var cannon := c.get("cannon", null) as Node3D
 		if is_instance_valid(cannon):
 			var base_yaw: float = PI * 0.5 if rc == 0 else -PI * 0.5
@@ -2842,7 +3871,7 @@ func _update_tp_camera(delta: float) -> void:
 			cannon.rotation.x = -_turret_pitch
 		var loaded_ball := c.get("loaded_ball", null) as Node3D
 		if is_instance_valid(loaded_ball):
-			loaded_ball.visible = (int(local_m.get("coaster_ammo", 0)) > 0)
+			loaded_ball.visible = (float(local_m.get("cannon_cd", 0.0)) <= 0.0)
 		return
 
 	# 步行状态：完全固定默认第三人称视角（鼠标不能切换视角）
@@ -2874,9 +3903,13 @@ func _update_visual(pid: int, delta: float) -> void:
 	var is_crouching := bool(m.get("crouching", false))
 	var is_invuln := float(m["invuln"]) > 0.0
 	var has_item := bool(m.get("has_item", false))
+	var is_local := bool(m.get("is_local", false))
 	var visual := m["visual"] as Node3D
 	if visual != null:
-		visual.visible = (int(floor(_elapsed * 16.0)) % 2) == 0 if (is_invuln and not is_dying) else true
+		if is_riding and is_local:
+			visual.visible = false
+		else:
+			visual.visible = (int(floor(_elapsed * 16.0)) % 2) == 0 if (is_invuln and not is_dying) else true
 
 		if is_dying:
 			visual.scale.y = lerpf(visual.scale.y, 1.0, clampf(delta * 12.0, 0.0, 1.0))
@@ -2943,16 +3976,44 @@ func _update_visual(pid: int, delta: float) -> void:
 					smod.visual_ref = visual
 					sk_p.add_child(smod)
 				smod.shove_weight = sin(clampf(shove_t / 0.36, 0.0, 1.0) * PI) if (shove_t > 0.0 and not is_dying and not is_riding) else 0.0
+				smod.cannon_hold_weight = 1.0 if (is_riding and not is_dying) else 0.0
+				smod.carry_weight = 1.0 if (has_item and not is_dying and not is_riding and shove_t <= 0.0) else 0.0
 
 	var carry_node := m.get("carry_node", null) as Node3D
 	if carry_node != null:
 		carry_node.visible = has_item and not is_dying
 		if carry_node.visible:
-			carry_node.position.y = (1.16 if is_crouching else (1.55 if is_riding else 1.88)) + sin(_elapsed * 5.0 + float(pid)) * 0.05
-			carry_node.rotation.y += delta * 2.4
+			carry_node.scale = Vector3(0.76, 0.76, 0.76)
+			if is_riding:
+				# 进入过山车后：装备稳稳放在过山车左侧（以乘车人面朝跑道视角为准），双手扶住炮弹/炮台
+				var rc_idx: int = int(m.get("riding_coaster", 0))
+				var f_in: float = 1.0 if rc_idx == 0 else -1.0
+				var left_z: float = -f_in
+				var look_yaw: float = PI * 0.5 if rc_idx == 0 else -PI * 0.5
+				carry_node.position = Vector3(f_in * 0.10, 0.10, left_z * 0.46)
+				carry_node.rotation = Vector3(0.0, look_yaw, 0.0)
+			else:
+				# 步行携带：精确吸附在角色左右手掌骨骼中点，双臂紧握装备
+				var f_yaw: float = visual.rotation.y if visual != null else float(m.get("yaw", 0.0))
+				carry_node.scale = Vector3(0.64, 0.64, 0.64)
+				var placed_by_bone := false
+				if visual != null:
+					var rig_c := visual.get_node_or_null("OfficialCharacterRig") as Node3D
+					if rig_c != null:
+						var sk_c := rig_c.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
+						if sk_c != null:
+							var smod_c := sk_c.get_node_or_null("ShoveArmModifier") as _ShoveArmModifier
+							if smod_c != null and smod_c.has_hand_mid:
+								carry_node.global_position = smod_c.hand_mid_world + Vector3(0.0, -0.14, 0.0)
+								placed_by_bone = true
+				if not placed_by_bone:
+					var bob: float = sin(_elapsed * 8.0 + float(pid)) * 0.02 if (m.get("dir", Vector2.ZERO) as Vector2).length_squared() > 0.02 else 0.0
+					carry_node.position = Vector3(sin(f_yaw) * 0.30, (0.58 if is_crouching else 0.90) + bob, cos(f_yaw) * 0.30)
+				carry_node.rotation = Vector3(deg_to_rad(8.0), f_yaw, 0.0)
 
 	var tag := m["tag"] as Label3D
 	if tag != null:
+		tag.visible = bool(m.get("alive", true)) and not (is_riding and is_local)
 		tag.position.y = 0.85 if is_dying else (1.35 if is_crouching else 2.15)
 
 	var warn_lbl := m["warn_lbl"] as Label3D
@@ -2979,8 +4040,8 @@ func _spawn_tracer(from_p: Vector3, to_p: Vector3, col: Color) -> void:
 
 func _step_fx(delta: float) -> void:
 	if is_instance_valid(_pedestal_core):
-		_pedestal_core.rotation.y += delta * 2.2
-		_pedestal_core.position.y = 1.35 + sin(_elapsed * 3.0) * 0.14
+		_pedestal_core.rotation.y += delta * 1.4
+		_pedestal_core.position.y = 0.08
 
 	for i in range(_blood_stains.size() - 1, -1, -1):
 		var b: Dictionary = _blood_stains[i]
@@ -3196,11 +4257,11 @@ func _mp_load_char_scene() -> PackedScene:
 	if _mp_char_scene_cache != null:
 		return _mp_char_scene_cache
 	if not _mp_ensure_official_pck():
-		push_error("[MPGM][play-dead-gatling] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
+		push_error("[MPGM][rail-eist] Official character GLB missing (%s); MP_PCK_PATH='%s'. Refusing placeholder fallback." % [MP_CHAR_GLB, OS.get_environment("MP_PCK_PATH")])
 		return null
 	var res = ResourceLoader.load(MP_CHAR_GLB)
 	if not (res is PackedScene):
-		push_error("[MPGM][play-dead-gatling] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
+		push_error("[MPGM][rail-eist] Failed to load official character GLB as PackedScene: %s (got %s)" % [MP_CHAR_GLB, str(res)])
 		return null
 	_mp_char_scene_cache = res as PackedScene
 	return _mp_char_scene_cache
@@ -3251,14 +4312,14 @@ func _mp_apply_body_materials(cm: MeshInstance3D, idx: int, customization: Array
 func _mp_customize(rig: Node3D, idx: int, customization: Array = []) -> void:
 	var sk := rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
 	if sk == null:
-		push_error("[MPGM][play-dead-gatling] Official character rig missing Armature/Skeleton3D")
+		push_error("[MPGM][rail-eist] Official character rig missing Armature/Skeleton3D")
 		return
 	var has_custom: bool = not customization.is_empty()
 	var cm := sk.get_node_or_null("character mesh") as MeshInstance3D
 	if cm != null:
 		_mp_apply_body_materials(cm, idx, customization)
 	else:
-		push_error("[MPGM][play-dead-gatling] Official character Skeleton3D missing 'character mesh'")
+		push_error("[MPGM][rail-eist] Official character Skeleton3D missing 'character mesh'")
 
 	var hat_cfg = null
 	if has_custom:
@@ -3339,19 +4400,6 @@ func _mp_anim(rig: Node3D) -> AnimationPlayer:
 func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_scale: float = 0.36, customization: Array = []) -> Dictionary:
 	var root := Node3D.new()
 	root.name = "Player_%d" % (idx + 1)
-	var shadow := MeshInstance3D.new()
-	var shm := CylinderMesh.new()
-	shm.top_radius = 0.50
-	shm.bottom_radius = 0.50
-	shm.height = 0.02
-	shadow.mesh = shm
-	var shmat := _mp_toon(Color(0.02, 0.02, 0.03, 0.65))
-	shmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	shadow.material_override = shmat
-	shadow.position = Vector3(0.0, 0.025, 0.0)
-	shadow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(shadow)
-
 	var visual := Node3D.new()
 	visual.name = "Visual"
 	root.add_child(visual)
@@ -3371,7 +4419,7 @@ func _mp_build_character(idx: int, nick: String, face_deg: float = 180.0, char_s
 		else:
 			if inst != null:
 				inst.free()
-			push_error("[MPGM][play-dead-gatling] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
+			push_error("[MPGM][rail-eist] Official GLB root is not Node3D for player %d (%s)" % [idx + 1, nick])
 
 	var shown := nick.left(11) + "-" if nick.length() > 11 else nick
 	var label := Label3D.new()

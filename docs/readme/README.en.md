@@ -41,7 +41,8 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `sdk/mpm-core/`               | `mpm-core` headless test harness & mod linter (`mock_loader.gd`, `mock_game_env.gd`, `lint.mjs`)                  |
 | `core/mpgm-multiplayer/`      | 12P adaptive multiplayer capacity module (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
 | `core/mpgm-bots/`             | Multi-difficulty lobby bot module with per-game AI brains and watchdog recovery                                   |
-| `games/rail-eist/`            | Original 80m wreckage escape minigame (`Play Dead Gatling`, 8/12P dynamic scaling)                                |
+| `games/rail-eist/`            | Original cliffside roller-coaster heist minigame (`Rail Heist`, 8/12P dynamic scaling)                            |
+| `games/cut-off-chaos/`        | Original 1200m industrial highway motorcycle brawl minigame (`Cut-Off Chaos`, 8/12P dynamic scaling)              |
 | `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below)                                      |
 | `apps/desktop/`               | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets)                                  |
 | `catalog/games.json`          | Single source of truth for modules and minigames (suite `v0.0.2`)                                                 |
@@ -57,11 +58,11 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `core/mpgm-multiplayer` | `v0.0.2` | k        | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
 | `core/mpgm-bots`        | `v0.0.2` | k        | 2–12P multi-difficulty lobby bots & auto-fill                                                     |
 
-### Minigames (8)
+### Minigames (9)
 
 | Minigame          | Version   | Author   | Category | Description                                                                    |
 | ----------------- | --------- | -------- | -------- | ------------------------------------------------------------------------------ |
-| `rail-eist`       | `v0.0.2`  | k        | Race     | 80m wreckage escape: dodge gatling fire and slide under the closing blast door |
+| `rail-eist`       | `v0.0.2`  | k        | Race     | Cliffside roller-coaster heist: dodge lasers & pendulums, steal cone helmet & fire 1 cannonball |
 | `roller-carnival` | `v0.1.16` | JamesGZM | Race     | Jump or duck as rollers accelerate across dynamic player counts                |
 | `bubble-blitz`    | `v0.1.10` | JamesGZM | Party    | Fast 3-HP water-bubble arena across 4 randomized maps with conveyor belts      |
 | `spike-ring`      | `v0.1.8`  | JamesGZM | Survival | 60s circular pit survival: dodge lasers & shrinking ring while shoving rivals  |
@@ -69,6 +70,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `bomb-cart`       | `v0.1.5`  | JamesGZM | Party    | 2–4 team 75s adaptive rail assault (requires Team Party mod)                   |
 | `voltage-greed`   | `v0.1.3`  | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage                    |
 | `bonus-standoff`  | `v0.1.3`  | JamesGZM | Party    | 5-round vault round-table showdown (pure mouse controls)                       |
+| `cut-off-chaos`   | `v0.0.2`  | k        | Race     | 1200m industrial highway motorcycle brawl: weave roadblocks, punch rivals & drop banana peels |
 
 ## Quick Start
 
@@ -95,5 +97,5 @@ MachineParty Game Mods is an unofficial community project and is not affiliated 
 ## Acknowledgements
 
 - **Special thanks to [JamesGZM (machine-party-mod-manager)](https://github.com/JamesGZM/machine-party-mod-manager)** (GPL-3.0-only): This project primarily references his minigame creation & registration methodology (`mpm-core` Hub / lazy-loaded minigame conventions), adopts his built-in lobby bots (`lobby-bots`) approach, follows his open-source governance and safe backup/fingerprint restore architecture, and integrates his 7 community minigames under `GPL-3.0-only`.
-- **Special thanks to [DarkJadeStone (MachineParty-Overtime)](https://github.com/DarkJadeStone/MachineParty-Overtime)** (MIT License): The inspiration for expanding room capacity from 8 players to **16 players** originated from `DarkJadeStone`'s pioneering work on `MachineParty-Overtime`.
+- **Special thanks to [DarkJadeStone (MachineParty-Overtime)](https://github.com/DarkJadeStone/MachineParty-Overtime)** (MIT License): The inspiration for expanding room capacity from 8 players to **12 players** originated from `DarkJadeStone`'s pioneering work on `MachineParty-Overtime`.
 - **Thanks to [Krunk-theduck (MPML)](https://github.com/Krunk-theduck/MachinePartyModLoader)** for community mod loader conventions.

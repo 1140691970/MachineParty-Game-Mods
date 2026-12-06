@@ -46,7 +46,8 @@
 | `sdk/mpm-core/`                          | `mpm-core` 开发与无头验证工具链（`mock_loader.gd`、`mock_game_env.gd`、`lint.mjs`、MIT `LICENSE`）                    |
 | `core/mpgm-multiplayer/`                 | 12 人联机扩容底座（默认 12 人，按实际人数自动适配 2–12 人与原版小游戏场景）                                           |
 | `core/mpgm-bots/`                        | 内置房间人机模组（多难度 AI 行为树与防卡死 Watchdog，单机/联机随时开局）                                              |
-| `games/rail-eist/`                       | 高空悬崖夺盔混战小游戏（铁轨夺宝，含官方 GLB 人物模型与 8/12 人动态扩容）                                             |
+| `games/rail-eist/`                       | 原创高空悬崖过山车夺盔混战小游戏（铁轨夺宝，含官方 GLB 人物模型与 8/12 人动态扩容）                                   |
+| `games/cut-off-chaos/`                   | 原创 1200m 工业高架暴力摩托竞速小游戏（别车大乱斗，含官方 GLB 人物模型与 1–12 人动态扩容）                            |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
 | `apps/desktop/`                          | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库）                                                      |
 | `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`）                                                                     |
@@ -64,11 +65,11 @@
 | `core/mpgm-multiplayer` | `v0.0.2` | k        | 12 人联机扩容底座（8 人场景兼容适配致谢 MIT 协议 `MachineParty-Overtime`）          |
 | `core/mpgm-bots`        | `v0.0.2` | k        | 2–12 人大厅内置多难度人机与自动补满                                                 |
 
-### 内置小游戏（8 款）
+### 内置小游戏（9 款）
 
 | 小游戏                  | 版本      | 作者     | 类型 | 说明                                                            |
 | ----------------------- | --------- | -------- | ---- | --------------------------------------------------------------- |
-| `games/rail-eist`       | `v0.0.2`  | k        | 竞速 | 铁轨夺宝：高空悬崖夺盔混战                                      |
+| `games/rail-eist`       | `v0.0.2`  | k        | 竞速 | 铁轨夺宝：悬崖过山车夺盔战，躲激光与摆锤、抢盔乘车开炮返程得分   |
 | `games/roller-carnival` | `v0.1.16` | JamesGZM | 竞速 | 滚筒嘉年华：按实际人数自动开局，跳跃与短蹲躲避加速滚筒          |
 | `games/bubble-blitz`    | `v0.1.10` | JamesGZM | 派对 | 泡泡爆破：3 滴血结合版泡泡堂对抗，含 4 套随机地图与传送带       |
 | `games/spike-ring`      | `v0.1.8`  | JamesGZM | 生存 | 尖刺圆环：60 秒重工业环形生存赛，躲激光与缩圈并推搡抢空投       |
@@ -76,6 +77,7 @@
 | `games/bomb-cart`       | `v0.1.5`  | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
 | `games/voltage-greed`   | `v0.1.3`  | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手    |
 | `games/bonus-standoff`  | `v0.1.3`  | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗      |
+| `games/cut-off-chaos`   | `v0.0.2`  | k        | 竞速 | 别车大乱斗：1200m 工业高架暴力摩托竞速，躲路障积水、挥拳与丢香蕉皮 |
 
 ## 快速开始
 

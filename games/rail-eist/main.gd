@@ -3,7 +3,7 @@ extends Node
 ## 《铁轨夺宝 / Rail Heist》MPM Core v0.2.0 入口。
 
 const MOD_ID := "rail-eist"
-const REG_RES_DIR := "res://mods_play_dead_gatling/"
+const REG_RES_DIR := "res://mods_rail_eist/"
 const DEFAULT_ROUNDS := 1
 
 var _loader = null
@@ -92,7 +92,7 @@ func _build_packed_scene() -> PackedScene:
 	game_script.take_over_path(REG_RES_DIR + "game.gd")
 
 	var root: Node = official_script.new()
-	root.name = "PlayDeadGatling"
+	root.name = "RailHeist"
 	var stage: Node3D = game_script.new()
 	stage.name = "Stage"
 	root.add_child(stage)
