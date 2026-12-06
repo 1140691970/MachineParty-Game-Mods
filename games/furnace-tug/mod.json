@@ -1,0 +1,17 @@
+{
+  "id": "furnace-tug",
+  "name": "Furnace Tug-of-War (熔炉拔河)",
+  "version": "0.0.1",
+  "authors": ["kk"],
+  "license": "GPL-3.0-only",
+  "entry": "main.gd",
+  "priority": 10,
+  "minLoaderApi": 2,
+  "gameVersions": ["v2.1.2+"],
+  "requires": ["mpm-core"],
+  "requireVersions": {
+    "mpm-core": {
+      "minVersion": "0.2.0"
+    }
+  }
+}

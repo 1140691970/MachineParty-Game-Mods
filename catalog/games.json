@@ -326,6 +326,33 @@
         "zh-TW": "W 加速，S 煞車，A/D 壓彎變道，滑鼠左/右鍵貼身揮拳，Space 丟香蕉皮",
         "en": "W throttle, S brake, A/D steer, LMB/RMB close-range punch, Space drop banana peel"
       }
+    },
+    {
+      "id": "furnace-tug",
+      "version": "0.0.1",
+      "category": "party",
+      "sourceDir": "games/furnace-tug",
+      "cover": "covers/furnace-tug.png",
+      "author": "kk",
+      "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
+      "minPlayers": 2,
+      "maxPlayers": 12,
+      "tags": ["party", "brawl", "tug-of-war", "8p", "12p", "bots"],
+      "name": {
+        "zh-CN": "熔炉拔河",
+        "zh-TW": "熔爐拔河",
+        "en": "Furnace Tug-of-War"
+      },
+      "summary": {
+        "zh-CN": "12人环形熔炉废料坑绞盘拔河混战：瞄准旋涡熔渣流发射抓钩争夺黄金核心与巨型金核，多人同勾即刻触发拼手速拔河，小心钢缆纠缠、绞盘过热断缆与红油桶拦截爆破！",
+        "zh-TW": "12人環形熔爐廢料坑絞盤拔河混戰：瞄準漩渦熔渣流發射抓鉤爭奪黃金核心與巨型金核，多人同鉤即刻觸發拚手速拔河，小心鋼纜糾纏、絞盤過熱斷纜與紅油桶攔截爆破！",
+        "en": "12-player circular furnace pit winch brawl: fire grappling hooks into the swirling molten slag pit to pull Golden & Mega Cores, clash in multi-hook Tug-of-War duels, and avoid tangled cables, winch overheat snaps & explosive red barrels!"
+      },
+      "controls": {
+        "zh-CN": "鼠标 / A / D 瞄准，左键 / Space 发射抓钩与狂按拔河，右键 / E 松钩油桶",
+        "zh-TW": "滑鼠 / A / D 瞄準，左鍵 / Space 發射抓鉤與狂按拔河，右鍵 / E 鬆鉤油桶",
+        "en": "Mouse / A / D aim winch, LMB / Space fire hook & mash tug-of-war, RMB / E release barrel"
+      }
     }
   ]
 }
