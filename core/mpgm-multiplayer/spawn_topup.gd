@@ -40,6 +40,8 @@ static func ensure_minigame_spawns(root: Node) -> void:
 	if want <= 4:
 		return
 
+	_ensure_spectate_spawns(root, want)
+
 	var container := _find_spawn_container(root)
 	if container != null:
 		var added := top_up_container(container, want)
@@ -90,6 +92,14 @@ static func _bool_prop(obj: Object, prop: String) -> bool:
 	return false
 
 
+static func _ensure_spectate_spawns(root: Node, want: int) -> void:
+	for sname in ["SpectatePositions", "spectatepositions"]:
+		var sc := root.find_child(sname, true, false)
+		if sc is Node3D and (sc as Node3D).get_child_count() > 0 and (sc as Node3D).get_child_count() < want:
+			top_up_container(sc as Node3D, want, 1.10)
+			return
+
+
 static func _find_spawn_container(root: Node) -> Node3D:
 	for prop in ["player_spawn_positions_node", "player_spawn_parent_node"]:
 		var val = root.get(prop)
@@ -103,6 +113,12 @@ static func _find_spawn_container(root: Node) -> Node3D:
 		"spawnpositions",
 		"PlayerSpawns",
 		"Spawns",
+		"PlayerPositions",
+		"playerpositions",
+		"PlayerSpawn",
+		"playerspawn",
+		"PlayerSpawnParent",
+		"playerspawnparent",
 	]
 	for n in direct_names:
 		var c := root.find_child(n, true, false)
@@ -169,21 +185,31 @@ static func _generate_extra_positions(seed_points: PackedVector3Array, count: in
 	var base_radius := maxf(max_r, min_spacing * 1.15)
 	var avg_y := centroid.y
 
-	# Sample candidate ring + midpoint slots and pick farthest valid points iteratively.
-	var candidates := PackedVector3Array()
+	# Sample interior convex-hull points first (farthest-point insertion inside original spread)
+	# so unknown future official minigame arenas never spawn players outside walls or floors,
+	# then add outer ring fallback candidates only if tighter spacing cannot be met inside.
+	var interior_candidates := PackedVector3Array()
 	for i in seed_points.size():
 		for j in range(i + 1, seed_points.size()):
-			var mid := (seed_points[i] + seed_points[j]) * 0.5
-			mid.y = avg_y
-			candidates.append(mid)
+			for step in range(1, 8):
+				var t: float = float(step) / 8.0
+				var pt := seed_points[i].lerp(seed_points[j], t)
+				pt.y = avg_y
+				interior_candidates.append(pt)
+	if seed_points.size() >= 3:
+		for i in seed_points.size():
+			var pt_c := seed_points[i].lerp(centroid, 0.45)
+			pt_c.y = avg_y
+			interior_candidates.append(pt_c)
 
+	var outer_candidates := PackedVector3Array()
 	for ring_idx in 3:
 		var ring_r := base_radius * (0.75 if ring_idx == 0 else (1.15 if ring_idx == 1 else 1.55))
 		var steps := 12 + ring_idx * 8
 		var angle_offset := float(ring_idx) * 0.35
 		for s in steps:
 			var ang := angle_offset + TAU * float(s) / float(steps)
-			candidates.append(Vector3(
+			outer_candidates.append(Vector3(
 				centroid.x + cos(ang) * ring_r,
 				avg_y,
 				centroid.z + sin(ang) * ring_r
@@ -192,21 +218,32 @@ static func _generate_extra_positions(seed_points: PackedVector3Array, count: in
 	for _k in count:
 		var best_pt := centroid + Vector3(min_spacing * float(_k + 1), 0.0, 0.0)
 		var best_score := -1.0
-		for cand in candidates:
+		var found_interior := false
+		for cand in interior_candidates:
 			var min_d := 1e9
 			for p in all_pts:
 				var d := Vector2(cand.x - p.x, cand.z - p.z).length()
 				if d < min_d:
 					min_d = d
-			# Mildly prefer candidates closer to original spread once spacing is satisfied.
-			var center_dist := Vector2(cand.x - centroid.x, cand.z - centroid.z).length()
-			var score := minf(min_d, min_spacing * 1.6) * 4.0 - center_dist * 0.25
-			if min_d >= min_spacing * 0.85 and score > best_score:
-				best_score = score
-				best_pt = cand
-			elif best_score < 0.0 and min_d > best_score:
+			if min_d >= 0.75 and min_d > best_score:
 				best_score = min_d
 				best_pt = cand
+				found_interior = true
+		if not found_interior:
+			for cand in outer_candidates:
+				var min_d := 1e9
+				for p in all_pts:
+					var d := Vector2(cand.x - p.x, cand.z - p.z).length()
+					if d < min_d:
+						min_d = d
+				var center_dist := Vector2(cand.x - centroid.x, cand.z - centroid.z).length()
+				var score := minf(min_d, min_spacing * 1.6) * 4.0 - center_dist * 0.25
+				if min_d >= min_spacing * 0.85 and score > best_score:
+					best_score = score
+					best_pt = cand
+				elif best_score < 0.0 and min_d > best_score:
+					best_score = min_d
+					best_pt = cand
 		all_pts.append(best_pt)
 		result.append(best_pt)
 	return result

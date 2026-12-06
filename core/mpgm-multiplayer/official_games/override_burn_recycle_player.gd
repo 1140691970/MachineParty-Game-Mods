@@ -55,7 +55,8 @@ func setup_clientside_visuals(_seat_counter: int):
 
 func set_active_belt(_seat_counter: int):
 	active_seat_index = _seat_counter
-	debug.text = "seat: " + str(_seat_counter)
+	if is_instance_valid(debug):
+		debug.text = "seat: " + str(_seat_counter)
 	if game_instance != null and _seat_counter >= 0 and _seat_counter < game_instance.belts.size():
 		active_belt = game_instance.belts[_seat_counter]
 

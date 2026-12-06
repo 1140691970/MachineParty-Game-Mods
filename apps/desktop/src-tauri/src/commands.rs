@@ -233,7 +233,6 @@ pub fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let catalog = suite::load_catalog().map_err(|_| "catalogInvalid".to_string())?;
     let is_allowed = trimmed == "https://github.com/1140691970/MachineParty-Game-Mods"
-        || trimmed == "https://github.com/1140691970"
         || catalog
             .core_modules
             .iter()

@@ -175,7 +175,7 @@ func _update_compactor_visibility_layers(cam_yaw_deg: float) -> void:
 			(comp as VisualInstance3D).layers = 0 if in_foreground else 1
 
 
-@rpc("authority", "call_local", "reliable")
+@rpc("any_peer", "call_remote", "reliable")
 func rotate_camera_rpc(angle_degrees: float):
 	if camera_base != null:
 		camera_base.rotation_degrees.y = angle_degrees

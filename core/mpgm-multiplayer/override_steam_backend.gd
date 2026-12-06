@@ -22,6 +22,8 @@ func join_host(_player_name: String) -> void:
 		NetworkManager.max_player_count = cap
 	if "max_players" in self:
 		set("max_players", cap)
+	if "self_data" in self and self_data is Dictionary:
+		self_data["debug"] = false
 	super(_player_name)
 
 
@@ -62,7 +64,7 @@ func acknowledge_client_data_rpc(network_id: int, client_data: Dictionary):
 	if not client_data.get("debug", false):
 		var active_count: int = 0
 		for pid in connected_players.keys():
-			if int(pid) == network_id:
+			if int(pid) == network_id or int(pid) >= 2147480000:
 				continue
 			var info = connected_players[pid]
 			if info is Dictionary and bool((info as Dictionary).get("debug", false)):

@@ -640,7 +640,7 @@ func _humans() -> int:
 	return maxi(1, count)
 
 
-func _reserve(bot_count: int) -> bool:
+func _reserve(_bot_count: int) -> bool:
 	var net = _network()
 	if net == null or net.active_backend == null:
 		return true
@@ -649,9 +649,8 @@ func _reserve(bot_count: int) -> bool:
 	if steam == null or not ("lobby_id" in backend) or int(backend.lobby_id) <= 0:
 		return true
 	var total_cap: int = _capacity()
-	var human_limit: int = maxi(_humans(), total_cap - bot_count)
 	reserved_room = int(backend.lobby_id)
-	steam.setLobbyMemberLimit(backend.lobby_id, human_limit)
+	steam.setLobbyMemberLimit(backend.lobby_id, total_cap)
 	return true
 
 

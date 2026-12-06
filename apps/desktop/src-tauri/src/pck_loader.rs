@@ -1515,4 +1515,39 @@ mod tests {
         let restored = restore_managed_loader(dir.path(), &backup).unwrap();
         assert_eq!(restored, original);
     }
+
+    #[test]
+    fn recovers_cleanly_when_steam_updates_pck_to_newer_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let pck = write_vanilla_pck(dir.path());
+        let backup = dir.path().join("backup.pck");
+        ensure_loader_installed(dir.path(), &backup).unwrap();
+
+        // Simulate Steam updating Machine Party.pck to a brand-new official version
+        // with extra scripts/assets while the old .mpgm-loader.json sidecar remains on disk.
+        let fresh_pck_bytes = build_synthetic_pck_v3();
+        fs::write(&pck, &fresh_pck_bytes).unwrap();
+        let mut fresh_archive = PckArchive::open(&pck).unwrap();
+        fresh_archive.put(
+            "res://minigames/new_official_game/main.gdc",
+            b"NEW_VER_DATA".to_vec(),
+        );
+        fresh_archive.append_patch_v3().unwrap();
+        let updated_vanilla_fp = file_fingerprint(&pck).unwrap();
+
+        let inspection = inspect_pck(dir.path());
+        assert_eq!(inspection.integrity, PckIntegrity::StaleSidecarOnVanilla);
+        assert!(inspection.pck_is_clean_vanilla);
+        assert_eq!(inspection.error_key, None);
+
+        let reinstalled = ensure_loader_installed(dir.path(), &backup).unwrap();
+        assert_eq!(reinstalled.vanilla_sha256, updated_vanilla_fp.sha256);
+        assert_eq!(
+            inspect_pck(dir.path()).integrity,
+            PckIntegrity::MpgmInstalled
+        );
+
+        let restored = restore_managed_loader(dir.path(), &backup).unwrap();
+        assert_eq!(restored, updated_vanilla_fp);
+    }
 }

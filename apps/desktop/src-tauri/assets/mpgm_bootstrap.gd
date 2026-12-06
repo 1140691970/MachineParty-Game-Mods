@@ -439,6 +439,9 @@ func override_script(res_path: String, abs_path: String) -> bool:
 	if _overridden_paths.has(res_path):
 		note("skip duplicate override for %s <- %s" % [res_path, abs_path])
 		return false
+	if not ResourceLoader.exists(res_path):
+		note("skip override (base script missing in this game version): %s" % res_path)
+		return false
 	var gd := compile(abs_path)
 	if gd == null:
 		return false

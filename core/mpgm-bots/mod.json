@@ -1,13 +1,13 @@
 {
   "id": "mpgm-bots",
   "name": "MPGM Lobby Bots (内置人机)",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "authors": ["MachineParty Game Mods Team"],
   "license": "GPL-3.0-only",
   "entry": "main.gd",
   "priority": -80,
   "minLoaderApi": 2,
-  "gameVersions": ["v2.1.2"],
+  "gameVersions": ["v2.1.2+"],
   "requires": ["mpm-core", "mpgm-multiplayer"],
   "requireVersions": {
     "mpm-core": {

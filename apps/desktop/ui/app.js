@@ -11,11 +11,38 @@ const state = {
   disabledSet: new Set(),
   search: "",
   category: "all",
+  author: "all",
   showCovers: localStorage.getItem("mpgm-show-covers") !== "0",
   busy: false,
   detecting: true,
   progressText: "",
+  launchingBannerActive: false,
 };
+
+let launchPollTimer = null;
+let launchPollDeadline = 0;
+
+function stopLaunchPoll() {
+  if (launchPollTimer !== null) {
+    clearInterval(launchPollTimer);
+    launchPollTimer = null;
+  }
+  state.launchingBannerActive = false;
+}
+
+function startLaunchPoll() {
+  stopLaunchPoll();
+  state.launchingBannerActive = true;
+  launchPollDeadline = Date.now() + 60000;
+  launchPollTimer = setInterval(async () => {
+    if (!state.launchingBannerActive || !state.gameRoot || Date.now() > launchPollDeadline) {
+      stopLaunchPoll();
+      return;
+    }
+    if (state.busy) return;
+    await refreshGameStatus();
+  }, 1500);
+}
 
 function formatProgressText(payload) {
   const m = t();
@@ -52,13 +79,19 @@ function t() {
   return MESSAGES[state.lang] || MESSAGES["zh-CN"];
 }
 
-function showBanner(type, text) {
+function showBanner(type, text, opts = {}) {
+  if (!opts.isLaunch) {
+    stopLaunchPoll();
+  } else {
+    state.launchingBannerActive = true;
+  }
   const el = $("feedbackBanner");
   el.className = `banner ${type}`;
   el.textContent = text;
 }
 
 function clearBanner() {
+  stopLaunchPoll();
   $("feedbackBanner").className = "banner hidden";
 }
 
@@ -143,10 +176,14 @@ function renderStatus() {
     text.textContent = m.statusOtherMods;
   } else if (s.installed) {
     pill.className = "status-pill installed";
-    text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.2"})`;
+    text.textContent = `${m.statusInstalled} (v${s.suiteVersion || "0.0.3"})`;
   } else {
     pill.className = "status-pill ready";
     text.textContent = m.statusReady;
+  }
+
+  if (s?.gameRunning && state.launchingBannerActive) {
+    clearBanner();
   }
 
   const locked = state.busy || state.detecting;
@@ -271,6 +308,44 @@ function renderCategoryPills() {
   }
 }
 
+function renderAuthorFilter() {
+  const sel = $("authorFilter");
+  if (!sel) return;
+  const m = t();
+  sel.setAttribute("aria-label", m.authorFilterLabel);
+  const games = state.catalog?.games || [];
+  const otherAuthors = Array.from(
+    new Set(games.map((g) => g.author).filter((a) => a && a !== "kk"))
+  ).sort((a, b) => a.localeCompare(b));
+  const hasKk = games.some((g) => g.author === "kk");
+  const hasCommunity = (state.status?.externalMods || []).length > 0;
+
+  const options = [{ value: "all", label: m.authorAll }];
+  if (hasKk) {
+    options.push({ value: "kk", label: `${m.authorPrefix}kk` });
+  }
+  for (const a of otherAuthors) {
+    options.push({ value: a, label: `${m.authorPrefix}${a}` });
+  }
+  if (hasCommunity) {
+    options.push({ value: "__community__", label: m.authorCommunity });
+  }
+
+  const validValues = new Set(options.map((o) => o.value));
+  if (!validValues.has(state.author)) {
+    state.author = "all";
+  }
+
+  sel.innerHTML = "";
+  for (const opt of options) {
+    const o = document.createElement("option");
+    o.value = opt.value;
+    o.textContent = opt.label;
+    sel.appendChild(o);
+  }
+  sel.value = state.author;
+}
+
 function escapeHtml(text) {
   return String(text ?? "")
     .replaceAll("&", "&amp;")
@@ -299,6 +374,11 @@ function renderGames() {
   const allGames = [...builtinGames, ...externalGames];
   const filtered = allGames.filter((g) => {
     if (state.category !== "all" && g.category !== state.category) return false;
+    if (state.author === "__community__") {
+      if (!g.isExternal) return false;
+    } else if (state.author !== "all") {
+      if (g.isExternal || g.author !== state.author) return false;
+    }
     if (!q) return true;
     const hay = [
       g.id,
@@ -437,6 +517,7 @@ async function refreshGameStatus() {
     showBanner("error", translateError(e));
   }
   renderCoreModules();
+  renderAuthorFilter();
   renderGames();
   renderStatus();
 }
@@ -504,10 +585,11 @@ async function handleSteamRepair() {
 async function boot() {
   state.catalog = await bridge.getCatalog();
   state.maxPlayers = state.catalog.defaultMaxPlayers || 12;
-  $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.2"}`;
+  $("suiteVersionLabel").textContent = `v${state.catalog.suiteVersion || "0.0.3"}`;
 
   renderStaticText();
   renderStatus();
+  renderAuthorFilter();
   renderCategoryPills();
   renderCoreModules();
   renderGames();
@@ -517,11 +599,17 @@ async function boot() {
       state.lang = btn.dataset.lang;
       localStorage.setItem("mpgm-lang", state.lang);
       renderStaticText();
+      renderAuthorFilter();
       renderCategoryPills();
       renderCoreModules();
       renderGames();
       renderStatus();
     });
+  });
+
+  $("authorFilter").addEventListener("change", (e) => {
+    state.author = e.target.value || "all";
+    renderGames();
   });
 
   let searchTimer = null;
@@ -625,7 +713,8 @@ async function boot() {
     clearBanner();
     try {
       await bridge.launchGame(state.gameRoot);
-      showBanner("info", t().launchSuccess);
+      showBanner("info", t().launchSuccess, { isLaunch: true });
+      startLaunchPoll();
     } catch (e) {
       showBanner("error", translateError(e));
     }

@@ -1,12 +1,12 @@
 {
   "schema": 1,
-  "suiteVersion": "0.0.2",
+  "suiteVersion": "0.0.3",
   "brand": {
     "en": "MachineParty Game Mods",
     "zh-CN": "机械狂欢游戏模组中心",
     "zh-TW": "機械狂歡遊戲模組中心"
   },
-  "supportedGameVersions": ["v2.1.2"],
+  "supportedGameVersions": ["v2.1.2+"],
   "defaultMaxPlayers": 12,
   "maxPlayersPresets": [12],
   "coreModules": [
@@ -30,11 +30,11 @@
     },
     {
       "id": "mpgm-multiplayer",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "required": true,
       "sourceDir": "core/mpgm-multiplayer",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
+      "author": "kk",
+      "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
       "name": {
         "zh-CN": "多人联机扩容（12人）",
         "zh-TW": "多人連線擴容（12人）",
@@ -48,11 +48,11 @@
     },
     {
       "id": "mpgm-bots",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "required": false,
       "sourceDir": "core/mpgm-bots",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
+      "author": "kk",
+      "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
       "name": {
         "zh-CN": "内置房间人机",
         "zh-TW": "內建房間機器人",
@@ -63,18 +63,36 @@
         "zh-TW": "在大廳一鍵加入或補滿機器人，支援 2–12 人房間，單人也能隨時開局測試。",
         "en": "Add or auto-fill ready bots in 2–12P lobbies for instant play or solo testing."
       }
+    },
+    {
+      "id": "team-party",
+      "version": "0.1.1",
+      "required": false,
+      "sourceDir": "core/team-party",
+      "author": "JamesGZM",
+      "authorUrl": "https://github.com/JamesGZM/machine-party-mod-manager",
+      "name": {
+        "zh-CN": "Team Party 组队模式",
+        "zh-TW": "Team Party 組隊模式",
+        "en": "Team Party"
+      },
+      "summary": {
+        "zh-CN": "全局 2–4 队组队对抗系统（适配 2–12 人联机与内置人机）：支持大厅拖拽换座、友伤防推、同队同步计分与队伍 HUD。",
+        "zh-TW": "全局 2–4 隊組隊對抗系統（適配 2–12 人連線與內建機器人）：支援大廳拖曳換座、友傷防推、同隊同步計分與隊伍 HUD。",
+        "en": "Global 2–4 team mode (adapted for 2–12P & built-in bots): lobby chair drag/swap, anti-friendly-shove, Squads sync scoring, and top-right HUD."
+      }
     }
   ],
   "games": [
     {
       "id": "rail-eist",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "category": "race",
       "sourceDir": "games/rail-eist",
       "cover": "covers/rail-eist.png",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
-      "minPlayers": 1,
+      "author": "kk",
+      "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
+      "minPlayers": 2,
       "maxPlayers": 12,
       "tags": ["race", "survival", "8p", "12p", "bots"],
       "name": {
@@ -288,9 +306,9 @@
       "category": "race",
       "sourceDir": "games/cut-off-chaos",
       "cover": "covers/cut-off-chaos.png",
-      "author": "k",
-      "authorUrl": "https://github.com/1140691970",
-      "minPlayers": 1,
+      "author": "kk",
+      "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
+      "minPlayers": 2,
       "maxPlayers": 12,
       "tags": ["race", "brawl", "motorcycle", "8p", "12p", "bots"],
       "name": {

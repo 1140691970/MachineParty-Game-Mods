@@ -1,13 +1,13 @@
 {
   "id": "mpgm-multiplayer",
   "name": "MPGM Multiplayer Capacity (多人联机扩容 12人)",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "authors": ["MachineParty Game Mods Team"],
   "license": "GPL-3.0-only",
   "entry": "main.gd",
   "priority": -90,
   "minLoaderApi": 2,
-  "gameVersions": ["v2.1.2"],
+  "gameVersions": ["v2.1.2+"],
   "requires": ["mpm-core"],
   "requireVersions": {
     "mpm-core": {

@@ -71,6 +71,7 @@ func cigarette_finished(on_seat_index: int):
 	super(on_seat_index)
 
 
+@rpc("any_peer", "call_local", "reliable")
 func get_eliminated():
 	if anim_player != null and anim_player.has_animation("death_window") and player != null:
 		var seat: int = int(player.active_player_seat_index)

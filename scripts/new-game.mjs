@@ -39,7 +39,7 @@ fs.writeFileSync(
       entry: "main.gd",
       priority: 10,
       minLoaderApi: 2,
-      gameVersions: ["v2.1.2"],
+      gameVersions: ["v2.1.2+"],
       requires: ["mpm-core"],
       requireVersions: {
         "mpm-core": {

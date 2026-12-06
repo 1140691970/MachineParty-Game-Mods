@@ -43,7 +43,7 @@ func setup_alive_indicator(num_of_alive_players: int):
 		alive_indicator_icons[i].visible = true
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func update_alive_indicator_rpc(num_of_alive_players: int):
 	var tree: SceneTree = get_tree()
 	if tree == null or not is_inside_tree():

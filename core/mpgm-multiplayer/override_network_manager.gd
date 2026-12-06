@@ -35,6 +35,24 @@ func _mpgm_strip_overtime_version_tag() -> void:
 		Globals.game_version = gv.substr(0, idx)
 
 
+func _mpgm_apply_version_tag() -> void:
+	if Globals == null or not ("game_version" in Globals):
+		return
+	var ver: String = "0.0.3"
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var meta = Engine.get_meta(&"mpgm_multiplayer")
+		if meta is Dictionary and meta.has("version"):
+			var raw_ver: String = str(meta["version"]).strip_edges()
+			if not raw_ver.is_empty():
+				ver = raw_ver
+	var tag: String = "+mpgm-" + ver
+	var gv: String = str(Globals.game_version)
+	var existing_idx: int = gv.find("+mpgm-")
+	if existing_idx >= 0:
+		gv = gv.substr(0, existing_idx)
+	Globals.game_version = gv + tag
+
+
 func _mpgm_neutralize_overtime_hooks() -> void:
 	if "_mp8_no_topup" in self:
 		set("_mp8_no_topup", true)
@@ -62,6 +80,7 @@ func _mpgm_neutralize_overtime_hooks() -> void:
 func _ready() -> void:
 	super()
 	_mpgm_strip_overtime_version_tag()
+	_mpgm_apply_version_tag()
 	_mpgm_neutralize_overtime_hooks()
 	_mpgm_sync_capacity()
 

@@ -39,6 +39,7 @@ const V_LIGHT_RANGE_MULT: float = 1.70          # Widen ceiling lights for widen
 var _mpgm_seat_z: Array[float] = []
 var _mpgm_seat_sides: Array[int] = []           # -1 = left of its table, +1 = right of its table
 var _mpgm_seat_tables: Dictionary = {}          # seat_idx -> 0 (left table) or 1 (right table)
+var _mpgm_vanilla_seats: Array[Dictionary] = [] # [{idx, side, z}, ...] captured before dual rewrite
 var _mpgm_dead_order: Array[int] = []
 var _mpgm_seats_done: bool = false
 var _mpgm_coach_2: GreenPeaCoach = null
@@ -190,6 +191,16 @@ func _add_chairs_single(left_src: Node3D, right_src: Node3D, pairs: Array[Vector
 
 
 func _setup_dual_table_seats(base: int, want: int) -> void:
+	_mpgm_vanilla_seats.clear()
+	for v in range(base):
+		var vm := player_spawn_positions.get_child(v) as Node3D
+		if vm != null:
+			_mpgm_vanilla_seats.append({
+				"idx": v,
+				"side": -1 if vm.position.x < 0.0 else 1,
+				"z": vm.position.z,
+			})
+
 	var scene := get_node_or_null("pea dinner scene4") as Node3D
 	var walls := get_node_or_null("pea dinner scene4/walls") as Node3D
 	if scene == null or walls == null:
@@ -586,12 +597,22 @@ func _extend_decals_from_spawns(base: int) -> void:
 	if want > 8:
 		var angle_rad: float = deg_to_rad(V_ANGLE_DEG)
 		var templates: Array = arr.duplicate()
+		var left_v: int = 0
+		var right_v: int = 1 if base > 1 else 0
+		for vs in _mpgm_vanilla_seats:
+			if int(vs["side"]) < 0:
+				left_v = int(vs["idx"])
+				break
+		for vs in _mpgm_vanilla_seats:
+			if int(vs["side"]) > 0:
+				right_v = int(vs["idx"])
+				break
 		for i in range(want):
 			var sp := player_spawn_positions.get_child(i) as Node3D
 			var side: int = _mpgm_seat_sides[i]
 			var t_idx: int = int(_mpgm_seat_tables.get(i, 0))
 			var t_yaw: float = angle_rad if t_idx == 0 else -angle_rad
-			var v: int = 0 if side < 0 else 2
+			var v: int = left_v if side < 0 else right_v
 			if i < base:
 				var d0 := arr[i] as Node3D
 				if d0 != null and is_instance_valid(d0):
@@ -629,6 +650,24 @@ func _extend_decals_from_spawns(base: int) -> void:
 		arr.append(d)
 
 
+func _nearest_vanilla_local(side: int, sz_loc: float) -> int:
+	var best: int = -1
+	var best_d: float = INF
+	for vs in _mpgm_vanilla_seats:
+		if int(vs["side"]) != side:
+			continue
+		var d: float = absf(float(vs["z"]) - sz_loc)
+		if d < best_d:
+			best_d = d
+			best = int(vs["idx"])
+	if best >= 0:
+		return best
+	var is_front_half: bool = sz_loc > 0.0
+	if side < 0:
+		return 0 if is_front_half else 2
+	return 1 if is_front_half else 3
+
+
 func _map_animations(base: int) -> void:
 	var coach = coach_handler.coach if coach_handler != null else null
 	if coach == null:
@@ -638,12 +677,7 @@ func _map_animations(base: int) -> void:
 	for i in range(want):
 		if want > 8:
 			# Map each seat in its OWN table's local space to vanilla coach_shoot_position_0..3.
-			var side: int = _mpgm_seat_sides[i]
-			var is_front_half: bool = _mpgm_seat_z[i] > 0.0
-			if side < 0:
-				table.append(0 if is_front_half else 1)
-			else:
-				table.append(3 if is_front_half else 2)
+			table.append(_nearest_vanilla_local(_mpgm_seat_sides[i], _mpgm_seat_z[i]))
 		else:
 			table.append(i if i < base else _nearest_vanilla(i, base))
 

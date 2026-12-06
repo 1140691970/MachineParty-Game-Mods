@@ -1,0 +1,17 @@
+{
+  "id": "team-party",
+  "name": "Team Party (组队派对)",
+  "version": "0.1.1",
+  "authors": ["JamesGZM", "MachineParty Game Mods Team"],
+  "license": "GPL-3.0-only",
+  "entry": "main.gd",
+  "priority": -5,
+  "minLoaderApi": 2,
+  "gameVersions": ["v2.1.2+"],
+  "requires": ["mpm-core"],
+  "requireVersions": {
+    "mpm-core": {
+      "minVersion": "0.2.0"
+    }
+  }
+}

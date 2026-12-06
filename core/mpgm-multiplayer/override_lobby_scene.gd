@@ -196,3 +196,21 @@ func player_list_updated_rpc(_player_order: Dictionary):
 
 	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		fade_loading_screen()
+
+
+func _on_join_allowed(reconnect: bool, game_in_progress: bool, _debug_only: bool):
+	if game_in_progress and not reconnect:
+		update_player_list()
+		if lobby_handler != null and is_instance_valid(lobby_handler):
+			lobby_handler.set_active(false)
+		fade_loading_screen()
+		hide_scene_roots()
+		if reconnect_handler != null and is_instance_valid(reconnect_handler):
+			reconnect_handler.set_active(true)
+		if NetworkManager != null and multiplayer != null and multiplayer.has_multiplayer_peer():
+			NetworkManager.add_player_to_join_queue_rpc.rpc_id(1, multiplayer.get_unique_id())
+		if GameManager != null and GameManager.is_using_controller and reconnect_handler != null and is_instance_valid(reconnect_handler):
+			if reconnect_handler.cancel_button != null:
+				reconnect_handler.cancel_button.grab_focus()
+		return
+	super(reconnect, game_in_progress, _debug_only)

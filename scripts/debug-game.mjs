@@ -309,6 +309,8 @@ func _build_debug_overlay() -> void:
 	var layer := CanvasLayer.new()
 	layer.name = "DebugOverlay"
 	layer.layer = 100
+	if not _screenshot_out.is_empty():
+		layer.visible = false
 	add_child(layer)
 
 	var panel := PanelContainer.new()
@@ -369,16 +371,36 @@ func _spawn_stage() -> void:
 	])
 
 
-func _count_verified_rigs() -> int:
+func _get_stage_actor_dict() -> Dictionary:
 	if not is_instance_valid(_stage):
-		return 0
+		return {}
 	var actors = _stage.get("_actors")
-	if not (actors is Dictionary):
+	if actors is Dictionary and not (actors as Dictionary).is_empty():
+		return actors as Dictionary
+	var riders = _stage.get("_riders")
+	if riders is Dictionary and not (riders as Dictionary).is_empty():
+		return riders as Dictionary
+	return {}
+
+
+func _count_verified_rigs() -> int:
+	var actors := _get_stage_actor_dict()
+	if actors.is_empty():
 		return 0
 	var rigs := 0
 	for nid in actors:
-		var actor = actors[nid]
-		if actor is Node and actor.get_node_or_null("Visual/OfficialCharacterRig/Armature/Skeleton3D/character mesh") != null:
+		var entry = actors[nid]
+		var actor: Node = null
+		if entry is Node:
+			actor = entry as Node
+		elif entry is Dictionary and (entry as Dictionary).get("body") is Node:
+			actor = (entry as Dictionary).get("body") as Node
+		if actor == null:
+			continue
+		if (
+			actor.get_node_or_null("Visual/OfficialCharacterRig/Armature/Skeleton3D/character mesh") != null
+			or actor.get_node_or_null("VisualPivot/OfficialCharacterRig/Armature/Skeleton3D/character mesh") != null
+		):
 			rigs += 1
 	return rigs
 
@@ -403,7 +425,7 @@ func _process(delta: float) -> void:
 	if _finishing:
 		return
 
-	if not _screenshot_out.is_empty() and _elapsed >= 0.65:
+	if not _screenshot_out.is_empty() and _elapsed >= 4.0:
 		_finishing = true
 		call_deferred("_capture_and_finish", _screenshot_out, true)
 		return
@@ -459,10 +481,9 @@ func _capture_and_finish(out_path: String, exit_after: bool) -> void:
 
 
 func _verify_smoke_and_quit() -> void:
-	var actors = _stage.get("_actors")
-	if not (actors is Dictionary) or actors.size() != _player_count:
-		var actual: int = (actors as Dictionary).size() if actors is Dictionary else -1
-		push_error("[MPGM][DebugHost] Smoke failed: expected %d actors, got %d" % [_player_count, actual])
+	var actors := _get_stage_actor_dict()
+	if actors.size() != _player_count:
+		push_error("[MPGM][DebugHost] Smoke failed: expected %d actors, got %d" % [_player_count, actors.size()])
 		_cleanup_and_quit(2)
 		return
 	var rigs := _count_verified_rigs()

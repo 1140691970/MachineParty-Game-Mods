@@ -1,13 +1,13 @@
 {
   "name": "machine-party-game-mods",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Standalone MachineParty Game Mods suite with 12P multiplayer, built-in bots, scalable minigame hub, and desktop installer",
   "type": "module",
   "scripts": {
     "pack": "node scripts/pack-mods.mjs --all",
     "verify:catalog": "node scripts/pack-mods.mjs --all --verify-catalog",
-    "lint:mods": "node sdk/mpm-core/tools/lint.mjs core/mpm-core core/mpgm-multiplayer core/mpgm-bots games/rail-eist games/roller-carnival games/bubble-blitz games/spike-ring games/core-heist games/bomb-cart games/voltage-greed games/bonus-standoff games/cut-off-chaos",
+    "lint:mods": "node sdk/mpm-core/tools/lint.mjs core/mpm-core core/mpgm-multiplayer core/mpgm-bots core/team-party games/rail-eist games/roller-carnival games/bubble-blitz games/spike-ring games/core-heist games/bomb-cart games/voltage-greed games/bonus-standoff games/cut-off-chaos",
     "new-game": "node scripts/new-game.mjs",
     "build:release": "node scripts/build-release.mjs",
     "test": "node scripts/run-tests.mjs",

@@ -1,10 +1,10 @@
 extends "res://minigames/green_pea/components/coach_handler/green_pea_coach.gd"
 
-## Dynamic 4-12P support for GreenPeaCoach (matches Overtime architecture without mutating AnimationLibrary):
+## Dynamic 4-12P support for GreenPeaCoach (matches vanilla crossfades without snapping):
 ## - Maps extra seats 4..11 to vanilla coach_shoot_position_0..3 via _mpgm_anim_index().
 ## - Keeps decals_by_seat_index padded before calling vanilla gun_shot_visuals().
-## - Cleanly resets AnimationPlayer (stop + seek(0.0, true)) and guards serial execution so EVERY
-##   execution (1st, 2nd, 3rd...) reliably plays the full stand-up + aim + shoot animation.
+## - Preserves vanilla stand-up / draw / shoot crossfades, audio (ready_up + drone), and
+##   AnimationTree reading-blend restoration on every execution without root-yaw teleporting.
 ## - Dilutes stagger wait across player count (MPGM_STAGGER_BUDGET).
 
 const MPGM_STAGGER_BUDGET: float = 1.2
@@ -48,8 +48,6 @@ func _mpgm_restore_base_yaw() -> void:
 
 func start_reading():
 	_mpgm_restore_base_yaw()
-	if anim_coach != null:
-		anim_coach.stop(true)
 	if anim_tree_coach != null:
 		anim_tree_coach.active = true
 	super()
@@ -65,41 +63,11 @@ func _mpgm_anim_index(seat: int) -> int:
 	return clampi(seat, 0, 3)
 
 
-func _mpgm_find_player_by_seat(seat_idx: int) -> Node3D:
-	for p in players:
-		if p != null and is_instance_valid(p) and "player_seat_position" in p:
-			if int(p.player_seat_position) == seat_idx and p is Node3D:
-				return p as Node3D
-	return null
-
-
-func _mpgm_aim_toward_seat(seat_position_to_shoot: int) -> void:
-	if not _mpgm_base_yaw_saved:
-		_mpgm_base_yaw = rotation.y
-		_mpgm_base_yaw_saved = true
-	_mpgm_restore_base_yaw()
-	# Keep 1-4P 100% vanilla; for 5-12P apply a bounded yaw trim toward the exact violator seat.
-	if players.size() <= 4:
-		return
-	var target: Node3D = _mpgm_find_player_by_seat(seat_position_to_shoot)
-	if target == null:
-		return
-	var ref_anim_idx: int = _mpgm_anim_index(seat_position_to_shoot)
-	var ref_player: Node3D = _mpgm_find_player_by_seat(ref_anim_idx)
-	if ref_player == null or ref_player == target:
-		return
-	var to_target := Vector2(target.global_position.x - global_position.x, target.global_position.z - global_position.z)
-	var to_ref := Vector2(ref_player.global_position.x - global_position.x, ref_player.global_position.z - global_position.z)
-	if to_target.length_squared() < 0.01 or to_ref.length_squared() < 0.01:
-		return
-	var ang_target: float = atan2(to_target.x, to_target.y)
-	var ang_ref: float = atan2(to_ref.x, to_ref.y)
-	var delta_yaw: float = clampf(wrapf(ang_target - ang_ref, -PI, PI), -0.38, 0.38)
-	rotation.y = _mpgm_base_yaw + delta_yaw
-
-
 func shoot_player(seat_position_to_shoot: int):
 	if anim_coach == null:
+		return
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
 		return
 	_mpgm_shoot_serial += 1
 	var serial: int = _mpgm_shoot_serial
@@ -107,38 +75,41 @@ func shoot_player(seat_position_to_shoot: int):
 	if multiplayer.is_server():
 		pause_eating_for_players(seat_position_to_shoot)
 
-	# Disable AnimationTree and hard-reset AnimationPlayer so 2nd+ executions always replay
-	# the full stand-up + deagle draw animation from frame 0.
+	if speaker_ready_up != null:
+		speaker_ready_up.play()
+	if speaker_drone != null:
+		speaker_drone.play()
+
+	_mpgm_restore_base_yaw()
+	# Match vanilla crossfade pipeline: switching to reading idle before deagle_ready_up
+	# guarantees 2nd+ executions start from frame 0 with a smooth 0.5s blend and no snap.
+	anim_coach.play("coach_reading_newspaper_idle_2")
 	if anim_tree_coach != null:
 		anim_tree_coach.active = false
-	_mpgm_restore_base_yaw()
-	anim_coach.stop(true)
-	anim_coach.play("coach_deagle_ready_up", 0.25)
-	anim_coach.seek(0.0, true)
+	anim_coach.play("coach_deagle_ready_up", 0.5)
 
-	await get_tree().create_timer(1.1, false).timeout
+	await tree.create_timer(1.1, false).timeout
 	if not is_inside_tree() or serial != _mpgm_shoot_serial:
 		return
 
-	_mpgm_aim_toward_seat(seat_position_to_shoot)
 	var anim_name: String = "coach_shoot_position_" + str(_mpgm_anim_index(seat_position_to_shoot))
-	anim_coach.stop(true)
-	anim_coach.play(anim_name, 0.15)
-	anim_coach.seek(0.0, true)
+	anim_coach.play(anim_name, 0.2)
 
 	if decals_by_seat_index != null and not decals_by_seat_index.is_empty():
 		while decals_by_seat_index.size() <= seat_position_to_shoot:
 			decals_by_seat_index.append(decals_by_seat_index[0])
 	gun_shot_visuals(seat_position_to_shoot)
 
-	await get_tree().create_timer(4.0, false).timeout
+	await tree.create_timer(4.0, false).timeout
 	if not is_inside_tree() or serial != _mpgm_shoot_serial:
 		return
 
-	_mpgm_restore_base_yaw()
-	anim_coach.stop(true)
 	if multiplayer.is_server():
 		continue_eating_for_players()
+	_mpgm_restore_base_yaw()
+	if anim_tree_coach != null:
+		anim_tree_coach.set("parameters/reading blend/blend_amount", 0.0)
+		anim_tree_coach.active = true
 	execution_finished.emit()
 
 

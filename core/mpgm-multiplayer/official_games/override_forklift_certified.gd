@@ -677,7 +677,7 @@ func calculate_results():
 		remaining_quota -= tier_areas.size()
 
 
-@rpc("any_peer", "call_local", "reliable")
+@rpc("authority", "call_local", "reliable")
 func disconnect_player_rpc(_network_id: int):
 	if _mpgm_area_members.is_empty():
 		super(_network_id)

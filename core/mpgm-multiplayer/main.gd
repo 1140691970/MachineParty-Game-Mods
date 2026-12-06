@@ -10,6 +10,7 @@ extends Node
 ##   render cleanly on both the loading/briefing screen and the 3D scoreboard!
 
 const MOD_ID := "mpgm-multiplayer"
+const MOD_VERSION := "0.0.3"
 const META_KEY := &"mpgm_multiplayer"
 const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 
@@ -51,7 +52,9 @@ const MULTIPLAYER_OVERRIDES := {
 	"res://minigames/smoke_break/scripts/smoke_break_trolley.gd": "official_games/override_smoke_break_trolley.gd",
 	"res://minigames/smoke_break/components/player/scripts/smoke_break_player.gd": "official_games/override_smoke_break_player.gd",
 	"res://minigames/smoke_break/components/player/scripts/smoke_break_player_anim_handler.gd": "official_games/override_smoke_break_anim_handler.gd",
+	"res://minigames/smoke_break/states/round_play_state.gd": "official_games/override_smoke_break_round_play.gd",
 	"res://minigames/escalator_pit/scripts/escalator_pit.gd": "official_games/override_escalator_pit.gd",
+	"res://minigames/escalator_pit/components/player/scripts/escalator_pit_player.gd": "official_games/override_escalator_pit_player.gd",
 	"res://minigames/burn_recycle/scripts/burn_recycle.gd": "official_games/override_burn_recycle.gd",
 	"res://minigames/burn_recycle/components/player/burn_recycle_player.gd": "official_games/override_burn_recycle_player.gd",
 	"res://minigames/forklift_certified/scripts/forklift_certified.gd": "official_games/override_forklift_certified.gd",
@@ -338,6 +341,7 @@ func get_input_interval(base_interval: float = 0.033) -> float:
 func _publish_meta(loader = null) -> void:
 	var api := {
 		"node": self,
+		"version": MOD_VERSION,
 		"max_players": max_players,
 		"spawn_topup": _spawn_topup,
 		"net_perf": _net_perf,
@@ -425,7 +429,7 @@ func _apply_network_capacity() -> void:
 					human_count = maxi(human_count, (backend.connected_players as Dictionary).size())
 				if steam.has_method("getNumLobbyMembers"):
 					human_count = maxi(human_count, int(steam.call("getNumLobbyMembers", lid)))
-				var expected_limit: int = maxi(human_count, max_players - _bot_count())
+				var expected_limit: int = maxi(human_count, max_players)
 				if steam.has_method("getLobbyMemberLimit"):
 					var cur_limit: int = int(steam.call("getLobbyMemberLimit", lid))
 					if cur_limit > 0 and cur_limit < expected_limit:
@@ -472,7 +476,7 @@ func _process(delta: float) -> void:
 			if _load_gate_accum >= 0.5:
 				_load_gate_accum = 0.0
 				var elapsed_ms: int = Time.get_ticks_msec() - _minigame_load_started_msec
-				_recheck_minigame_load_gate(_active_minigame, elapsed_ms >= 12000)
+				_recheck_minigame_load_gate(_active_minigame, elapsed_ms >= 20000)
 	elif _active_minigame != null:
 		_active_minigame = null
 		_load_gate_accum = 0.0
@@ -527,6 +531,8 @@ func _on_node_added(node: Node) -> void:
 			_on_lobby_entered(node)
 	elif script_path.ends_with("network_manager.gd"):
 		call_deferred("_apply_network_capacity")
+	elif script_path.ends_with("dialog_message_handler.gd"):
+		call_deferred("_mpgm_fix_dialog_wrap", node)
 	elif node.has_signal(&"minigame_ready") or node.has_signal(&"player_scores_finalized"):
 		if node.has_meta(&"mpgm_minigame_hooked"):
 			return
@@ -541,6 +547,14 @@ func _on_node_added(node: Node) -> void:
 			_net_perf.call_deferred("tune_minigame_subtree", node)
 		if _score_balancer != null and node.has_signal(&"player_scores_finalized"):
 			call_deferred("_attach_score_balancer", node)
+
+
+func _mpgm_fix_dialog_wrap(dialog_node: Node) -> void:
+	if dialog_node == null or not is_instance_valid(dialog_node):
+		return
+	var lbl = dialog_node.get("message_label")
+	if lbl is Label:
+		(lbl as Label).autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 
 
 func _attach_score_balancer(minigame_node: Node) -> void:
@@ -575,10 +589,16 @@ func _attach_score_balancer(minigame_node: Node) -> void:
 		sig.disconnect(cb)
 		sig.connect(func(raw_scores: Dictionary) -> void:
 			var out_scores: Dictionary = raw_scores
-			if is_instance_valid(minigame_node) and not bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)) and _score_balancer != null:
-				var live_n: int = int(_net_perf.call("live_player_count")) if _net_perf != null else raw_scores.size()
-				out_scores = _score_balancer.call("normalize_scores_dict", raw_scores, live_n, false)
-				minigame_node.set_meta(&"mpgm_scores_balanced", true)
+			if is_instance_valid(minigame_node) and _score_balancer != null:
+				if bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)):
+					var cached_scores = minigame_node.get_meta(&"mpgm_balanced_scores", null)
+					if cached_scores is Dictionary:
+						out_scores = cached_scores as Dictionary
+				else:
+					var live_n: int = int(_net_perf.call("live_player_count")) if _net_perf != null else raw_scores.size()
+					out_scores = _score_balancer.call("normalize_scores_dict", raw_scores, live_n, false)
+					minigame_node.set_meta(&"mpgm_scores_balanced", true)
+					minigame_node.set_meta(&"mpgm_balanced_scores", out_scores)
 			if cb.is_valid():
 				cb.call(out_scores)
 		, flags)
