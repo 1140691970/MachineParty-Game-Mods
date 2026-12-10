@@ -26,8 +26,12 @@ var mpgm_slot_count: int = _ORIG_SLOTS
 var mpgm_belt_uv_step: float = _ORIG_UV_STEP
 var mpgm_ring_push: float = 0.0
 
-var _mpgm_expanded: bool = false
+var _mpgm_expanded_seats: int = _ORIG_SEATS
 var _mpgm_scenery_hidden: bool = false
+var _mpgm_press0: BurnRecyclePress = null
+var _mpgm_ind0: BurnRecycleIndicator = null
+var _mpgm_belt0: MeshInstance3D = null
+var _mpgm_belt0_xf: Transform3D = Transform3D.IDENTITY
 var _mpgm_belt_base: Array[Transform3D] = []
 var _mpgm_belt_dirs: Array[Vector3] = []
 var _mpgm_score_canvas: CanvasLayer = null
@@ -144,111 +148,119 @@ func _mpgm_place(t: Transform3D, from_seat: int, to_seat: int) -> Transform3D:
 
 
 func _mpgm_expand_stations() -> void:
-	if _mpgm_expanded:
+	if _mpgm_expanded_seats >= mpgm_seats:
 		return
-	_mpgm_expanded = true
 
-	# 1. Presses: renumber vanilla 0..3 -> 0,2,4,6, clone 1,3,5,7 (Overtime ring), then clone 8..mpgm_seats-1.
-	var orig_presses: Array = presses.duplicate()
-	var press0: BurnRecyclePress = null
-	for src in orig_presses:
-		if src == null:
-			continue
-		var old_id: int = src.press_id
-		src.press_id = old_id * 2
-		if src.press_id == 0:
-			press0 = src
-		var dup: BurnRecyclePress = src.duplicate() as BurnRecyclePress
-		dup.name = "MPGMPress%d" % (old_id * 2 + 1)
-		src.get_parent().add_child(dup)
-		dup.global_transform = _mpgm_place(src.global_transform, old_id * 2, old_id * 2 + 1)
-		dup.press_id = old_id * 2 + 1
-		_reresolve_press(src, dup)
-		presses.append(dup)
-	if press0 == null and not orig_presses.is_empty():
-		press0 = orig_presses[0]
-	for s in range(8, mpgm_seats):
-		if press0 == null:
-			break
-		var dup_ex: BurnRecyclePress = press0.duplicate() as BurnRecyclePress
-		dup_ex.name = "MPGMPress%d" % s
-		press0.get_parent().add_child(dup_ex)
-		dup_ex.global_transform = _mpgm_place(press0.global_transform, press0.press_id, s)
-		dup_ex.press_id = s
-		_reresolve_press(press0, dup_ex)
-		presses.append(dup_ex)
+	if _mpgm_expanded_seats <= _ORIG_SEATS:
+		# 1. Presses: renumber vanilla 0..3 -> 0,2,4,6, clone 1,3,5,7 (Overtime ring).
+		var orig_presses: Array = presses.duplicate()
+		for src in orig_presses:
+			if src == null:
+				continue
+			var old_id: int = src.press_id
+			src.press_id = old_id * 2
+			if src.press_id == 0:
+				_mpgm_press0 = src
+			var dup: BurnRecyclePress = src.duplicate() as BurnRecyclePress
+			dup.name = "MPGMPress%d" % (old_id * 2 + 1)
+			src.get_parent().add_child(dup)
+			dup.global_transform = _mpgm_place(src.global_transform, old_id * 2, old_id * 2 + 1)
+			dup.press_id = old_id * 2 + 1
+			_reresolve_press(src, dup)
+			presses.append(dup)
+		if _mpgm_press0 == null and not orig_presses.is_empty():
+			_mpgm_press0 = orig_presses[0]
 
-	# 2. Tally Indicators: same exact ring numbering (0,2,4,6 + 1,3,5,7 + 8..mpgm_seats-1).
-	var orig_inds: Array = indicators.duplicate()
-	var ind0: BurnRecycleIndicator = null
-	for src in orig_inds:
-		if src == null:
-			continue
-		var old_id: int = src.indicator_id
-		src.indicator_id = old_id * 2
-		if src.indicator_id == 0:
-			ind0 = src
-		var dup: BurnRecycleIndicator = src.duplicate() as BurnRecycleIndicator
-		dup.name = "MPGMIndicator%d" % (old_id * 2 + 1)
-		src.get_parent().add_child(dup)
-		dup.global_transform = _mpgm_place(src.global_transform, old_id * 2, old_id * 2 + 1)
-		dup.indicator_id = old_id * 2 + 1
-		indicators.append(dup)
-	if ind0 == null and not orig_inds.is_empty():
-		ind0 = orig_inds[0]
-	for s in range(8, mpgm_seats):
-		if ind0 == null:
-			break
-		var dup_ex: BurnRecycleIndicator = ind0.duplicate() as BurnRecycleIndicator
-		dup_ex.name = "MPGMIndicator%d" % s
-		ind0.get_parent().add_child(dup_ex)
-		dup_ex.global_transform = _mpgm_place(ind0.global_transform, ind0.indicator_id, s)
-		dup_ex.indicator_id = s
-		indicators.append(dup_ex)
+		# 2. Tally Indicators: same exact ring numbering (0,2,4,6 + 1,3,5,7).
+		var orig_inds: Array = indicators.duplicate()
+		for src in orig_inds:
+			if src == null:
+				continue
+			var old_id: int = src.indicator_id
+			src.indicator_id = old_id * 2
+			if src.indicator_id == 0:
+				_mpgm_ind0 = src
+			var dup: BurnRecycleIndicator = src.duplicate() as BurnRecycleIndicator
+			dup.name = "MPGMIndicator%d" % (old_id * 2 + 1)
+			src.get_parent().add_child(dup)
+			dup.global_transform = _mpgm_place(src.global_transform, old_id * 2, old_id * 2 + 1)
+			dup.indicator_id = old_id * 2 + 1
+			indicators.append(dup)
+		if _mpgm_ind0 == null and not orig_inds.is_empty():
+			_mpgm_ind0 = orig_inds[0]
 
-	# 3. Conveyor Belts: anchor seat0 geometrically, reuse vanilla belts on even seats 0,2,4,6, clone others.
-	var anchor := Vector3(
-		_SLOT_FIRST_X + float(_ORIG_SLOTS - 1) * _SLOT_SPACING * 0.5,
-		0.0,
-		_STATION_RADIAL_Z
-	)
-	var seat0: MeshInstance3D = null
-	var best_d: float = INF
-	for b in belts:
-		if b == null:
-			continue
-		var d: float = Vector2((b as Node3D).global_position.x - anchor.x, (b as Node3D).global_position.z - anchor.z).length()
-		if d < best_d:
-			best_d = d
-			seat0 = b as MeshInstance3D
+		# 3. Conveyor Belts: anchor seat0 geometrically, reuse vanilla belts on even seats 0,2,4,6, clone 1,3,5,7.
+		var anchor := Vector3(
+			_SLOT_FIRST_X + float(_ORIG_SLOTS - 1) * _SLOT_SPACING * 0.5,
+			0.0,
+			_STATION_RADIAL_Z
+		)
+		var best_d: float = INF
+		for b in belts:
+			if b == null:
+				continue
+			var d: float = Vector2((b as Node3D).global_position.x - anchor.x, (b as Node3D).global_position.z - anchor.z).length()
+			if d < best_d:
+				best_d = d
+				_mpgm_belt0 = b as MeshInstance3D
 
-	if seat0 != null:
-		var seat0_base_xf: Transform3D = seat0.global_transform
-		var originals: Array = belts.duplicate()
-		var rebuilt: Array[MeshInstance3D] = []
-		_mpgm_belt_base.clear()
-		_mpgm_belt_dirs.clear()
+		if _mpgm_belt0 != null:
+			_mpgm_belt0_xf = _mpgm_belt0.global_transform
+			var originals: Array = belts.duplicate()
+			var rebuilt: Array[MeshInstance3D] = []
+			_mpgm_belt_base.clear()
+			_mpgm_belt_dirs.clear()
+			for s in range(mini(8, mpgm_seats)):
+				var want_xf: Transform3D = _place_from_seat0(_mpgm_belt0_xf, s)
+				var use_belt: MeshInstance3D = null
+				for ob in originals:
+					if ob != null and (ob as Node3D).global_position.distance_to(want_xf.origin) < 0.5:
+						use_belt = ob as MeshInstance3D
+						break
+				if use_belt == null:
+					use_belt = _mpgm_belt0.duplicate() as MeshInstance3D
+					use_belt.name = "MPGMBelt%d" % s
+					_mpgm_belt0.get_parent().add_child(use_belt)
+					use_belt.global_transform = want_xf
+				var belt_mat: Material = use_belt.get_active_material(0)
+				if belt_mat != null:
+					use_belt.set_surface_override_material(0, belt_mat.duplicate())
+				rebuilt.append(use_belt)
+				_mpgm_belt_base.append(use_belt.global_transform)
+				_mpgm_belt_dirs.append(_goods_dir_for_yaw(_seat_yaw_deg(s)))
+			belts = rebuilt
+		_mpgm_expanded_seats = maxi(8, mini(8, mpgm_seats))
 
-		for s in range(mpgm_seats):
-			var want_xf: Transform3D = _place_from_seat0(seat0_base_xf, s)
-			var use_belt: MeshInstance3D = null
-			for ob in originals:
-				if ob != null and (ob as Node3D).global_position.distance_to(want_xf.origin) < 0.5:
-					use_belt = ob as MeshInstance3D
-					break
-			if use_belt == null:
-				use_belt = seat0.duplicate() as MeshInstance3D
-				use_belt.name = "MPGMBelt%d" % s
-				seat0.get_parent().add_child(use_belt)
-				use_belt.global_transform = want_xf
-			var belt_mat: Material = use_belt.get_active_material(0)
-			if belt_mat != null:
-				use_belt.set_surface_override_material(0, belt_mat.duplicate())
-			rebuilt.append(use_belt)
-			_mpgm_belt_base.append(use_belt.global_transform)
+	# Support incremental growth from 8 seats -> 9..12 seats if player_presences grew after _ready().
+	for s in range(_mpgm_expanded_seats, mpgm_seats):
+		if _mpgm_press0 != null:
+			var dup_ex: BurnRecyclePress = _mpgm_press0.duplicate() as BurnRecyclePress
+			dup_ex.name = "MPGMPress%d" % s
+			_mpgm_press0.get_parent().add_child(dup_ex)
+			dup_ex.global_transform = _mpgm_place(_mpgm_press0.global_transform, _mpgm_press0.press_id, s)
+			dup_ex.press_id = s
+			_reresolve_press(_mpgm_press0, dup_ex)
+			presses.append(dup_ex)
+		if _mpgm_ind0 != null:
+			var dup_ind: BurnRecycleIndicator = _mpgm_ind0.duplicate() as BurnRecycleIndicator
+			dup_ind.name = "MPGMIndicator%d" % s
+			_mpgm_ind0.get_parent().add_child(dup_ind)
+			dup_ind.global_transform = _mpgm_place(_mpgm_ind0.global_transform, _mpgm_ind0.indicator_id, s)
+			dup_ind.indicator_id = s
+			indicators.append(dup_ind)
+		if _mpgm_belt0 != null:
+			var want_xf2: Transform3D = _place_from_seat0(_mpgm_belt0_xf, s)
+			var use_belt2: MeshInstance3D = _mpgm_belt0.duplicate() as MeshInstance3D
+			use_belt2.name = "MPGMBelt%d" % s
+			_mpgm_belt0.get_parent().add_child(use_belt2)
+			use_belt2.global_transform = want_xf2
+			var belt_mat2: Material = use_belt2.get_active_material(0)
+			if belt_mat2 != null:
+				use_belt2.set_surface_override_material(0, belt_mat2.duplicate())
+			belts.append(use_belt2)
+			_mpgm_belt_base.append(use_belt2.global_transform)
 			_mpgm_belt_dirs.append(_goods_dir_for_yaw(_seat_yaw_deg(s)))
-
-		belts = rebuilt
+	_mpgm_expanded_seats = mpgm_seats
 
 
 func _mpgm_fit_belts(slots: int) -> void:
@@ -278,52 +290,50 @@ func _mpgm_invisible_material() -> StandardMaterial3D:
 
 
 func _mpgm_hide_scenery() -> void:
-	if _mpgm_scenery_hidden:
-		return
-	_mpgm_scenery_hidden = true
-
-	var mw := find_child("main walls", true, false) as MeshInstance3D
-	if mw != null and mw.mesh != null:
-		var floor_i: int = -1
-		for i in range(mw.mesh.get_surface_count()):
-			var mat: Material = mw.mesh.surface_get_material(i)
-			if mat != null and String(mat.resource_name) == _FLOOR_MATERIAL_NAME:
-				floor_i = i
-				break
-		if floor_i >= 0:
+	if not _mpgm_scenery_hidden:
+		_mpgm_scenery_hidden = true
+		var mw := find_child("main walls", true, false) as MeshInstance3D
+		if mw != null and mw.mesh != null:
+			var floor_i: int = -1
 			for i in range(mw.mesh.get_surface_count()):
-				if i != floor_i:
-					mw.set_surface_override_material(i, _mpgm_invisible_material())
-			mw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		if mpgm_seats > 8:
-			# Extend floor horizontally so outer opposite stations (R ~ 21m) stand cleanly on floor tiles.
-			mw.scale = Vector3(1.45, 1.0, 1.45)
+				var mat: Material = mw.mesh.surface_get_material(i)
+				if mat != null and String(mat.resource_name) == _FLOOR_MATERIAL_NAME:
+					floor_i = i
+					break
+			if floor_i >= 0:
+				for i in range(mw.mesh.get_surface_count()):
+					if i != floor_i:
+						mw.set_surface_override_material(i, _mpgm_invisible_material())
+				mw.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 
-	var inc := find_child("incinerator", true, false) as Node3D
-	if inc != null:
-		inc.visible = false
-	if mw != null and mw.mesh != null and get_node_or_null("MPGMFloorCenterPatch") == null:
-		var floor_src: Material = null
-		for i in range(mw.mesh.get_surface_count()):
-			var mat_f: Material = mw.mesh.surface_get_material(i)
-			if mat_f != null and String(mat_f.resource_name) == _FLOOR_MATERIAL_NAME:
-				floor_src = mat_f
-				break
-		if floor_src is StandardMaterial3D:
-			var patch_mat := (floor_src as StandardMaterial3D).duplicate() as StandardMaterial3D
-			patch_mat.uv1_triplanar = true
-			patch_mat.uv1_world_triplanar = true
-			var patch := MeshInstance3D.new()
-			patch.name = "MPGMFloorCenterPatch"
-			var bm := BoxMesh.new()
-			bm.size = Vector3(5.6, 0.04, 5.6)
-			bm.material = patch_mat
-			patch.mesh = bm
-			add_child(patch)
-			patch.global_position = Vector3(0.0, -0.025, 0.0)
+		var inc := find_child("incinerator", true, false) as Node3D
+		if inc != null:
+			inc.visible = false
+		if mw != null and mw.mesh != null and get_node_or_null("MPGMFloorCenterPatch") == null:
+			var floor_src: Material = null
+			for i in range(mw.mesh.get_surface_count()):
+				var mat_f: Material = mw.mesh.surface_get_material(i)
+				if mat_f != null and String(mat_f.resource_name) == _FLOOR_MATERIAL_NAME:
+					floor_src = mat_f
+					break
+			if floor_src is StandardMaterial3D:
+				var patch_mat := (floor_src as StandardMaterial3D).duplicate() as StandardMaterial3D
+				patch_mat.uv1_triplanar = true
+				patch_mat.uv1_world_triplanar = true
+				var patch := MeshInstance3D.new()
+				patch.name = "MPGMFloorCenterPatch"
+				var bm := BoxMesh.new()
+				bm.size = Vector3(5.6, 0.04, 5.6)
+				bm.material = patch_mat
+				patch.mesh = bm
+				add_child(patch)
+				patch.global_position = Vector3(0.0, -0.025, 0.0)
 
-	# Keep static frames for <= 8P (Overtime behavior); for > 8P add lights for outer opposite ring.
+	# Keep static frames for <= 8P (Overtime behavior); for > 8P scale floor and add lights for outer opposite ring.
 	if mpgm_seats > 8:
+		var mw2 := find_child("main walls", true, false) as MeshInstance3D
+		if mw2 != null:
+			mw2.scale = Vector3(1.45, 1.0, 1.45)
 		var cs := get_node_or_null("clientside visuals parent") as Node3D
 		if cs != null and cs.get_node_or_null("MPGMPerimLight0") == null:
 			for li in range(4):
@@ -359,7 +369,7 @@ func zz_mpgm_sync_rpc(seats: int, slots: int, ring_push: float) -> void:
 	mpgm_ring_push = ring_push
 	_mpgm_calc_uv_step()
 	if mpgm_seats > _ORIG_SEATS:
-		if not _mpgm_expanded:
+		if _mpgm_expanded_seats < mpgm_seats:
 			_mpgm_expand_stations()
 		_mpgm_fit_belts(mpgm_slot_count)
 		_mpgm_hide_scenery()
@@ -370,7 +380,7 @@ func spawn_players():
 	_unlock_spawners(self)
 	_mpgm_init_params()
 	if mpgm_seats > _ORIG_SEATS:
-		if not _mpgm_expanded:
+		if _mpgm_expanded_seats < mpgm_seats:
 			_mpgm_expand_stations()
 		_mpgm_fit_belts(mpgm_slot_count)
 		_mpgm_hide_scenery()

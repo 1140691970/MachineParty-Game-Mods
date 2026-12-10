@@ -141,6 +141,9 @@ func update_interact(delta: float):
 
 
 func update_has_knife(_delta: float):
+	# Bots drive attacks via KnifeOfficeBrain; skip DynamicInput so host/local input never triggers bot attacks.
+	if _mpgm_is_bot_player():
+		return
 	# Block stabbing while the search phase is still open (multi-syringe waiting phase).
 	if game_reference != null and not game_reference.searching_disabled:
 		return
@@ -150,9 +153,12 @@ func update_has_knife(_delta: float):
 @rpc("any_peer", "call_local", "reliable")
 func set_has_item_rpc(_has_item: bool, _equip_item: bool = true):
 	if not _equip_item and _has_item:
-		# Hidden pre-hunt hold: record ownership without revealing syringe model or infected speed.
+		# Hidden pre-hunt hold or claw-infected player: record ownership without showing syringe model.
 		has_item = true
 		is_holding_syringe = false
+		is_infected = true
+		if syringe_in_hand != null:
+			syringe_in_hand.visible = false
 		return
 	super(_has_item, _equip_item)
 

@@ -32,10 +32,14 @@ func enter(_msg: Dictionary = {}) -> void:
 			state_machine.call_deferred("transition_to", &"Idle", {"after_break": true})
 		return
 
+	# Bind BEFORE super.enter(_msg): when timed_out == true, super.enter() synchronously
+	# transitions to BreakSpine and Attached.exit() clears owner.attached_to to null.
+	if multiplayer.is_server() and target != null and is_instance_valid(target):
+		owner.zz_mpgm_bind_rpc.rpc(target.get_path())
+
 	super.enter(_msg)
 
 	if multiplayer.is_server() and owner.attached_to != null and is_instance_valid(owner.attached_to):
-		owner.zz_mpgm_bind_rpc.rpc(owner.attached_to.get_path())
 		# Ensure fuse timer is armed if super entered Attached without a running fuse and not timed out yet.
 		if state_machine != null and state_machine.current_state == self \
 				and owner.activation_timer != null and owner.activation_timer.is_stopped():

@@ -13,9 +13,11 @@ func enter(_msg: Dictionary = {}) -> void:
 		state_machine.call_deferred("transition_to", &"Idle", {"after_break": true})
 		return
 
-	if multiplayer.is_server() and owner.game_instance != null and owner.game_instance.has_method("mpgm_claim_retire"):
-		if owner.game_instance.mpgm_claim_retire(t):
-			owner.mpgm_retired = true
+	if multiplayer.is_server():
+		owner.zz_mpgm_bind_rpc.rpc(t.get_path())
+		if owner.game_instance != null and owner.game_instance.has_method("mpgm_claim_retire"):
+			if owner.game_instance.mpgm_claim_retire(t):
+				owner.mpgm_retired = true
 
 	super.enter(_msg)
 

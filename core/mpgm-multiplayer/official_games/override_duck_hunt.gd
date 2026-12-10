@@ -31,6 +31,11 @@ var _mpgm_bot_heartbeat: float = 0.0
 var _mpgm_last_sent_ducks: Dictionary = {} # nid -> [pos, yaw, moving, crouching, alive]
 var _mpgm_remote_duck_targets: Dictionary = {} # nid -> {pos, yaw, moving, crouching, alive}
 var _mpgm_remote_duck_nodes: Dictionary = {} # nid -> Node3D
+var _mpgm_play_active: bool = false
+var _mpgm_round_play_elapsed: float = 0.0
+var _mpgm_bot_only_elapsed: float = 0.0
+var _mpgm_round_timeout_triggered: bool = false
+var _mpgm_bot_duck_progress: Dictionary = {} # nid -> [best_z, stall_t]
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -75,6 +80,14 @@ func _on_mpgm_countdown_started() -> void:
 func _on_mpgm_state_transitioned(state_name: StringName) -> void:
 	if state_name == &"Countdown" or state_name == &"Play":
 		_enable_all_hunters_aim()
+	if state_name == &"Play":
+		_mpgm_play_active = true
+		_mpgm_round_play_elapsed = 0.0
+		_mpgm_bot_only_elapsed = 0.0
+		_mpgm_round_timeout_triggered = false
+		_mpgm_bot_duck_progress.clear()
+	elif state_name == &"Reset" or state_name == &"Finished":
+		_mpgm_play_active = false
 
 
 func _enable_all_hunters_aim() -> void:
@@ -171,7 +184,7 @@ func _ensure_duck_spawns(needed: int) -> void:
 
 
 func _pick_hunters_preferring_humans(hunter_want: int) -> Array[int]:
-	if possible_hunters.size() < hunter_want:
+	if possible_hunters.is_empty() and int(current_round) == 0:
 		for raw_id in PlayerManager.player_presences.keys():
 			var pid: int = int(raw_id)
 			if not possible_hunters.has(pid):
@@ -180,6 +193,8 @@ func _pick_hunters_preferring_humans(hunter_want: int) -> Array[int]:
 	var bots: Array[int] = []
 	for pid in possible_hunters:
 		var id: int = int(pid)
+		if not PlayerManager.player_presences.has(id):
+			continue
 		if _is_bot_id(id):
 			bots.append(id)
 		else:
@@ -187,13 +202,14 @@ func _pick_hunters_preferring_humans(hunter_want: int) -> Array[int]:
 	humans.shuffle()
 	bots.shuffle()
 
+	var target_cnt: int = mini(hunter_want, humans.size() + bots.size())
 	var picked: Array[int] = []
 	for id in humans:
-		if picked.size() >= hunter_want:
+		if picked.size() >= target_cnt:
 			break
 		picked.append(id)
 	for id in bots:
-		if picked.size() >= hunter_want:
+		if picked.size() >= target_cnt:
 			break
 		picked.append(id)
 	for id in picked:
@@ -223,23 +239,29 @@ func _auto_ack_bots_and_arm_failsafe() -> void:
 		, CONNECT_ONE_SHOT)
 
 
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_reset_round_cache_rpc() -> void:
+	_mpgm_remote_duck_targets.clear()
+	_mpgm_remote_duck_nodes.clear()
+	_mpgm_last_sent_ducks.clear()
+	_mpgm_bot_duck_progress.clear()
+	_mpgm_play_active = false
+	_mpgm_round_play_elapsed = 0.0
+	_mpgm_bot_only_elapsed = 0.0
+	_mpgm_round_timeout_triggered = false
+
+
 func spawn_players():
 	_unlock_spawners(self)
 	_mpgm_round_transitioned = false
 	_mpgm_ducks_killed = 0
 	_mpgm_hunter_points_awarded = 0
+	if GameManager.local_game:
+		zz_mpgm_reset_round_cache_rpc()
+	elif multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		zz_mpgm_reset_round_cache_rpc.rpc()
 
 	var total: int = PlayerManager.player_presences.size()
-	if total <= 5 and duck_player_spawn_positions != null and duck_player_spawn_positions.get_child_count() >= maxi(total - 1, 1):
-		_hunter_players.clear()
-		zz_mpgm_sync_hunter_stools_rpc.rpc([], Vector3.FORWARD)
-		await super()
-		if is_instance_valid(hunter_player):
-			_hunter_players.append(hunter_player)
-		_mpgm_initial_ducks = maxi(duck_players.size(), 1)
-		_schedule_initial_bot_duck_sync()
-		_auto_ack_bots_and_arm_failsafe()
-		return
 
 	if GameManager.local_game:
 		local_handler.clear_views()
@@ -249,6 +271,7 @@ func spawn_players():
 
 	players_acknowledged.clear()
 	duck_players.clear()
+	local_duck_players.clear()
 	players.clear()
 	_hunter_players.clear()
 	var player_presence: PlayerPresence
@@ -264,7 +287,10 @@ func spawn_players():
 			hunter_names.append(String(PlayerManager.player_presences[hid].network_name))
 
 	set_hunter_name_rpc.rpc(", ".join(hunter_names))
-	zz_mpgm_set_ambient_light_rpc.rpc(hunter_ids)
+	if GameManager.local_game:
+		set_local_lights()
+	else:
+		zz_mpgm_set_ambient_light_rpc.rpc(hunter_ids)
 	_ensure_duck_spawns(maxi(total - hunter_ids.size(), 1))
 
 	var spawn_positions: Array = duck_player_spawn_positions.get_children()
@@ -344,13 +370,37 @@ func acknowledge_role_rpc(_network_id: int):
 	if players_acknowledged.size() >= PlayerManager.player_presences.size():
 		_mpgm_round_transitioned = true
 		if current_round == 0:
+			first_round = false
 			state_machine.transition_to_rpc.rpc(&"Round", {"round": round_number, "total": total_rounds})
 		else:
+			first_round = false
 			state_machine.transition_to_rpc.rpc(&"RoleReveal")
+
+
+func _on_player_finished(_network_id: int):
+	_mpgm_bot_only_elapsed = 0.0
+	_mpgm_bot_duck_progress.erase(_network_id)
+	super(_network_id)
 
 
 func _on_player_died(_network_id: int):
 	if not duck_players.has(_network_id):
+		return
+	_mpgm_bot_only_elapsed = 0.0
+	_mpgm_bot_duck_progress.erase(_network_id)
+	if not is_instance_valid(hunter_player) and not _hunter_players.is_empty():
+		for h in _hunter_players:
+			if is_instance_valid(h):
+				hunter_player = h
+				break
+	if not is_instance_valid(hunter_player) or hunter_player.player_presence == null:
+		duck_players.erase(_network_id)
+		if GameManager.local_game and local_duck_players.has(_network_id):
+			local_duck_players.erase(_network_id)
+		if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+			remove_spectate_player_rpc.rpc(_network_id)
+		players_shot.append(_network_id)
+		check_game_end()
 		return
 	var primary_id: int = -1
 	var pre_score: int = 0
@@ -380,6 +430,77 @@ func _on_player_died(_network_id: int):
 				if is_instance_valid(h) and h.player_presence != null:
 					var hid: int = int(h.player_presence.network_id)
 					player_scores[hid] = int(player_scores.get(hid, 0)) + 1
+
+
+@rpc("any_peer", "call_local", "reliable")
+func remove_player_rpc(_network_id: int):
+	var player_instance = null
+	for p in players:
+		if is_instance_valid(p) and "player_presence" in p:
+			var pres = p.get("player_presence")
+			if pres != null and "network_id" in pres and int(pres.get("network_id")) == _network_id:
+				player_instance = p
+				break
+
+	_mpgm_remote_duck_targets.erase(_network_id)
+	_mpgm_remote_duck_nodes.erase(_network_id)
+	_mpgm_last_sent_ducks.erase(_network_id)
+	_mpgm_bot_duck_progress.erase(_network_id)
+	possible_hunters.erase(_network_id)
+	players_acknowledged.erase(_network_id)
+
+	if player_instance != null and is_instance_valid(player_instance):
+		if player_instance is DuckHuntDuckPlayer:
+			if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+				remove_spectate_player_rpc.rpc(_network_id)
+			duck_players.erase(_network_id)
+			local_duck_players.erase(_network_id)
+		elif player_instance is DuckHuntHunterPlayer:
+			_hunter_players.erase(player_instance)
+			hunter_player = _hunter_players[0] if not _hunter_players.is_empty() else null
+			duck_player_count = maxi(duck_player_count - 1, 0)
+		players.erase(player_instance)
+		player_instance.queue_free()
+	else:
+		duck_players.erase(_network_id)
+		local_duck_players.erase(_network_id)
+
+
+func player_disconnected(_network_id: int):
+	if not is_all_player_loaded:
+		possible_hunters.erase(_network_id)
+		players_acknowledged.erase(_network_id)
+		return
+	super(_network_id)
+
+
+func _prune_invalid_round_actors() -> void:
+	var dead_duck_keys: Array = []
+	for raw_nid in duck_players.keys():
+		var d = duck_players[raw_nid]
+		if d == null or not is_instance_valid(d) or (d is Node and (d as Node).is_queued_for_deletion()):
+			dead_duck_keys.append(raw_nid)
+	for raw_nid in dead_duck_keys:
+		duck_players.erase(raw_nid)
+
+	var valid_hunters: Array[DuckHuntHunterPlayer] = []
+	for h in _hunter_players:
+		if h != null and is_instance_valid(h) and not (h as Node).is_queued_for_deletion():
+			valid_hunters.append(h)
+	_hunter_players = valid_hunters
+	hunter_player = _hunter_players[0] if not _hunter_players.is_empty() else null
+
+
+func check_game_end():
+	if not is_all_player_loaded:
+		return
+	_prune_invalid_round_actors()
+	if resetting:
+		return
+	if not duck_players.is_empty() and not _hunter_players.is_empty():
+		return
+	_mpgm_play_active = false
+	super()
 
 
 @rpc("authority", "call_local", "reliable")
@@ -564,10 +685,92 @@ func zz_mpgm_sync_bot_ducks_reliable_rpc(batch: Array) -> void:
 	_ingest_bot_ducks_batch(batch, true)
 
 
+func _mpgm_resolve_stalled_ducks(prefer_finish_in_tunnel: bool) -> void:
+	for raw_nid in duck_players.keys().duplicate():
+		var d = duck_players.get(raw_nid)
+		if not (d is Node3D) or not is_instance_valid(d):
+			duck_players.erase(raw_nid)
+			continue
+		var d3: Node3D = d as Node3D
+		if prefer_finish_in_tunnel and d3.global_position.z <= -24.0 and d.has_method("set_finished_rpc"):
+			d.set_finished_rpc.rpc()
+		elif d.has_method("shot_rpc"):
+			d.shot_rpc.rpc(99)
+	if not duck_players.is_empty():
+		duck_players.clear()
+		check_game_end()
+
+
+func _mpgm_tick_round_failsafe(delta: float) -> void:
+	if not _mpgm_play_active or resetting or _mpgm_round_timeout_triggered:
+		return
+	_prune_invalid_round_actors()
+	if duck_players.is_empty() or _hunter_players.is_empty():
+		check_game_end()
+		return
+
+	_mpgm_round_play_elapsed += delta
+	if _mpgm_round_play_elapsed >= 150.0:
+		_mpgm_round_timeout_triggered = true
+		_mpgm_resolve_stalled_ducks(true)
+		return
+
+	var all_bots_left: bool = true
+	for raw_nid in duck_players.keys():
+		if not _is_bot_id(int(raw_nid)):
+			all_bots_left = false
+			break
+
+	if not all_bots_left:
+		_mpgm_bot_only_elapsed = 0.0
+		_mpgm_bot_duck_progress.clear()
+		return
+
+	_mpgm_bot_only_elapsed += delta
+	for raw_nid in duck_players.keys():
+		var nid: int = int(raw_nid)
+		var d = duck_players[raw_nid]
+		if not (d is Node3D) or not is_instance_valid(d):
+			continue
+		var pos: Vector3 = (d as Node3D).global_position
+		if not _mpgm_bot_duck_progress.has(nid):
+			_mpgm_bot_duck_progress[nid] = [pos.z, 0.0]
+			continue
+		var entry: Array = _mpgm_bot_duck_progress[nid] as Array
+		var best_z: float = float(entry[0])
+		var stall_t: float = float(entry[1])
+		if pos.z < best_z - 1.5:
+			_mpgm_bot_duck_progress[nid] = [pos.z, 0.0]
+		else:
+			stall_t += delta
+			if stall_t >= 12.0 and d.has_method("teleport_rpc"):
+				var rescue_pos := Vector3(
+					randf_range(-1.2, 1.2),
+					0.5,
+					-33.6
+				) if pos.z <= -24.0 else Vector3(
+					randf_range(-1.6, 1.6),
+					0.5,
+					clampf(pos.z - 3.5, -24.0, -10.5)
+				)
+				d.teleport_rpc.rpc(rescue_pos)
+				_mpgm_bot_duck_progress[nid] = [rescue_pos.z, 0.0]
+			else:
+				_mpgm_bot_duck_progress[nid] = [best_z, stall_t]
+
+	if _mpgm_bot_only_elapsed >= 45.0:
+		_mpgm_round_timeout_triggered = true
+		_mpgm_resolve_stalled_ducks(true)
+
+
 func _physics_process(delta: float) -> void:
-	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer():
+	if GameManager.local_game:
+		_mpgm_tick_round_failsafe(delta)
+		return
+	if multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	if multiplayer.is_server():
+		_mpgm_tick_round_failsafe(delta)
 		if duck_players.is_empty() or multiplayer.get_peers().is_empty():
 			return
 		_mpgm_bot_sync_accum += delta

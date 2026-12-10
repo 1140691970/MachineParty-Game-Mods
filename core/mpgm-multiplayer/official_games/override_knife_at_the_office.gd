@@ -517,17 +517,55 @@ func _mpgm_begin_hunting_phase() -> void:
 	if tree == null or not is_inside_tree():
 		return
 	await tree.create_timer(1.5).timeout
-	if not is_inside_tree():
+	if not is_inside_tree() or _mpgm_round_ended:
 		return
 
-	light_handler.transition_to_dark_rpc.rpc()
+	if light_handler != null and is_instance_valid(light_handler):
+		light_handler.transition_to_dark_rpc.rpc()
 	await tree.create_timer(3.0).timeout
-	if not is_inside_tree():
+	if not is_inside_tree() or _mpgm_round_ended:
 		return
 
 	var alive_count: int = maxi(active_players.size() - infected_players.size(), 0)
-	countdown_handler.set_active_rpc.rpc(alive_count)
+	if countdown_handler != null and is_instance_valid(countdown_handler):
+		countdown_handler.set_active_rpc.rpc(alive_count)
 	enable_player_fow_rpc.rpc()
+
+
+func player_disconnected(_network_id: int):
+	remove_player_rpc.rpc(_network_id)
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0).timeout
+	if not is_inside_tree() or not is_all_player_loaded:
+		return
+	check_game_end()
+
+
+@rpc("any_peer", "call_local", "reliable")
+func remove_player_rpc(_network_id: int):
+	infected_players.erase(_network_id)
+	_mpgm_found_syringes.erase(_network_id)
+	super(_network_id)
+	if multiplayer.is_server() and hunting_phase and countdown_handler != null and is_instance_valid(countdown_handler):
+		var alive_uninfected: int = maxi(active_players.size() - infected_players.size(), 0)
+		countdown_handler.update_alive_indicator_rpc.rpc(alive_uninfected)
+
+
+func check_game_end():
+	var stale: Array = []
+	for raw_id in active_players.keys():
+		var p = active_players[raw_id]
+		if p == null or not is_instance_valid(p):
+			stale.append(raw_id)
+	for raw_id in stale:
+		active_players.erase(raw_id)
+		infected_players.erase(int(raw_id))
+	for idx in range(infected_players.size() - 1, -1, -1):
+		if not active_players.has(infected_players[idx]):
+			infected_players.remove_at(idx)
+	super()
 
 
 @rpc("any_peer", "call_local", "reliable")

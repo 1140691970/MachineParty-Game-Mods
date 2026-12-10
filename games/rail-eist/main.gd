@@ -66,19 +66,32 @@ static func _controls_data() -> Array:
 func _build_icon() -> Texture2D:
 	if _icon_texture != null:
 		return _icon_texture
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color("#161922"))
-	for y in range(64):
-		for x in range(64):
-			if x < 3 or x > 60 or y < 3 or y > 60:
-				img.set_pixel(x, y, Color("#FF4B33"))
-			elif y >= 22 and y <= 34 and abs(x - 32) <= 20:
-				img.set_pixel(x, y, Color("#9AA2AE"))
-			elif y >= 36 and y <= 56 and abs(x - 32) <= (y - 36) + 3:
-				img.set_pixel(x, y, Color("#FF2A1C"))
-	_icon_texture = ImageTexture.create_from_image(img)
+	var img := Image.new()
+	var err: int = img.load_svg_from_string("""
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+	  <rect width="256" height="256" fill="#000"/>
+	  <g fill="#e5e5e5">
+	    <rect x="123" y="12" width="10" height="22" rx="3"/>
+	    <polygon points="64,30 76,22 90,42 78,50"/>
+	    <polygon points="192,30 180,22 166,42 178,50"/>
+	    <polygon points="90,48 166,48 190,80 128,136 66,80" stroke="#000" stroke-width="10" stroke-linejoin="round"/>
+	    <line x1="72" y1="80" x2="184" y2="80" stroke="#000" stroke-width="8"/>
+	    <polyline points="104,48 96,80 128,130 160,80 152,48" fill="none" stroke="#000" stroke-width="7" stroke-linejoin="round"/>
+	    <rect x="78" y="144" width="100" height="14" rx="2"/>
+	    <rect x="64" y="168" width="128" height="16" rx="2"/>
+	    <rect x="46" y="194" width="164" height="18" rx="3"/>
+	    <rect x="28" y="222" width="200" height="20" rx="3"/>
+	    <polygon points="88,132 106,132 68,244 40,244" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+	    <polygon points="150,132 168,132 216,244 188,244" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+	  </g>
+	</svg>""")
+	if err == OK and not img.is_empty():
+		_icon_texture = ImageTexture.create_from_image(img)
+		return _icon_texture
+	var fb := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	fb.fill(Color("#000000"))
+	_icon_texture = ImageTexture.create_from_image(fb)
 	return _icon_texture
-
 
 func _build_packed_scene() -> PackedScene:
 	if _packed_scene != null:

@@ -19,6 +19,8 @@ const _DEVICE_TINT: Array[Color] = [
 	Color(1.0, 0.65, 0.15),
 ]
 const _POOL_BY_COUNT := {
+	2: 8,
+	3: 10,
 	4: 10,
 	5: 13,
 	6: 16,
@@ -53,10 +55,55 @@ const _POOL_BAKED: Array = [
 ]
 
 var _mpgm_devices: Array = []
+var _mpgm_active_device_count: int = 1
 var _mpgm_kills_started: int = 0
 var _mpgm_retired_count: int = 0
 var _mpgm_counted_victims: Array = []
 var _mpgm_retrying: Dictionary = {}
+var _mpgm_orphan_timers: Dictionary = {}
+
+
+func _physics_process(delta: float) -> void:
+	super._physics_process(delta)
+	if not multiplayer.is_server() or not playing or finished:
+		return
+	var stale_ids: Array = []
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if p == null or not is_instance_valid(p):
+			stale_ids.append(nid)
+	for nid in stale_ids:
+		active_players.erase(nid)
+		_mpgm_orphan_timers.erase(nid)
+	if not stale_ids.is_empty() and is_all_player_loaded and active_players.size() <= 1:
+		check_game_end()
+		return
+
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if not p.active or not p.has_spine_breaker:
+			_mpgm_orphan_timers.erase(nid)
+			continue
+		var owned := false
+		for d in _mpgm_devices:
+			if not is_instance_valid(d) or ("mpgm_retired" in d and d.mpgm_retired):
+				continue
+			if d.attached_to == p:
+				owned = true
+				break
+			if d.state_machine != null and d.state_machine.current_state != null:
+				if String(d.state_machine.current_state.name) == "BreakSpine" and d.state_machine.current_state.get("target") == p:
+					owned = true
+					break
+		if owned:
+			_mpgm_orphan_timers.erase(nid)
+		else:
+			var acc: float = float(_mpgm_orphan_timers.get(nid, 0.0)) + delta
+			if acc >= 0.6:
+				_mpgm_orphan_timers.erase(nid)
+				p.set_spine_breaker_rpc.rpc(false)
+			else:
+				_mpgm_orphan_timers[nid] = acc
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -144,6 +191,7 @@ func spawn_players():
 	_mpgm_retired_count = 0
 	_mpgm_counted_victims.clear()
 	_mpgm_retrying.clear()
+	_mpgm_orphan_timers.clear()
 	zz_mpgm_device_reset_rpc.rpc()
 
 	if player_spawn_positions_node != null and player_spawn_positions_node.get_child_count() < want_count:
@@ -184,7 +232,7 @@ func _place_devices_away(player_pts: Array) -> void:
 	var pool: Array = _POOL_BAKED.slice(0, enabled)
 	pool.shuffle()
 	for d in _mpgm_devices:
-		if not is_instance_valid(d):
+		if not is_instance_valid(d) or ("mpgm_retired" in d and d.mpgm_retired):
 			continue
 		var best_spot = null
 		for gap in [8.0, 6.0, 4.0, 2.5]:
@@ -242,6 +290,7 @@ func zz_mpgm_ensure_devices_rpc(want_devs: int) -> void:
 	if device == null or not is_instance_valid(device):
 		return
 	want_devs = clampi(want_devs, 1, 3)
+	_mpgm_active_device_count = want_devs
 	while _mpgm_devices.size() < want_devs:
 		var ps := load(_DEVICE_SCENE) as PackedScene
 		if ps == null:
@@ -285,7 +334,8 @@ func zz_mpgm_ensure_devices_rpc(want_devs: int) -> void:
 
 @rpc("authority", "call_local", "reliable")
 func zz_mpgm_device_reset_rpc() -> void:
-	for d in _mpgm_devices:
+	for i in _mpgm_devices.size():
+		var d = _mpgm_devices[i]
 		if not is_instance_valid(d):
 			continue
 		if d.attached_to != null and is_instance_valid(d.attached_to):
@@ -300,15 +350,36 @@ func zz_mpgm_device_reset_rpc() -> void:
 			if victim.has_method("set_spinebreaker_visuals"):
 				victim.set_spinebreaker_visuals()
 
-		if "mpgm_retired" in d:
-			d.mpgm_retired = false
 		d.attached_to = null
 		d.is_attached = false
 		d.breaking_spine = false
+		d.players_in_proximity.clear()
+		if d.activation_timer != null:
+			d.activation_timer.stop()
+		if d.light_animation_player != null:
+			d.light_animation_player.stop()
+
+		if i >= _mpgm_active_device_count:
+			if "mpgm_retired" in d:
+				d.mpgm_retired = true
+			d.can_kick = false
+			d.can_proximity_target = false
+			d.can_proximity_attach = false
+			d.visible = false
+			d.global_position = Vector3(0.0, -100.0, 0.0)
+			if "velocity" in d:
+				d.velocity = Vector3.ZERO
+			d.set_collision_layer_value(1, false)
+			d.set_collision_mask_value(1, false)
+			if multiplayer.is_server() and d.state_machine != null:
+				d.state_machine.transition_to(&"Idle")
+			continue
+
+		if "mpgm_retired" in d:
+			d.mpgm_retired = false
 		d.can_kick = true
 		d.can_proximity_target = true
 		d.can_proximity_attach = true
-		d.players_in_proximity.clear()
 		d.visible = true
 		d.set_collision_layer_value(1, true)
 		d.set_collision_mask_value(1, true)
@@ -502,12 +573,17 @@ func mpgm_claim_retire(victim = null) -> bool:
 			_mpgm_counted_victims.append(vid)
 
 	_mpgm_kills_started += 1
-	var total_devs := _mpgm_devices.size()
+	var total_devs := clampi(_mpgm_active_device_count, 1, _mpgm_devices.size())
 	if total_devs < 2 or _mpgm_retired_count >= total_devs - 1:
 		return false
 
-	var n: int = (player_count if player_count > 0 else PlayerManager.player_presences.size())
-	var rem_after: int = n - _mpgm_kills_started
+	var rem_after: int = 0
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if p == null or not is_instance_valid(p) or not p.active:
+			continue
+		if not _mpgm_counted_victims.has(int(nid)):
+			rem_after += 1
 	if total_devs == 2:
 		if rem_after <= 2:
 			_mpgm_retired_count += 1
@@ -536,6 +612,14 @@ func player_disconnected(_network_id: int):
 
 
 func check_game_end():
+	var stale_ids: Array = []
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if p == null or not is_instance_valid(p):
+			stale_ids.append(nid)
+	for nid in stale_ids:
+		active_players.erase(nid)
+		_mpgm_orphan_timers.erase(nid)
 	if finished or active_players.size() > 1:
 		return
 	finished = true

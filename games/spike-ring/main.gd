@@ -1,24 +1,17 @@
 extends Node
 
 ## MPML API v2 Entry Point for Spike Ring (尖刺圆环).
-## Registers into the shared Multi-Minigame Coexistence Hub (ADR-015) on a REAL
-## vanilla slot (BurnRecycle = 17), exactly like Roller Carnival (6) and Bubble
-## Blitz (8): the packed scene and icon replace the vanilla resources at their
-## original paths via take_over_path(), so the official load_minigame(), playlist,
-## CRT picker and overlay mods (e.g. Overtime) all keep working on a known id.
-## A synthetic high slot (>= 100) is NOT used: Overtime's compiled game.gdc
-## treats unknown identifiers as invalid and falls back to ChiselGauntlet (0).
-## Hub overrides and optional team_support are provided by mpm-core (>= v0.2.0).
+## Registers into the shared Multi-Minigame Coexistence Hub (mpm-core Hub v2+)
+## using dynamic custom slot allocation (>= 1000) so the official BurnRecycle
+## minigame (slot 17) stays visible and playable in playlists and CRT picker.
 
 const MOD_ID := "spike-ring"
-const TARGET_SLOT_ID := 17                   # Globals.MinigameIdentifier.BurnRecycle
-const TARGET_SCENE_PATH := "res://minigames/burn_recycle/burn_recycle.tscn"
-const TARGET_ICON_PATH := "res://minigames/intermission_new/minigame_icons/minigame icon_burn recycle.png"
 const REG_RES_DIR := "res://mods_spike_ring/"
 const DEFAULT_ROUNDS := 2                   # 两关：自动切换机关配置与难度倍率
 
 var _loader = null
 var _mod_dir: String = ""
+var _slot_id: int = -1
 var _config_script = null
 var _meshes_script = null
 var _game_script = null
@@ -26,6 +19,7 @@ var _registered_scripts: Dictionary = {}
 var _packed_minigame_scene: PackedScene = null
 var _icon_texture: Texture2D = null
 var _official_script: GDScript
+var _added_playlist_entry: Resource = null
 
 
 static func _display_name() -> String:
@@ -99,10 +93,6 @@ func _try_register(loader) -> void:
 		return
 	if _meshes_script != null:
 		_icon_texture = _meshes_script.build_spike_ring_icon()
-		if _icon_texture != null:
-			_icon_texture.take_over_path(TARGET_ICON_PATH)
-			if ResourceLoader.load(TARGET_ICON_PATH) != _icon_texture:
-				_loader.note(MOD_ID + ": icon not cached at " + TARGET_ICON_PATH)
 
 	_register_into_hub(loader)
 
@@ -117,7 +107,7 @@ func _try_register(loader) -> void:
 		if reg is Dictionary:
 			reg[MOD_ID] = REG_RES_DIR + "spike_ring_game.gd"
 
-	loader.note(MOD_ID + ": initialized via mpm-core Hub v3 (slot BurnRecycle=17)")
+	loader.note("%s: initialized via mpm-core Hub v2 (slot=%d, mode=both, allow_local_couch=true)" % [MOD_ID, _slot_id])
 
 
 func _mod_ready(loader) -> void:
@@ -134,24 +124,41 @@ func _mod_ready(loader) -> void:
 func _register_into_hub(loader) -> void:
 	var spec := {
 		"mod_id": MOD_ID,
-		"slot_id": TARGET_SLOT_ID,
-		"scene_path": TARGET_SCENE_PATH,
+		"scene_path": "",
 		"packed_scene": _packed_minigame_scene,
 		"icon_texture": _icon_texture,
 		"default_rounds": DEFAULT_ROUNDS,
 		"display_name": Callable(self, "_display_name"),
 		"brief_content": Callable(self, "_brief_content"),
 		"controls_data": Callable(self, "_controls_data"),
+		"admission": {
+			"mode_support": "both",
+			"auto_ffa_fallback": true,
+			"min_teams": 2,
+			"max_teams": 4,
+			"min_total_players": 2,
+			"min_players_per_team": 1,
+			"allow_local_couch": true,
+		},
 	}
+	if _slot_id > 0:
+		spec["slot_id"] = _slot_id
 	if Engine.has_meta(&"mpm_core"):
 		var core = Engine.get_meta(&"mpm_core")
 		if core is Dictionary:
 			var sdk = (core as Dictionary).get("minigame_sdk", null)
 			if sdk != null and sdk.has_method("register_minigame"):
-				sdk.register_minigame(spec, loader)
-				return
+				var res = sdk.register_minigame(spec, loader)
+				if res is Dictionary and bool((res as Dictionary).get("ok", false)):
+					_slot_id = int((res as Dictionary).get("slot_id", -1))
+					return
 	var custom_map: Dictionary = _get_shared_registry(loader, "custom_minigames", "_mpm_custom_minigames")
-	custom_map[TARGET_SLOT_ID] = spec
+	if _slot_id <= 0:
+		_slot_id = 1000
+		while custom_map.has(_slot_id):
+			_slot_id += 1
+	spec["slot_id"] = _slot_id
+	custom_map[_slot_id] = spec
 
 
 func _register_mod_scripts(loader) -> void:
@@ -205,12 +212,6 @@ func _prepare_packed_minigame_scene() -> bool:
 		_loader.note(MOD_ID + ": failed to pack SpikeRing scene, err=" + str(err))
 		return false
 
-	packed.take_over_path(TARGET_SCENE_PATH)
-	# 走原版 load_minigame(slot) 路径：ResourceLoader 必须命中替换后的场景，
-	# 否则官方流程会重新加载回原版 BurnRecycle，玩家进的就不是尖刺圆环。
-	if ResourceLoader.load(TARGET_SCENE_PATH) != packed:
-		_loader.note(MOD_ID + ": scene registration failed at " + TARGET_SCENE_PATH)
-		return false
 	_packed_minigame_scene = packed
 	return true
 
@@ -222,7 +223,7 @@ func _get_globals_node() -> Node:
 
 
 func _ensure_default_playlist_entry() -> void:
-	if _packed_minigame_scene == null:
+	if _packed_minigame_scene == null or _slot_id <= 0:
 		return
 	var glb := _get_globals_node()
 	if glb == null:
@@ -231,38 +232,42 @@ func _ensure_default_playlist_entry() -> void:
 	if default_pl is Array:
 		var has_slot := false
 		for item in default_pl:
-			if item != null and int(item.get("game_identifier")) == TARGET_SLOT_ID:
+			if item != null and int(item.get("game_identifier")) == _slot_id:
 				has_slot = true
 				break
 		if not has_slot and ResourceLoader.exists("res://scripts/resources/minigame_list_resource.gd"):
 			var mlr_script = ResourceLoader.load("res://scripts/resources/minigame_list_resource.gd")
 			if mlr_script != null:
-				var mlr = mlr_script.new()
-				mlr.set("game_identifier", TARGET_SLOT_ID)
+				var mlr: Resource = mlr_script.new() as Resource
+				mlr.set("game_identifier", _slot_id)
 				mlr.set("total_rounds", DEFAULT_ROUNDS)
 				default_pl.append(mlr)
+				_added_playlist_entry = mlr
 
 
 func _on_game_entered(game_node: Node) -> void:
 	if game_node == null or _packed_minigame_scene == null:
 		return
-	_packed_minigame_scene.take_over_path(TARGET_SCENE_PATH)
-	if _icon_texture != null:
-		_icon_texture.take_over_path(TARGET_ICON_PATH)
 	_ensure_default_playlist_entry()
 
 
 func _exit_tree() -> void:
+	var glb := _get_globals_node()
+	if glb != null and _added_playlist_entry != null:
+		var default_pl = glb.get("default_playlist")
+		if default_pl is Array:
+			(default_pl as Array).erase(_added_playlist_entry)
+	_added_playlist_entry = null
 	if Engine.has_meta(&"mpm_core"):
 		var core = Engine.get_meta(&"mpm_core")
 		if core is Dictionary:
 			var sdk = (core as Dictionary).get("minigame_sdk", null)
 			if sdk != null and sdk.has_method("unregister_minigame"):
 				sdk.unregister_minigame(MOD_ID, _loader)
-	if Engine.has_meta("_mpm_custom_minigames"):
+	if Engine.has_meta("_mpm_custom_minigames") and _slot_id > 0:
 		var custom_map = Engine.get_meta("_mpm_custom_minigames")
 		if custom_map is Dictionary:
-			(custom_map as Dictionary).erase(TARGET_SLOT_ID)
+			(custom_map as Dictionary).erase(_slot_id)
 			if (custom_map as Dictionary).is_empty():
 				Engine.remove_meta("_mpm_custom_minigames")
 	_registered_scripts.clear()

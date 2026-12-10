@@ -64,6 +64,14 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 	var _finish_hold_t: float = 0.0
 	var _finish_sent: bool = false
 	var _crouch_rpc_cd: float = 0.0
+	var _crumb_pos: Vector3 = Vector3.ZERO
+	var _crumb_set: bool = false
+	var _stuck_t: float = 0.0
+	var _best_z: float = INF
+	var _stagnant_t: float = 0.0
+	var _detour_t: float = 0.0
+	var _detour_sign: float = 1.0
+	var _unstuck_cd: float = 0.0
 
 	func _select_target(pos: Vector3) -> Vector3:
 		if _recover_approach_t > 0.0:
@@ -90,12 +98,22 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 			return
 
 		var pos := actor.global_position
+		_unstuck_cd = maxf(0.0, _unstuck_cd - delta)
+		if not _crumb_set:
+			_crumb_pos = pos
+			_crumb_set = true
+			_best_z = pos.z
+
 		# Void rescue: if somehow pushed off terrain below tower floor, teleport safely back in front of center approach
 		if pos.y < -4.0:
 			if actor.has_method("teleport_rpc"):
 				actor.teleport_rpc.rpc(Vector3(0.0, 0.5, -12.0))
 			_recover_approach_t = 0.0
 			_finish_hold_t = 0.0
+			_stuck_t = 0.0
+			_stagnant_t = 0.0
+			_crumb_pos = Vector3(0.0, 0.5, -12.0)
+			_best_z = -12.0
 			_desired_move = Vector3(0.0, 0.0, -1.0)
 			apply_inputs(actor)
 			return
@@ -126,6 +144,47 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 			return
 		_finish_hold_t = 0.0
 
+		# Progressive stuck detection & Z-progress tracking so bot ducks never wedge behind cover/walls
+		var moved_from_crumb: float = _xz(pos - _crumb_pos).length()
+		if moved_from_crumb >= 0.20:
+			_crumb_pos = pos
+			_stuck_t = 0.0
+		else:
+			_stuck_t += delta
+
+		if pos.z < _best_z - 1.0:
+			_best_z = pos.z
+			_stagnant_t = 0.0
+		else:
+			_stagnant_t += delta
+
+		if _detour_t > 0.0:
+			_detour_t = maxf(0.0, _detour_t - delta)
+		elif _stuck_t >= 2.0:
+			_detour_sign = -_detour_sign if randf() < 0.85 else (1.0 if pos.x < 0.0 else -1.0)
+			_detour_t = 1.2
+
+		if (_stuck_t >= 4.5 or _stagnant_t >= 7.0) and _unstuck_cd <= 0.0:
+			var safe_pos: Vector3
+			if pos.z <= -13.0 and absf(pos.x) > 1.8:
+				safe_pos = Vector3(clampf(_detour_sign * 0.9, -1.6, 1.6), 0.5, -10.5)
+			elif pos.z <= -12.0:
+				safe_pos = Vector3(clampf(pos.x * 0.35 + _detour_sign * 0.8, -1.6, 1.6), maxf(pos.y, 0.4), clampf(pos.z - 2.2, -33.5, -12.6))
+			else:
+				safe_pos = Vector3(clampf(pos.x * 0.35 + _detour_sign * 1.1, -2.0, 2.0), maxf(pos.y, 0.4), clampf(pos.z - 2.0, -12.6, pos.z + 2.5))
+			if actor.has_method("teleport_rpc"):
+				actor.teleport_rpc.rpc(safe_pos)
+			_crumb_pos = safe_pos
+			_best_z = minf(_best_z, safe_pos.z)
+			_stuck_t = 0.0
+			_stagnant_t = 0.0
+			_detour_t = 0.0
+			_recover_approach_t = 0.0
+			_unstuck_cd = 3.5
+			_desired_move = Vector3(0.0, 0.0, -1.0)
+			apply_inputs(actor)
+			return
+
 		if _recover_approach_t > 0.0:
 			_recover_approach_t = maxf(0.0, _recover_approach_t - delta)
 			if pos.z > -11.8 and absf(pos.x) <= 1.8:
@@ -145,9 +204,13 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 		var in_tower_funnel := pos.z <= -8.0 or _recover_approach_t > 0.0
 		var steer := finish_dir * (2.6 if in_tower_funnel else 2.2)
 
+		if _detour_t > 0.0:
+			var detour_side := Vector3(-finish_dir.z, 0.0, finish_dir.x).normalized() * _detour_sign
+			steer = detour_side * 2.2 + finish_dir * 0.35 + Vector3(0.0, 0.0, 0.45)
+
 		# Lateral laser/sightline dodge ONLY in open field (Z > -8.0); inside funnel go strictly to center corridor
 		var under_aim := false
-		if not in_tower_funnel:
+		if not in_tower_funnel and _detour_t <= 0.0:
 			var hunters: Array = []
 			var h_arr = game.get("_hunter_players")
 			if h_arr is Array and not (h_arr as Array).is_empty():
@@ -210,19 +273,65 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 class DuckHuntHunterBrain extends BaseAsymBrain:
 	var _fire_cd: float = 0.0
 	var _retarget_cd: float = 0.0
+	var _reload_cd: float = 0.0
+	var _los_blocked_t: float = 0.0
 	var _target_duck = null
 	var _aim_offset: Vector2 = Vector2.ZERO
 	var _laser_active: bool = false
 
-	func _pick_duck(game: Node):
+	func _aim_point_for_duck(duck: Node3D) -> Vector3:
+		var is_crouching: bool = "is_crouching" in duck and bool(duck.get("is_crouching"))
+		return duck.global_position + Vector3(0.0, 0.55 if is_crouching else 0.95, 0.0)
+
+	func _has_line_of_sight(actor: Node3D, duck: Node3D, game: Node) -> bool:
+		if not is_instance_valid(actor) or not is_instance_valid(duck):
+			return false
+		var world := actor.get_world_3d()
+		if world == null or world.direct_space_state == null:
+			return false
+		var cam = actor.get("camera") as Node3D
+		var l_ray = actor.get("laser_raycast")
+		var origin: Vector3 = cam.global_position if cam != null and is_instance_valid(cam) else actor.global_position + Vector3.UP * 1.4
+		if l_ray is Node3D and is_instance_valid(l_ray):
+			origin = (l_ray as Node3D).global_position
+		var aim_pt := _aim_point_for_duck(duck)
+		var query := PhysicsRayQueryParameters3D.create(origin, aim_pt)
+		if l_ray is RayCast3D and is_instance_valid(l_ray):
+			query.collision_mask = (l_ray as RayCast3D).collision_mask
+			query.collide_with_areas = (l_ray as RayCast3D).collide_with_areas
+			query.collide_with_bodies = (l_ray as RayCast3D).collide_with_bodies
+		else:
+			query.collide_with_areas = true
+			query.collide_with_bodies = true
+		if actor is CollisionObject3D:
+			query.exclude = [(actor as CollisionObject3D).get_rid()]
+		var hit: Dictionary = world.direct_space_state.intersect_ray(query)
+		if hit.is_empty():
+			return true
+		var collider = hit.get("collider", null)
+		if collider == duck:
+			return true
+		if collider is Node and duck.is_ancestor_of(collider as Node):
+			return true
+		# Also accept hitting another alive duck's hitbox rather than static cover
+		var ducks = game.get("duck_players")
+		if collider is Node and ducks is Dictionary:
+			for d in (ducks as Dictionary).values():
+				if d is Node and is_instance_valid(d) and (collider == d or (d as Node).is_ancestor_of(collider as Node)):
+					return true
+		return false
+
+	func _pick_duck(actor: Node3D, game: Node):
 		var ducks = game.get("duck_players")
 		var pool: Array = []
 		if ducks is Dictionary:
 			pool = (ducks as Dictionary).values()
 		elif ducks is Array:
 			pool = ducks as Array
-		var best = null
-		var best_score := INF
+		var best_visible = null
+		var best_visible_score := INF
+		var best_fallback = null
+		var best_fallback_score := INF
 		for d in pool:
 			if d == null or not is_instance_valid(d):
 				continue
@@ -231,12 +340,16 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 			var hp: int = int(d.get("health")) if "health" in d else 1
 			if hp <= 0:
 				continue
-			# Prioritize ducks closest to FinishArea (lowest Z) and lower health
-			var sc: float = (d as Node3D).global_position.z + float(hp) * 8.0
-			if sc < best_score:
-				best_score = sc
-				best = d
-		return best
+			var d3 := d as Node3D
+			var sc: float = d3.global_position.z + float(hp) * 8.0
+			if _has_line_of_sight(actor, d3, game):
+				if sc < best_visible_score:
+					best_visible_score = sc
+					best_visible = d
+			elif sc < best_fallback_score:
+				best_fallback_score = sc
+				best_fallback = d
+		return best_visible if best_visible != null else best_fallback
 
 	func _sync_laser_visuals(actor: Node) -> void:
 		if not is_instance_valid(actor):
@@ -289,15 +402,19 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 	func tick(actor: Node3D, game: Node, delta: float) -> void:
 		if actor == null or not is_instance_valid(actor) or game == null:
 			return
+		_reload_cd = maxf(0.0, _reload_cd - delta)
 		var active_ok: bool = (not ("active" in actor) or bool(actor.get("active"))) and (not ("can_aim" in actor) or bool(actor.get("can_aim")))
 		_laser_active = active_ok
 		if not active_ok:
 			_sync_laser_visuals(actor)
 			return
 
+		var can_shoot: bool = not ("can_shoot" in actor) or bool(actor.get("can_shoot"))
 		var mag: int = int(actor.get("num_of_current_rounds_in_magazine")) if "num_of_current_rounds_in_magazine" in actor else 1
 		if mag <= 0:
-			if actor.has_method("reload"):
+			# Vanilla shoot() triggers reload() automatically on the last round; only issue a throttled fallback reload if idle
+			if can_shoot and _reload_cd <= 0.0 and actor.has_method("reload"):
+				_reload_cd = 4.0
 				actor.call("reload")
 			_sync_laser_visuals(actor)
 			return
@@ -305,8 +422,9 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 		_fire_cd -= delta
 		_retarget_cd -= delta
 		if _target_duck == null or not is_instance_valid(_target_duck) or ("health" in _target_duck and int(_target_duck.get("health")) <= 0) or _retarget_cd <= 0.0:
-			_target_duck = _pick_duck(game)
+			_target_duck = _pick_duck(actor, game)
 			_retarget_cd = randf_range(0.8, 1.8)
+			_los_blocked_t = 0.0
 			var jitter: float = float(profile.get("aim_jitter_rad", 0.1))
 			_aim_offset = Vector2(randf_range(-jitter, jitter), randf_range(-jitter * 0.6, jitter * 0.6))
 
@@ -318,7 +436,7 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 		var cam_v = actor.get("camera_vertical") as Node3D
 		var cam = actor.get("camera") as Node3D
 		var origin: Vector3 = cam.global_position if cam != null and is_instance_valid(cam) else actor.global_position + Vector3.UP * 1.4
-		var aim_pt: Vector3 = (_target_duck as Node3D).global_position + Vector3(0.0, 0.85, 0.0)
+		var aim_pt: Vector3 = _aim_point_for_duck(_target_duck as Node3D)
 		var delta_vec := aim_pt - origin
 		var horiz_len := maxf(0.01, Vector2(delta_vec.x, delta_vec.z).length())
 		var want_yaw := atan2(-delta_vec.x, -delta_vec.z) + _aim_offset.x
@@ -336,7 +454,22 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 		if cam_h != null and is_instance_valid(cam_h):
 			aligned = absf(wrapf(cam_h.global_rotation.y - want_yaw, -PI, PI)) <= 0.14
 
-		var can_shoot: bool = not ("can_shoot" in actor) or bool(actor.get("can_shoot"))
+		var has_los: bool = _has_line_of_sight(actor, _target_duck as Node3D, game)
+		if not has_los:
+			var l_ray = actor.get("laser_raycast")
+			if l_ray is RayCast3D and is_instance_valid(l_ray) and (l_ray as RayCast3D).is_colliding():
+				var col = (l_ray as RayCast3D).get_collider()
+				var target_node := _target_duck as Node
+				if col is Node and (col == target_node or target_node.is_ancestor_of(col as Node)):
+					has_los = true
+
+		if not has_los:
+			_los_blocked_t += delta
+			if _los_blocked_t >= 0.45:
+				_retarget_cd = minf(_retarget_cd, 0.15)
+			return
+		_los_blocked_t = 0.0
+
 		if aligned and can_shoot and _fire_cd <= 0.0 and actor.has_method("shoot"):
 			actor.call("shoot")
 			_fire_cd = maxf(0.32, float(profile.get("action_interval", 0.35)) * 1.6)
@@ -533,18 +666,12 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				actor.call(method_name)
 		return true
 
-	func _apply_tool_stance(actor: Node3D, want_flashlight: bool, want_syringe: bool) -> void:
+	func _apply_tool_stance(actor: Node3D, want_flashlight: bool, _want_syringe: bool) -> void:
 		_discover_tool_hooks(actor)
 		var changed_light: bool = (want_flashlight != _flashlight_on)
-		var changed_syringe: bool = (want_syringe != _syringe_out)
 
-		if changed_syringe:
-			if not _invoke_hook(actor, _syringe_method, _syringe_method_argc, want_syringe):
-				if actor.has_method("set_has_item_rpc") and ("has_item" in actor and bool(actor.get("has_item"))):
-					actor.set_has_item_rpc.rpc(true, want_syringe)
-				elif "is_holding_syringe" in actor:
-					actor.set("is_holding_syringe", want_syringe)
-
+		# 切勿通过 set_has_item_rpc 强行让 Bot 拔出针筒：被扎感染的爪击僵尸本身 has_item=true, is_holding_syringe=false，
+		# 若调 set_has_item_rpc(true, true) 会导致所有被感染的 Bot 全部变成拿针筒。
 		if changed_light:
 			if not _invoke_hook(actor, _flashlight_method, _flashlight_method_argc, want_flashlight):
 				for prop in ["flashlight_on", "is_flashlight_on", "flashlight_enabled", "light_on"]:
@@ -555,28 +682,62 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 						sl.visible = want_flashlight
 
 		_flashlight_on = want_flashlight
-		_syringe_out = want_syringe
+		_syringe_out = "is_holding_syringe" in actor and bool(actor.get("is_holding_syringe"))
 
-	func _perform_inject_attack(actor: Node3D) -> bool:
+	func _perform_inject_attack(actor: Node3D, game: Node) -> bool:
+		if game == null or not ("searching_disabled" in game and bool(game.get("searching_disabled"))):
+			return false
+		if "knife_on_cooldown" in actor and bool(actor.get("knife_on_cooldown")):
+			return false
 		_discover_tool_hooks(actor)
-		# 确保针筒处于持握状态再左键注射
-		if "has_item" in actor and bool(actor.get("has_item")) and "is_holding_syringe" in actor and not bool(actor.get("is_holding_syringe")):
-			_apply_tool_stance(actor, false, true)
-		var is_inf: bool = "is_infected" in actor and bool(actor.get("is_infected"))
-		if is_inf and actor.has_method("infected_slash_rpc"):
-			actor.infected_slash_rpc.rpc()
-			return true
-		if actor.has_method("syringe_slash_rpc"):
+		var holding_syringe: bool = "is_holding_syringe" in actor and bool(actor.get("is_holding_syringe"))
+		if holding_syringe and actor.has_method("syringe_slash_rpc"):
 			actor.syringe_slash_rpc.rpc()
-			return true
-		for mname in _attack_methods:
-			if actor.has_method(mname):
-				if mname.ends_with("_rpc"):
-					actor.rpc(mname)
-				else:
-					actor.call(mname)
-				return true
-		return false
+		elif actor.has_method("infected_slash_rpc"):
+			actor.infected_slash_rpc.rpc()
+		else:
+			var played := false
+			for mname in _attack_methods:
+				if actor.has_method(mname):
+					if mname.ends_with("_rpc"):
+						actor.rpc(mname)
+					else:
+						actor.call(mname)
+					played = true
+					break
+			if not played:
+				return false
+
+		var my_id: int = 0
+		var pres = actor.get("player_presence")
+		if pres != null and is_instance_valid(pres) and "network_id" in pres:
+			my_id = int(pres.get("network_id"))
+
+		var targets: Array = []
+		var raw_range = actor.get("in_item_range") if "in_item_range" in actor else null
+		if raw_range is Array:
+			for p in (raw_range as Array):
+				if p != null and is_instance_valid(p) and p != actor and not targets.has(p):
+					targets.append(p)
+		var players_dict = game.get("active_players")
+		if players_dict is Dictionary:
+			var pos := actor.global_position
+			for p in (players_dict as Dictionary).values():
+				if p == null or not is_instance_valid(p) or p == actor or targets.has(p):
+					continue
+				if p is Node3D and _xz((p as Node3D).global_position - pos).length() <= 2.15 and _has_line_of_sight(actor, p as Node3D):
+					targets.append(p)
+
+		for victim in targets:
+			if victim == null or not is_instance_valid(victim):
+				continue
+			if "active" in victim and not bool(victim.get("active")):
+				continue
+			if _is_killer(victim):
+				continue
+			if victim.has_method("infected_rpc"):
+				victim.infected_rpc.rpc(my_id)
+		return true
 
 	func _has_line_of_sight(actor: Node3D, target: Node3D) -> bool:
 		var world := actor.get_world_3d()
@@ -922,7 +1083,7 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 					_apply_tool_stance(actor, false, true)
 					_set_facing(actor, to_p)
 					if _rng.randf() >= mr * 0.45:
-						_perform_inject_attack(actor)
+						_perform_inject_attack(actor, game)
 					_slash_cd = lerpf(1.10, 0.55, sk)
 				apply_inputs(actor)
 				return

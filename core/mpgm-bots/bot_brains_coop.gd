@@ -675,11 +675,20 @@ class SpineBreakerBrain extends BaseCoopBrain:
 							var col = (wr as RayCast3D).get_collider()
 							if col != null and not ("has_spine_breaker" in col) and not ("is_attached" in col):
 								wall_hit = true
+					if wall_hit and urgent:
+						var open_dir := _xz(Vector3.ZERO - pos)
+						if open_dir.length_squared() < 0.01:
+							open_dir = Vector3(1.0, 0.0, 0.0)
+						_face_dir(actor, open_dir)
+						actor.force_update_transform()
+						if wr is RayCast3D and is_instance_valid(wr):
+							(wr as RayCast3D).force_raycast_update()
+						wall_hit = false
 					if (not wall_hit or urgent) and actor.has_method("throw_spine_breaker_rpc"):
 						actor.throw_spine_breaker_rpc.rpc()
 						_throw_cd = 0.65
 		else:
-			# Flee nearest threatening device or attached player
+			# Flee nearest threatening (active, unattached, grounded) device or attached player
 			var threats: Array = []
 			var devs = game.get("_mpgm_devices")
 			if devs is Array:
@@ -693,10 +702,29 @@ class SpineBreakerBrain extends BaseCoopBrain:
 					continue
 				if "deactivated" in d and bool(d.get("deactivated")):
 					continue
+				if "mpgm_retired" in d and bool(d.get("mpgm_retired")):
+					continue
+				if "is_attached" in d and bool(d.get("is_attached")):
+					continue
+				if (d as Node3D).global_position.y < -10.0:
+					continue
 				var away := _xz(pos - (d as Node3D).global_position)
 				var dist := away.length()
 				if dist < awareness:
 					steer += (away.normalized() if dist > 0.05 else Vector3(1.0, 0.0, 0.0)) * (awareness - dist + 1.0)
+			var players_dict = game.get("active_players")
+			if players_dict is Dictionary:
+				for p in (players_dict as Dictionary).values():
+					if not (p is Node3D) or not is_instance_valid(p) or p == actor:
+						continue
+					if "active" in p and not bool(p.get("active")):
+						continue
+					if not ("has_spine_breaker" in p and bool(p.get("has_spine_breaker"))):
+						continue
+					var away_p := _xz(pos - (p as Node3D).global_position)
+					var dist_p := away_p.length()
+					if dist_p < awareness:
+						steer += (away_p.normalized() if dist_p > 0.05 else Vector3(1.0, 0.0, 0.0)) * (awareness - dist_p + 1.5)
 			# Soft pull toward arena center to avoid corner trapping
 			var to_c := _xz(Vector3.ZERO - pos)
 			if to_c.length() > 7.0:

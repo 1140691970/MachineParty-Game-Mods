@@ -85,6 +85,8 @@ func mpgm_ensure_bot_visible() -> void:
 
 
 func mpgm_apply_remote_bot_pose(pos: Vector3, yaw: float, moving: bool, crouching: bool, alive: bool, snap: bool, blend_t: float) -> void:
+	if not is_inside_tree() or is_queued_for_deletion():
+		return
 	if not _mpgm_is_bot:
 		_mpgm_is_bot = true
 	if get_multiplayer_authority() != 1:
@@ -108,7 +110,7 @@ func mpgm_apply_remote_bot_pose(pos: Vector3, yaw: float, moving: bool, crouchin
 	if "animation_tree" in self:
 		var at = get("animation_tree")
 		if at is AnimationTree and is_instance_valid(at):
-			var target_blend: float = 1.0 if moving else 0.0
+			var target_blend: float = 1.0 if (moving and alive) else 0.0
 			for param_path in [
 				"parameters/blend_run stand/blend_amount",
 				"parameters/blend_walk/blend_amount",

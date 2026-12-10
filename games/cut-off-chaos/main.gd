@@ -61,22 +61,35 @@ static func _controls_data() -> Array:
 func _build_icon() -> Texture2D:
 	if _icon_texture != null:
 		return _icon_texture
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color("#191412"))
-	for y in range(64):
-		for x in range(64):
-			if x < 3 or x > 60 or y < 3 or y > 60:
-				img.set_pixel(x, y, Color("#d97226"))
-			elif y >= 10 and y <= 17 and (((x / 6) + (y / 4)) % 2 == 0):
-				img.set_pixel(x, y, Color("#e8dfd2"))
-			elif y >= 24 and y <= 50 and abs(x - 32) <= 14:
-				if y >= 32 and y <= 40 and abs(x - 32) <= 5:
-					img.set_pixel(x, y, Color("#ffae33"))
-				else:
-					img.set_pixel(x, y, Color("#6b442b"))
-	_icon_texture = ImageTexture.create_from_image(img)
+	var img := Image.new()
+	var err: int = img.load_svg_from_string("""
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+	  <rect width="256" height="256" fill="#000"/>
+	  <g fill="#e5e5e5">
+	    <polygon points="56,30 70,30 34,234 16,234"/>
+	    <polygon points="186,30 200,30 240,234 222,234"/>
+	    <polygon points="24,96 62,112 36,124 68,142 26,148 44,126 16,118" stroke="#000" stroke-width="6" stroke-linejoin="round"/>
+	    <polygon points="232,96 194,112 220,124 188,142 230,148 212,126 240,118" stroke="#000" stroke-width="6" stroke-linejoin="round"/>
+	    <path d="M48 76 L92 64 L164 64 L208 76 L204 94 L162 82 L94 82 L52 94 Z" stroke="#000" stroke-width="8" stroke-linejoin="round"/>
+	    <polygon points="88,50 168,50 180,104 156,146 100,146 76,104" stroke="#000" stroke-width="10" stroke-linejoin="round"/>
+	    <rect x="98" y="62" width="60" height="16" rx="4" fill="#000"/>
+	    <circle cx="128" cy="108" r="22" fill="#000"/>
+	    <circle cx="128" cy="108" r="11" fill="#e5e5e5"/>
+	    <rect x="92" y="138" width="16" height="68" rx="4" stroke="#000" stroke-width="6"/>
+	    <rect x="148" y="138" width="16" height="68" rx="4" stroke="#000" stroke-width="6"/>
+	    <rect x="108" y="146" width="40" height="88" rx="16" stroke="#000" stroke-width="8"/>
+	    <rect x="116" y="164" width="24" height="8" rx="2" fill="#000"/>
+	    <rect x="116" y="186" width="24" height="8" rx="2" fill="#000"/>
+	    <rect x="116" y="208" width="24" height="8" rx="2" fill="#000"/>
+	  </g>
+	</svg>""")
+	if err == OK and not img.is_empty():
+		_icon_texture = ImageTexture.create_from_image(img)
+		return _icon_texture
+	var fb := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	fb.fill(Color("#000000"))
+	_icon_texture = ImageTexture.create_from_image(fb)
 	return _icon_texture
-
 
 func _build_packed_scene() -> PackedScene:
 	if _packed_scene != null:

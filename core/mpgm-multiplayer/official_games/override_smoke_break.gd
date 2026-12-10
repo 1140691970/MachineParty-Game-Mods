@@ -20,6 +20,12 @@ static var _mpgm_cached_ext_mesh: ArrayMesh = null
 static var _mpgm_cached_base_mesh_id: int = 0
 
 const _CRATE_PATH := "smoke break near final3/base mesh/crate1_003"
+const _GRATE_NAME := "ventilation box grate"
+const _SEAT_DEV_NAME := "seat device"
+const _GRATE_RAW_LEN: float = 3.83527
+const _BENCH_HEIGHT: float = 1.06
+const _BENCH_DEPTH: float = 1.16
+const _BENCH_BACK_SHIFT: float = 0.36
 const _SEATS_BAKED_8: Array = [
 	[Vector2(2.39, 2.70), 0.0, false, null, 0.0],
 	[Vector2(1.55, 3.42), -30.0, false, null, 0.0],
@@ -186,6 +192,10 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 	var base_seat_y: float = (player_spawn_positions[0] as Node3D).global_position.y
 	if crate_src != null:
 		crate_src.visible = false
+	var seat_dev_src := find_child(_SEAT_DEV_NAME, true, false) as Node3D
+	if seat_dev_src != null:
+		seat_dev_src.visible = false
+	var grate_src := find_child(_GRATE_NAME, true, false) as Node3D
 
 	var front_shift: Vector3 = -_BLEACHER_FWD * 3.30
 	var upper_shift: Vector3 = -_BLEACHER_FWD * 0.50
@@ -234,6 +244,9 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 		})
 
 	_build_v_corner_bleacher(upper_specs)
+	_build_industrial_benches(grate_src, front_specs, upper_specs)
+	if grate_src != null:
+		grate_src.visible = false
 
 	# Seats 0..5 occupy the front V-row (3 Left + 3 Right); seats 6..11 fill the upper V-row center-outward.
 	var ordered_specs: Array = []
@@ -257,14 +270,9 @@ func _setup_seats_v_tiers(want: int, trolley: Node, crate_src: Node3D) -> void:
 		var spec: Dictionary = ordered_specs[i] as Dictionary
 		var pos: Vector3 = spec["pos"] as Vector3
 		var yaw: float = float(spec["yaw"])
-		var floor_y: float = float(spec["floor_y"])
 		var m := player_spawn_positions[i] as Node3D
 		m.global_position = pos
 		m.global_rotation = Vector3(0.0, yaw, 0.0)
-
-		if crate_src != null:
-			var crate_pos := Vector3(pos.x, floor_y, pos.z)
-			_spawn_crate(i, pos, crate_pos, rad_to_deg(yaw) + 110.0, _CRATE_SCALE)
 
 		_mpgm_death_anims.append(String(spec["death_anim"]))
 		_mpgm_finish_anims.append(String(spec["finish_anim"]))
@@ -980,6 +988,120 @@ func _calibrate_trolley_rots(t_root: Node3D, ap: AnimationPlayer, yaw_p: Node3D,
 	if camera != null and is_instance_valid(camera):
 		camera.rotation = saved_cam_rot
 	return rots
+
+
+func _triplanar_mat_from_surface(surf_idx: int, uv_scale: float, tint: Color, metallic_v: float, rough_v: float) -> StandardMaterial3D:
+	var bm := get_node_or_null("smoke break near final3/base mesh") as MeshInstance3D
+	var src: Material = null
+	if bm != null:
+		src = bm.get_active_material(surf_idx)
+		if src == null and bm.mesh != null and surf_idx < bm.mesh.get_surface_count():
+			src = bm.mesh.surface_get_material(surf_idx)
+	var mat := (src.duplicate() if src is StandardMaterial3D else StandardMaterial3D.new()) as StandardMaterial3D
+	if src is StandardMaterial3D:
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = false
+		mat.uv1_scale = Vector3(uv_scale, uv_scale, uv_scale)
+		mat.albedo_color = mat.albedo_color * tint
+	else:
+		mat.albedo_color = tint
+	mat.metallic = metallic_v
+	mat.roughness = rough_v
+	return mat
+
+
+static func _disable_shadows(node: Node) -> void:
+	if node is GeometryInstance3D:
+		(node as GeometryInstance3D).cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	for ch in node.get_children():
+		_disable_shadows(ch)
+
+
+func _build_industrial_benches(grate_src: Node3D, front_specs: Array, upper_specs: Array) -> void:
+	if get_node_or_null("MPGMIndustrialBenches") != null:
+		return
+	if front_specs.size() < 6 or upper_specs.size() < 6:
+		return
+	var root_n := Node3D.new()
+	root_n.name = "MPGMIndustrialBenches"
+	add_child(root_n)
+
+	var body_mat := _triplanar_mat_from_surface(2, 0.36, Color(0.88, 0.90, 0.92, 1.0), 0.45, 0.62)
+	var cap_mat := _triplanar_mat_from_surface(2, 0.32, Color(1.05, 1.06, 1.08, 1.0), 0.55, 0.52)
+	var base_mat := _triplanar_mat_from_surface(2, 0.42, Color(0.55, 0.57, 0.60, 1.0), 0.60, 0.72)
+
+	# Front row: continuous Left (0..2) & Right (3..5) long benches using official ventilation box grate.
+	_spawn_wing_bench(root_n, grate_src, "FrontLeftBench", front_specs[0]["pos"] as Vector3, front_specs[2]["pos"] as Vector3, 0.0, 0.54, 0.56, body_mat, cap_mat, base_mat)
+	_spawn_wing_bench(root_n, grate_src, "FrontRightBench", front_specs[3]["pos"] as Vector3, front_specs[5]["pos"] as Vector3, 0.0, 0.56, 0.54, body_mat, cap_mat, base_mat)
+
+	# Upper row: matching Left & Right long benches resting flush on the elevated mezzanine deck.
+	_spawn_wing_bench(root_n, grate_src, "UpperLeftBench", upper_specs[0]["pos"] as Vector3, upper_specs[2]["pos"] as Vector3, _DECK_HEIGHT, 0.54, 0.46, body_mat, cap_mat, base_mat)
+	_spawn_wing_bench(root_n, grate_src, "UpperRightBench", upper_specs[3]["pos"] as Vector3, upper_specs[5]["pos"] as Vector3, _DECK_HEIGHT, 0.46, 0.54, body_mat, cap_mat, base_mat)
+
+
+func _spawn_wing_bench(
+		parent: Node3D,
+		grate_src: Node3D,
+		bench_name: String,
+		p0: Vector3,
+		p1: Vector3,
+		floor_y: float,
+		pad_start: float,
+		pad_end: float,
+		body_mat: Material,
+		cap_mat: Material,
+		base_mat: Material) -> void:
+	var dir := Vector3(p1.x - p0.x, 0.0, p1.z - p0.z).normalized()
+	var front_n := Vector3(-dir.z, 0.0, dir.x).normalized()
+	if front_n.dot(-_BLEACHER_FWD) < 0.0:
+		front_n = -front_n
+
+	var a := Vector3(p0.x, 0.0, p0.z) - dir * pad_start
+	var b := Vector3(p1.x, 0.0, p1.z) + dir * pad_end
+	var length: float = a.distance_to(b)
+	var mid := (a + b) * 0.5 - front_n * _BENCH_BACK_SHIFT
+
+	# Vanilla ventilation box grate faces -Z; orient local -Z along front_n with +Y straight up.
+	var bz: Vector3 = -front_n
+	var by: Vector3 = Vector3.UP
+	var bx: Vector3 = by.cross(bz).normalized()
+	var pivot := Node3D.new()
+	pivot.name = bench_name
+	parent.add_child(pivot)
+	pivot.global_transform = Transform3D(Basis(bx, by, bz), Vector3(mid.x, floor_y, mid.z))
+
+	# Kickplate base plinth
+	_add_local_box(pivot, "Plinth", Vector3(0.0, 0.05, 0.0), Vector3(length + 0.02, 0.10, _BENCH_DEPTH + 0.02), base_mat)
+	# Metallic housing body
+	var body_h: float = _BENCH_HEIGHT - 0.09
+	_add_local_box(pivot, "CabinetBody", Vector3(0.0, 0.05 + body_h * 0.5, 0.0), Vector3(length - 0.04, body_h, _BENCH_DEPTH - 0.04), body_mat)
+	# End-frame vertical pilasters framing the recessed front grate
+	for sx in [-1.0, 1.0]:
+		_add_local_box(pivot, "EndFrame", Vector3(sx * (length * 0.5 - 0.09), 0.05 + body_h * 0.5, 0.0), Vector3(0.14, body_h, _BENCH_DEPTH + 0.01), cap_mat)
+	# Top beveled seat cap overhang
+	_add_local_box(pivot, "SeatCap", Vector3(0.0, _BENCH_HEIGHT - 0.045, 0.0), Vector3(length + 0.04, 0.09, _BENCH_DEPTH + 0.06), cap_mat)
+
+	if grate_src != null:
+		var g := grate_src.duplicate() as Node3D
+		g.name = "FrontGrate"
+		g.visible = true
+		_disable_shadows(g)
+		pivot.add_child(g)
+		g.rotation = Vector3.ZERO
+		g.scale = Vector3(maxf(0.25, (length - 0.34) / _GRATE_RAW_LEN), 1.0, 1.0)
+		g.position = Vector3(0.0, 0.87, -(_BENCH_DEPTH * 0.5 - 0.04))
+
+
+static func _add_local_box(parent: Node3D, node_name: String, lpos: Vector3, sz: Vector3, mat: Material) -> void:
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	var bm := BoxMesh.new()
+	bm.size = sz
+	bm.material = mat
+	mi.mesh = bm
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	parent.add_child(mi)
+	mi.position = lpos
 
 
 func _build_v_corner_bleacher(upper_specs: Array) -> void:

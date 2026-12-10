@@ -98,14 +98,32 @@ func set_spine_breaker_rpc(_has_spine_breaker: bool, _thrown: bool = false, _fro
 	super.set_spine_breaker_rpc(_has_spine_breaker, _thrown, _from_direction)
 
 
+func _mpgm_dev_for_break() -> SpineBreakerDevice:
+	if mpgm_current_device != null and is_instance_valid(mpgm_current_device):
+		return mpgm_current_device
+	if game_instance != null:
+		var list = game_instance.get("_mpgm_devices")
+		if list is Array:
+			for d in list:
+				if not is_instance_valid(d) or d.state_machine == null or d.state_machine.current_state == null:
+					continue
+				if String(d.state_machine.current_state.name) == "BreakSpine" and d.state_machine.current_state.get("target") == self:
+					return d
+			if list.size() <= 1:
+				return spine_breaker_device
+			return null
+	return spine_breaker_device
+
+
 @rpc("any_peer", "call_local", "reliable")
 func break_spine_rpc():
-	var dev: SpineBreakerDevice = _mpgm_dev()
+	var dev: SpineBreakerDevice = _mpgm_dev_for_break()
 	var orig_dev: SpineBreakerDevice = spine_breaker_device
 	if dev != null and is_instance_valid(dev):
 		spine_breaker_device = dev
 	await super.break_spine_rpc()
-	spine_breaker_device = orig_dev
+	if is_instance_valid(self):
+		spine_breaker_device = orig_dev
 
 
 @rpc("any_peer", "call_local", "reliable")
