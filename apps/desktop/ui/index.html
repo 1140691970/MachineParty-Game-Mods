@@ -101,6 +101,18 @@
         </div>
       </section>
 
+      <!-- Game Running Alert & Force Close -->
+      <section class="repair-alert hidden" id="runningAlert">
+        <div class="repair-alert-body">
+          <div class="repair-alert-title" id="runningAlertTitle">检测到游戏正在运行</div>
+          <p class="repair-alert-desc" id="runningAlertDesc"></p>
+        </div>
+        <div class="repair-alert-actions">
+          <button class="btn btn-danger btn-sm" id="btnForceCloseGame" type="button">关闭游戏进程</button>
+          <button class="btn btn-ghost btn-sm" id="btnRunningRecheck" type="button">重新检测</button>
+        </div>
+      </section>
+
       <!-- Toast / Feedback Banner -->
       <div class="banner hidden" id="feedbackBanner"></div>
 

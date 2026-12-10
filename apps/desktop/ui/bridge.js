@@ -83,6 +83,11 @@ export async function launchGame(gameRoot) {
   return null;
 }
 
+export async function closeGame(gameRoot) {
+  if (hasTauri()) return invoke("close_game", { gameRoot });
+  return inspectGame(gameRoot);
+}
+
 export async function repairGameViaSteam(gameRoot) {
   if (hasTauri()) return invoke("repair_game_via_steam", { gameRoot });
   return {

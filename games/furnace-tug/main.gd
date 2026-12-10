@@ -61,22 +61,35 @@ static func _controls_data() -> Array:
 func _build_icon() -> Texture2D:
 	if _icon_texture != null:
 		return _icon_texture
-	var img := Image.create(64, 64, false, Image.FORMAT_RGBA8)
-	img.fill(Color("#151110"))
-	for y in range(64):
-		for x in range(64):
-			var dx: float = float(x) - 32.0
-			var dy: float = float(y) - 32.0
-			var d: float = sqrt(dx * dx + dy * dy)
-			if x < 3 or x > 60 or y < 3 or y > 60:
-				img.set_pixel(x, y, Color("#ff7a18"))
-			elif d >= 22.0 and d <= 27.0:
-				img.set_pixel(x, y, Color("#565e6b"))
-			elif d < 9.0:
-				img.set_pixel(x, y, Color("#ffd84d"))
-			elif d < 22.0:
-				img.set_pixel(x, y, Color("#b8390e"))
-	_icon_texture = ImageTexture.create_from_image(img)
+	# 256x256 官方 CRT 单色工业剪影图标（环形熔炉 + 反应核心 + 双侧拔河抓钩）
+	var img := Image.new()
+	var err: int = img.load_svg_from_string("""
+	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+	  <rect width="256" height="256" fill="#000"/>
+	  <g fill="none" stroke="#e5e5e5" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
+	    <circle cx="128" cy="128" r="96"/>
+	    <circle cx="128" cy="128" r="72" stroke-dasharray="18 12" stroke-width="7"/>
+	    <line x1="28" y1="68" x2="92" y2="108" stroke-width="9"/>
+	    <line x1="228" y1="188" x2="164" y2="148" stroke-width="9"/>
+	    <path d="M84 92 L104 114 L78 122" stroke-width="9"/>
+	    <path d="M172 164 L152 142 L178 134" stroke-width="9"/>
+	  </g>
+	  <g fill="#e5e5e5">
+	    <circle cx="128" cy="128" r="34"/>
+	    <circle cx="128" cy="128" r="16" fill="#000"/>
+	    <circle cx="128" cy="128" r="7" fill="#e5e5e5"/>
+	    <rect x="118" y="82" width="20" height="14" rx="2"/>
+	    <rect x="118" y="160" width="20" height="14" rx="2"/>
+	    <rect x="82" y="118" width="14" height="20" rx="2"/>
+	    <rect x="160" y="118" width="14" height="20" rx="2"/>
+	  </g>
+	</svg>""")
+	if err == OK and not img.is_empty():
+		_icon_texture = ImageTexture.create_from_image(img)
+		return _icon_texture
+	var fb := Image.create(64, 64, false, Image.FORMAT_RGBA8)
+	fb.fill(Color("#000000"))
+	_icon_texture = ImageTexture.create_from_image(fb)
 	return _icon_texture
 
 

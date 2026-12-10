@@ -316,36 +316,156 @@ pub fn steam_installations() -> Vec<PathBuf> {
 }
 
 #[cfg(windows)]
-pub fn is_game_running(pck_dir: &Path) -> Result<bool, String> {
+fn is_pid_still_active(pid: u32) -> bool {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // Windows STILL_ACTIVE constant (259).
+    const STILL_ACTIVE: u32 = 259;
+
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            // If access is denied, fall back to executable file-lock verification.
+            return true;
+        }
+        let mut exit_code: u32 = 0;
+        let ok = GetExitCodeProcess(handle, &mut exit_code);
+        CloseHandle(handle);
+        ok != 0 && exit_code == STILL_ACTIVE
+    }
+}
+
+#[cfg(windows)]
+fn is_executable_locked(exe_path: &Path) -> bool {
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    match OpenOptions::new()
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(exe_path)
+    {
+        Ok(_) => false,
+        Err(err) => err.raw_os_error() == Some(ERROR_SHARING_VIOLATION),
+    }
+}
+
+#[cfg(windows)]
+fn find_running_game_pids(pck_dir: &Path) -> Result<Vec<u32>, String> {
     use std::ffi::OsStr;
     use sysinfo::{ProcessRefreshKind, RefreshKind, System, UpdateKind};
 
     let target_exe = pck_dir.join("Machine Party.exe");
     let target_id = file_id::get_file_id(&target_exe).map_err(|_| "invalidGame".to_string())?;
+    let target_canon = fs::canonicalize(&target_exe).ok();
+    let self_pid = std::process::id();
+    let mut exe_lock_checked: Option<bool> = None;
+
     let system = System::new_with_specifics(
         RefreshKind::nothing()
             .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
     );
-    for process in system.processes().values() {
-        if process
+
+    let mut pids = Vec::new();
+    for (&sys_pid, process) in system.processes() {
+        let pid = sys_pid.as_u32();
+        if pid == self_pid {
+            continue;
+        }
+        if !process
             .name()
             .eq_ignore_ascii_case(OsStr::new("Machine Party.exe"))
         {
-            if let Some(exe) = process.exe() {
-                if file_id::get_file_id(exe).ok() == Some(target_id) {
-                    return Ok(true);
-                }
-            } else {
-                return Ok(true);
-            }
+            continue;
+        }
+        if !is_pid_still_active(pid) {
+            continue;
+        }
+
+        let matched = if let Some(exe) = process.exe() {
+            file_id::get_file_id(exe).ok() == Some(target_id)
+                || target_canon.as_ref().is_some_and(|t| {
+                    fs::canonicalize(exe).ok().is_some_and(|p| {
+                        p.to_string_lossy()
+                            .eq_ignore_ascii_case(&t.to_string_lossy())
+                    })
+                })
+        } else {
+            // Without an accessible image path, only treat it as live when the target executable itself is share-locked.
+            *exe_lock_checked.get_or_insert_with(|| is_executable_locked(&target_exe))
+        };
+
+        if matched {
+            pids.push(pid);
         }
     }
-    Ok(false)
+    Ok(pids)
+}
+
+#[cfg(windows)]
+pub fn is_game_running(pck_dir: &Path) -> Result<bool, String> {
+    Ok(!find_running_game_pids(pck_dir)?.is_empty())
+}
+
+#[cfg(windows)]
+pub fn close_running_game(pck_dir: &Path) -> Result<usize, String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    use std::thread;
+    use std::time::Duration;
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
+
+    const CREATE_NO_WINDOW: u32 = 0x08000000;
+    let pids = find_running_game_pids(pck_dir)?;
+    if pids.is_empty() {
+        return Ok(0);
+    }
+
+    for &pid in &pids {
+        let mut terminated = unsafe {
+            let handle = OpenProcess(PROCESS_TERMINATE, 0, pid);
+            if handle.is_null() {
+                false
+            } else {
+                let ok = TerminateProcess(handle, 1) != 0;
+                CloseHandle(handle);
+                ok
+            }
+        };
+        if !terminated {
+            terminated = Command::new("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .is_ok_and(|s| s.success());
+        }
+        let _ = terminated;
+    }
+
+    for _ in 0..15 {
+        if find_running_game_pids(pck_dir)?.is_empty() {
+            return Ok(pids.len());
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+
+    Err("closeGameFailed".to_string())
 }
 
 #[cfg(not(windows))]
 pub fn is_game_running(_pck_dir: &Path) -> Result<bool, String> {
     Ok(false)
+}
+
+#[cfg(not(windows))]
+pub fn close_running_game(_pck_dir: &Path) -> Result<usize, String> {
+    Ok(0)
 }
 
 #[cfg(test)]
@@ -432,5 +552,14 @@ mod tests {
     #[test]
     fn steam_validate_uri_matches_app_id() {
         assert_eq!(steam_validate_uri(), "steam://validate/4108000");
+    }
+
+    #[test]
+    fn is_game_running_returns_false_for_idle_valid_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let game_dir = root.path().join("Machine Party_Windows");
+        write_fake_valid_game(&game_dir);
+        assert!(!is_game_running(&game_dir).unwrap());
+        assert_eq!(close_running_game(&game_dir).unwrap(), 0);
     }
 }

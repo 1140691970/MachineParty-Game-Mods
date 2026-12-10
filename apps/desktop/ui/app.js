@@ -21,6 +21,7 @@ const state = {
 
 let launchPollTimer = null;
 let launchPollDeadline = 0;
+let runningPollTimer = null;
 
 function stopLaunchPoll() {
   if (launchPollTimer !== null) {
@@ -28,6 +29,25 @@ function stopLaunchPoll() {
     launchPollTimer = null;
   }
   state.launchingBannerActive = false;
+}
+
+function stopRunningPoll() {
+  if (runningPollTimer !== null) {
+    clearInterval(runningPollTimer);
+    runningPollTimer = null;
+  }
+}
+
+function startRunningPoll() {
+  if (runningPollTimer !== null) return;
+  runningPollTimer = setInterval(async () => {
+    if (!state.gameRoot || !state.status?.gameRunning) {
+      stopRunningPoll();
+      return;
+    }
+    if (state.busy || state.detecting) return;
+    await refreshGameStatus();
+  }, 2000);
 }
 
 function startLaunchPoll() {
@@ -135,6 +155,10 @@ function renderStaticText() {
   $("btnAlertSteamRepair").textContent = m.steamRepairBtn;
   $("btnAlertRecheck").textContent = m.recheckBtn;
   $("repairDetectedLabel").textContent = m.repairDetectedLabel;
+  $("runningAlertTitle").textContent = m.runningTitle;
+  $("runningAlertDesc").textContent = m.runningDesc;
+  $("btnForceCloseGame").textContent = m.forceCloseGameBtn;
+  $("btnRunningRecheck").textContent = m.recheckBtn;
   syncCoverToggleUi();
 
   document.querySelectorAll(".lang-btn").forEach((btn) => {
@@ -186,6 +210,13 @@ function renderStatus() {
     clearBanner();
   }
 
+  const showRunning = Boolean(s?.validGame && s.gameRunning);
+  if (showRunning) {
+    startRunningPoll();
+  } else {
+    stopRunningPoll();
+  }
+
   const locked = state.busy || state.detecting;
   const canAct = Boolean(s?.validGame) && !s?.gameRunning && !locked;
   const repairDisabled = locked || Boolean(s?.gameRunning);
@@ -200,6 +231,9 @@ function renderStatus() {
   $("repairAlert").classList.toggle("hidden", !showRepair);
   $("btnAlertSteamRepair").disabled = repairDisabled;
   $("btnAlertRecheck").disabled = locked;
+  $("runningAlert").classList.toggle("hidden", !showRunning);
+  $("btnForceCloseGame").disabled = locked;
+  $("btnRunningRecheck").disabled = locked;
   $("btnInstallText").textContent = state.busy
     ? state.progressText || m.working
     : s?.installed
@@ -648,6 +682,34 @@ async function boot() {
   $("btnAlertSteamRepair").addEventListener("click", handleSteamRepair);
   $("btnAlertRecheck").addEventListener("click", async () => {
     state.lastRepairError = null;
+    clearBanner();
+    await refreshGameStatus();
+  });
+
+  $("btnForceCloseGame").addEventListener("click", async () => {
+    if (!state.gameRoot || state.busy) return;
+    clearBanner();
+    state.busy = true;
+    renderStatus();
+    try {
+      state.status = await bridge.closeGame(state.gameRoot);
+      if (state.status?.installed) {
+        state.disabledSet = new Set(state.status.disabledMods || []);
+      }
+      if (!state.status?.gameRunning) {
+        showBanner("success", t().closeGameSuccess);
+      }
+    } catch (e) {
+      showBanner("error", translateError(e));
+    } finally {
+      state.busy = false;
+      renderCoreModules();
+      renderGames();
+      renderStatus();
+    }
+  });
+
+  $("btnRunningRecheck").addEventListener("click", async () => {
     clearBanner();
     await refreshGameStatus();
   });

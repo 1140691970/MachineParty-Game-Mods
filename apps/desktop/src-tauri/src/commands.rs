@@ -202,6 +202,18 @@ pub async fn launch_game(game_root: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn close_game(game_root: String) -> Result<suite::SuiteStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root_path = PathBuf::from(&game_root);
+        let pck_dir = game::resolve_pck_dir(&root_path).ok_or_else(|| "invalidGame".to_string())?;
+        game::close_running_game(&pck_dir)?;
+        suite::inspect_status(&root_path)
+    })
+    .await
+    .map_err(|_| "closeGameFailed".to_string())?
+}
+
+#[tauri::command]
 pub async fn repair_game_via_steam(
     app: AppHandle,
     game_root: String,
