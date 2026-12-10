@@ -38,7 +38,7 @@ func _mpgm_strip_overtime_version_tag() -> void:
 func _mpgm_apply_version_tag() -> void:
 	if Globals == null or not ("game_version" in Globals):
 		return
-	var ver: String = "0.0.3"
+	var ver: String = "0.0.4"
 	if Engine.has_meta(&"mpgm_multiplayer"):
 		var meta = Engine.get_meta(&"mpgm_multiplayer")
 		if meta is Dictionary and meta.has("version"):

@@ -294,16 +294,20 @@ var _sim_time: float = 0.0
 var _next_item_id: int = 1
 var _net_sync_acc: float = 0.0
 var _input_send_accum: float = 0.0
-var _fx_ring_mesh: TorusMesh = null
-var _fx_spark_mesh_big: BoxMesh = null
-var _fx_spark_mesh_small: BoxMesh = null
-var _fx_smoke_mesh: SphereMesh = null
-var _fx_smoke_mat: StandardMaterial3D = null
-var _fx_ring_mat_cache: Dictionary = {}
-var _fx_spark_mat_cache: Dictionary = {}
+var _fx_blast_mesh: PlaneMesh = null
+var _fx_blast_shader: Shader = null
+var _fx_spark_quad: QuadMesh = null
+var _fx_spark_shader: Shader = null
+var _fx_smoke_quad: QuadMesh = null
+var _fx_smoke_shader: Shader = null
+var _aim_laser_shader: Shader = null
+var _aim_dot_shader: Shader = null
+var _chain_link_mesh: ArrayMesh = null
+var _station_ring_shader: Shader = null
+var _molten_core_shader: Shader = null
 var _shake_trauma: float = 0.0
-var _cam_base_pos: Vector3 = Vector3(0.0, 25.4, 22.8)
-var _cam_look_target: Vector3 = Vector3(0.0, -0.25, -1.15)
+var _cam_base_pos: Vector3 = Vector3(0.0, 3.85, 17.15)
+var _cam_look_target: Vector3 = Vector3(0.0, -0.35, -2.2)
 
 # 本地玩家输入
 var _local_aim_yaw: float = 0.0
@@ -311,18 +315,24 @@ var _local_fire_queued: bool = false
 var _local_mash_queued: bool = false
 var _local_release_queued: bool = false
 var _mouse_aim_valid: bool = false
+var _local_mouse_hit_dist: float = 11.5
 
 # HUD 控件
 var _hud_layer: CanvasLayer = null
 var _timer_lbl: Label = null
+var _timer_style: StyleBoxFlat = null
 var _title_badge_lbl: Label = null
-var _scoreboard_box: HBoxContainer = null
+var _scoreboard_box: VBoxContainer = null
 var _score_chips: Dictionary = {}   # pid -> {panel, label}
 var _station_bubbles: Dictionary = {} # pid -> {panel, label}
 var _heat_bar: ProgressBar = null
 var _heat_fill_sb: StyleBoxFlat = null
 var _heat_hint_lbl: Label = null
 var _banner_lbl: Label = null
+var _vignette_rect: ColorRect = null
+var _vignette_mat: ShaderMaterial = null
+var _vignette_strength: float = 0.0
+var _vignette_tint: Color = Color(0.95, 0.22, 0.06, 1.0)
 var _popups: Array = []             # [{label, world_pos, life, max_life, rise}]
 var _fx_bursts: Array = []          # [{root, ring, sparks, life, max_life}]
 
@@ -340,9 +350,6 @@ func _exit_tree() -> void:
 	_smoke_puffs.clear()
 	_blast_flashes.clear()
 	_exhaust_fans.clear()
-	_fx_ring_mat_cache.clear()
-	_fx_spark_mat_cache.clear()
-	_fx_smoke_mat = null
 
 
 func _mp_bot_ids() -> Dictionary:
@@ -645,6 +652,354 @@ void fragment() {
 	return sm
 
 
+func _create_ember_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(normalize(INV_VIEW_MATRIX[0].xyz) * length(MODEL_MATRIX[0].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[1].xyz) * length(MODEL_MATRIX[1].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[2].xyz) * length(MODEL_MATRIX[2].xyz), 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	p.x *= 1.85;
+	float r2 = dot(p, p);
+	float core = exp(-r2 * 5.2);
+	float halo = exp(-r2 * 1.9);
+	vec3 col = mix(vec3(1.0, 0.36, 0.05), vec3(1.0, 0.92, 0.62), core);
+	ALBEDO = col * (1.2 + core * 1.8);
+	ALPHA = clamp(halo * 0.92, 0.0, 1.0);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _create_blast_wave_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 u_color : source_color = vec4(1.0, 0.52, 0.14, 1.0);
+uniform float u_prog : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	float r = length((UV - 0.5) * 2.0);
+	float ring_pos = mix(0.18, 0.92, u_prog);
+	float ring_w = mix(0.22, 0.07, u_prog);
+	float ring = exp(-pow((r - ring_pos) / max(0.02, ring_w), 2.0));
+	float inner_glow = exp(-r * r * 5.0) * (1.0 - u_prog) * 0.65;
+	float fade = pow(1.0 - u_prog, 1.35);
+	ALBEDO = mix(u_color.rgb, vec3(1.0, 0.94, 0.78), ring * 0.55) * 1.65;
+	ALPHA = clamp((ring * 0.88 + inner_glow) * fade, 0.0, 0.95);
+}
+"""
+	return sh
+
+
+func _create_spark_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 u_tint : source_color = vec4(1.0, 0.65, 0.18, 1.0);
+uniform float u_heat : hint_range(0.0, 1.0) = 1.0;
+
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(normalize(INV_VIEW_MATRIX[0].xyz) * length(MODEL_MATRIX[0].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[1].xyz) * length(MODEL_MATRIX[1].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[2].xyz) * length(MODEL_MATRIX[2].xyz), 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	p.x *= 2.4;
+	float r2 = dot(p, p);
+	float core = exp(-r2 * 4.8);
+	vec3 hot_col = mix(vec3(0.85, 0.18, 0.04), mix(u_tint.rgb, vec3(1.0, 0.96, 0.80), u_heat), u_heat);
+	ALBEDO = hot_col * (1.4 + u_heat * 1.8);
+	ALPHA = clamp(core * u_heat, 0.0, 1.0);
+}
+"""
+	return sh
+
+
+func _create_soft_smoke_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+
+uniform vec4 u_color : source_color = vec4(0.24, 0.22, 0.21, 0.55);
+uniform float u_alpha : hint_range(0.0, 1.0) = 0.55;
+uniform float u_seed = 0.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.5);
+	return fract(p.x * p.y);
+}
+
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float a = hash21(i);
+	float b = hash21(i + vec2(1.0, 0.0));
+	float c = hash21(i + vec2(0.0, 1.0));
+	float d = hash21(i + vec2(1.0, 1.0));
+	return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(normalize(INV_VIEW_MATRIX[0].xyz) * length(MODEL_MATRIX[0].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[1].xyz) * length(MODEL_MATRIX[1].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[2].xyz) * length(MODEL_MATRIX[2].xyz), 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float n = vnoise(UV * 3.8 + vec2(u_seed, u_seed * 0.7)) * 0.55 + vnoise(UV * 7.5 - vec2(u_seed * 1.3, 0.0)) * 0.45;
+	float mask = smoothstep(0.96, 0.25, r + (n - 0.5) * 0.42);
+	ALBEDO = u_color.rgb * mix(0.75, 1.15, n);
+	ALPHA = clamp(mask * u_alpha, 0.0, 0.78);
+}
+"""
+	return sh
+
+
+func _create_aim_laser_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform vec4 u_color : source_color = vec4(1.0, 0.78, 0.28, 1.0);
+uniform float u_time = 0.0;
+
+void fragment() {
+	float x_fade = exp(-pow((UV.x - 0.5) * 4.8, 2.0));
+	float dash = smoothstep(0.18, 0.34, fract(UV.y * 14.0 - u_time * 3.2)) * (1.0 - smoothstep(0.68, 0.82, fract(UV.y * 14.0 - u_time * 3.2)));
+	float end_fade = smoothstep(0.0, 0.08, UV.y) * smoothstep(1.0, 0.65, UV.y);
+	float core = x_fade * (0.28 + 0.72 * dash) * end_fade;
+	ALBEDO = mix(u_color.rgb, vec3(1.0, 0.96, 0.85), x_fade * 0.45) * 1.35;
+	ALPHA = clamp(core * 0.68, 0.0, 0.78);
+}
+"""
+	return sh
+
+
+func _create_station_ring_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+
+uniform vec4 u_color : source_color = vec4(1.0, 0.72, 0.22, 1.0);
+uniform float u_time = 0.0;
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float outer_ring = smoothstep(0.96, 0.90, r) * smoothstep(0.76, 0.82, r);
+	float inner_ring = smoothstep(0.73, 0.69, r) * smoothstep(0.63, 0.67, r);
+	float seg = smoothstep(0.08, 0.22, abs(sin(ang * 4.0 + u_time * 0.6)));
+	float glow = outer_ring * (0.55 + 0.45 * seg) + inner_ring * 0.42;
+	vec3 col = mix(vec3(0.14, 0.16, 0.19), u_color.rgb, outer_ring * 0.85 + inner_ring * 0.65);
+	ALBEDO = col * 1.15;
+	ALPHA = clamp(glow * 0.72, 0.0, 0.78);
+}
+"""
+	return sh
+
+
+func _create_molten_core_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+
+uniform float u_time = 0.0;
+
+float hash31(vec3 p) {
+	p = fract(p * 0.1031);
+	p += dot(p, p.yzx + 33.33);
+	return fract((p.x + p.y) * p.z);
+}
+
+float noise3(vec3 p) {
+	vec3 i = floor(p);
+	vec3 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	float n000 = hash31(i + vec3(0,0,0));
+	float n100 = hash31(i + vec3(1,0,0));
+	float n010 = hash31(i + vec3(0,1,0));
+	float n110 = hash31(i + vec3(1,1,0));
+	float n001 = hash31(i + vec3(0,0,1));
+	float n101 = hash31(i + vec3(1,0,1));
+	float n011 = hash31(i + vec3(0,1,1));
+	float n111 = hash31(i + vec3(1,1,1));
+	return mix(
+		mix(mix(n000, n100, f.x), mix(n010, n110, f.x), f.y),
+		mix(mix(n001, n101, f.x), mix(n011, n111, f.x), f.y),
+		f.z
+	);
+}
+
+void fragment() {
+	vec3 wp = (INV_VIEW_MATRIX * vec4(VERTEX, 1.0)).xyz;
+	float n1 = noise3(wp * 3.2 + vec3(0.0, u_time * 0.4, 0.0));
+	float n2 = noise3(wp * 6.8 - vec3(u_time * 0.25, 0.0, u_time * 0.3));
+	float crack = smoothstep(0.46, 0.76, abs(n1 - 0.5) * 2.0 + n2 * 0.35);
+	float pulse = 0.82 + 0.18 * sin(u_time * 3.8 + n1 * 6.0);
+	vec3 crust = vec3(0.14, 0.10, 0.09);
+	vec3 magma = mix(vec3(1.0, 0.38, 0.04), vec3(1.0, 0.86, 0.36), crack);
+	ALBEDO = mix(crust, magma * 0.5, crack);
+	ROUGHNESS = mix(0.78, 0.22, crack);
+	METALLIC = mix(0.45, 0.10, crack);
+	EMISSION = magma * crack * 2.1 * pulse;
+}
+"""
+	return sh
+
+
+func _create_vignette_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform vec4 u_tint : source_color = vec4(0.95, 0.22, 0.06, 1.0);
+uniform float u_strength : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	vec2 d = (UV - vec2(0.5)) * vec2(1.12, 1.28);
+	float r = length(d);
+	float edge = smoothstep(0.38, 0.88, r);
+	float alpha = pow(edge, 1.65) * u_strength;
+	COLOR = vec4(u_tint.rgb, alpha);
+}
+"""
+	return sh
+
+
+func _create_aim_dot_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never, depth_test_disabled;
+
+uniform vec4 u_color : source_color = vec4(1.0, 0.85, 0.30, 1.0);
+uniform float u_time = 0.0;
+uniform float u_locked = 0.0;
+
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(normalize(INV_VIEW_MATRIX[0].xyz) * length(MODEL_MATRIX[0].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[1].xyz) * length(MODEL_MATRIX[1].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[2].xyz) * length(MODEL_MATRIX[2].xyz), 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float dot_core = exp(-r * r * 18.0);
+	float ring_r = mix(0.55, 0.72 + 0.06 * sin(u_time * 9.0), u_locked);
+	float ring = exp(-pow((r - ring_r) / 0.09, 2.0));
+	float dashes = smoothstep(0.15, 0.45, abs(sin(ang * 2.0 + u_time * (3.5 + u_locked * 4.0))));
+	float a = dot_core * 0.95 + ring * mix(0.45, 0.90, u_locked) * dashes;
+	ALBEDO = mix(u_color.rgb, vec3(1.0, 0.98, 0.90), dot_core * 0.75) * (1.45 + u_locked * 0.65);
+	ALPHA = clamp(a, 0.0, 0.95);
+}
+"""
+	return sh
+
+
+func _get_chain_link_mesh() -> ArrayMesh:
+	if _chain_link_mesh != null:
+		return _chain_link_mesh
+	# 锻造椭圆形重工业铁链单节（长轴沿 Y=0.26m，宽 X=0.145m，铁径 0.030m）
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var half_straight: float = 0.058
+	var arc_r: float = 0.056
+	var wire_r: float = 0.029
+	var path_pts: Array[Vector3] = []
+	var path_tans: Array[Vector3] = []
+	var n_arc := 6
+	# 顶部半圆 (+Y 端)
+	for i in range(n_arc + 1):
+		var a: float = float(i) * PI / float(n_arc)
+		path_pts.append(Vector3(cos(a) * arc_r, half_straight + sin(a) * arc_r, 0.0))
+		path_tans.append(Vector3(-sin(a), cos(a), 0.0).normalized())
+	# 底部半圆 (-Y 端)
+	for i in range(n_arc + 1):
+		var a: float = PI + float(i) * PI / float(n_arc)
+		path_pts.append(Vector3(cos(a) * arc_r, -half_straight + sin(a) * arc_r, 0.0))
+		path_tans.append(Vector3(-sin(a), cos(a), 0.0).normalized())
+
+	var segs_p: int = path_pts.size()
+	var segs_r: int = 6
+	var rings: Array = []
+	for pi in range(segs_p):
+		var ctr: Vector3 = path_pts[pi]
+		var tang: Vector3 = path_tans[pi]
+		var norm_in := Vector3(-tang.y, tang.x, 0.0).normalized()
+		var binorm := Vector3(0.0, 0.0, 1.0)
+		var ring_v: Array[Vector3] = []
+		var ring_n: Array[Vector3] = []
+		for ri in range(segs_r):
+			var ra: float = float(ri) * TAU / float(segs_r)
+			var nvec: Vector3 = (norm_in * cos(ra) + binorm * sin(ra)).normalized()
+			ring_v.append(ctr + nvec * wire_r)
+			ring_n.append(nvec)
+		rings.append({"v": ring_v, "n": ring_n})
+
+	for pi in range(segs_p):
+		var p_next: int = (pi + 1) % segs_p
+		var rv0: Array = rings[pi]["v"]
+		var rn0: Array = rings[pi]["n"]
+		var rv1: Array = rings[p_next]["v"]
+		var rn1: Array = rings[p_next]["n"]
+		for ri in range(segs_r):
+			var r_next: int = (ri + 1) % segs_r
+			var v00: Vector3 = rv0[ri]
+			var v01: Vector3 = rv0[r_next]
+			var v10: Vector3 = rv1[ri]
+			var v11: Vector3 = rv1[r_next]
+			var n00: Vector3 = rn0[ri]
+			var n01: Vector3 = rn0[r_next]
+			var n10: Vector3 = rn1[ri]
+			var n11: Vector3 = rn1[r_next]
+			st.set_normal(n00); st.add_vertex(v00)
+			st.set_normal(n10); st.add_vertex(v10)
+			st.set_normal(n11); st.add_vertex(v11)
+			st.set_normal(n00); st.add_vertex(v00)
+			st.set_normal(n11); st.add_vertex(v11)
+			st.set_normal(n01); st.add_vertex(v01)
+
+	_chain_link_mesh = st.commit()
+	return _chain_link_mesh
+
+
 func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, cast_shadow: bool = true) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	var bm := BoxMesh.new()
@@ -865,7 +1220,7 @@ func _build_environment() -> void:
 		_arena_root.add_child(wall_wash)
 
 	_cam = Camera3D.new()
-	_cam.fov = 43.0
+	_cam.fov = 68.0
 	_cam.far = 160.0
 	_cam.position = _cam_base_pos
 	_arena_root.add_child(_cam)
@@ -928,10 +1283,10 @@ func _build_environment() -> void:
 			dinst.scale = Vector3(0.26, 0.26, 0.26)
 			_pit_swirl_root.add_child(dinst)
 
-	# 动态上升熔炉火星微粒池
-	var ember_mat := _pbr_mat(Color("#ffba42"), 0.2, 0.0, Color("#ff7e18"), 3.6, true)
-	var ember_mesh := BoxMesh.new()
-	ember_mesh.size = Vector3(0.10, 0.18, 0.10)
+	# 动态上升熔炉火星微粒池（软边缘拉丝火星 Shader，告别方块火星）
+	var ember_mat := _create_ember_shader()
+	var ember_mesh := QuadMesh.new()
+	ember_mesh.size = Vector2(0.14, 0.26)
 	for ei in range(34):
 		var emi := MeshInstance3D.new()
 		emi.mesh = ember_mesh
@@ -968,9 +1323,9 @@ func _build_environment() -> void:
 	#    内圈花纹钢板 (Y=-0.01) / 中圈下沉格栅 (Y=-0.04) / 外圈工业混凝土 (Y=0.00)
 	_add_annulus(_arena_root, PIT_RADIUS + 0.94, 12.82, 0.42, -0.01, tread_mat, 48, false)
 	_add_annulus(_arena_root, 12.80, 13.94, 0.28, -0.04, grate_mat, 48, false)
-	_add_annulus(_arena_root, 13.92, 19.15, 0.46, 0.00, concrete_mat, 48, false)
-	# 4) 外圈工业钢制地脚边沿（整环无缝）
-	_add_annulus(_arena_root, 17.42, 17.92, 0.28, 0.28, dark_steel_mat, 48, true)
+	_add_annulus(_arena_root, 13.92, 21.10, 0.46, 0.00, concrete_mat, 48, false)
+	# 4) 外圈工业钢制地脚边沿（整环无缝，位于低机位相机外侧不遮挡）
+	_add_annulus(_arena_root, 18.85, 19.35, 0.28, 0.28, dark_steel_mat, 48, true)
 
 	# 炉壁风口、铸铁竖肋与工位径向伸缩缝（彼此独立不重叠）
 	var rim_segs := 24
@@ -1015,8 +1370,8 @@ func _build_environment() -> void:
 	# =========================================================================
 	# C. 宏伟重工业铸造大厅背景围合（北/东/西半环砖窑大厅，南向保持镜头通透）
 	# =========================================================================
-	var hall_r := 18.6
-	var wall_h := 11.2
+	var hall_r := 20.6
+	var wall_h := 11.6
 	var fan_packed = _mp_opt(MP_GLB_FAN)
 	var lamp_packed = _mp_opt(MP_GLB_WALL_LAMP)
 	var fixture_packed = _mp_opt(MP_GLB_LIGHT_FIXTURE)
@@ -1030,7 +1385,7 @@ func _build_environment() -> void:
 	# 下半弧（南侧靠镜头）仅建低矮护栏与脚踢板，绝不遮挡视角！
 	var bay_count := 16
 	var half_step: float = PI / float(bay_count)
-	var chord_rail: float = 2.0 * 17.32 * sin(half_step) - 0.10
+	var chord_rail: float = 2.0 * 18.80 * sin(half_step) - 0.10
 	var chord_wall: float = 2.0 * hall_r * sin(half_step) - 0.12
 	var chord_dado: float = 2.0 * (hall_r - 0.14) * sin(half_step) - 0.22
 	var chord_pipe: float = 2.0 * (hall_r - 0.72) * sin(half_step) - 0.06
@@ -1039,15 +1394,15 @@ func _build_environment() -> void:
 		var ang: float = float(bi) * TAU / float(bay_count)
 		var ca: float = cos(ang)
 		var sa: float = sin(ang)
-		var is_back_arc: bool = (sa < 0.28) # z < ~5.2 属于镜头远端与左右两侧
+		var is_back_arc: bool = true # 360° 全封闭重工业铸造大厅，任意工位低视角平视均无黑边虚空
 
 		if is_back_arc:
-			# 工业黄色安全护栏（精确弦长，段间零重叠）
-			var rail_top := _add_box(_arena_root, Vector3(0.10, 0.10, chord_rail), Vector3(ca * 17.32, 1.18, sa * 17.32), rail_yellow_mat, false)
+			# 工业黄色安全护栏（位于半径 18.8m 相机后方外侧，不遮挡平视视野）
+			var rail_top := _add_box(_arena_root, Vector3(0.10, 0.10, chord_rail), Vector3(ca * 18.80, 1.18, sa * 18.80), rail_yellow_mat, false)
 			rail_top.rotation.y = -ang
-			var rail_mid := _add_box(_arena_root, Vector3(0.08, 0.08, chord_rail), Vector3(ca * 17.32, 0.68, sa * 17.32), rail_yellow_mat, false)
+			var rail_mid := _add_box(_arena_root, Vector3(0.08, 0.08, chord_rail), Vector3(ca * 18.80, 0.68, sa * 18.80), rail_yellow_mat, false)
 			rail_mid.rotation.y = -ang
-			_add_box(_arena_root, Vector3(0.14, 1.24, 0.14), Vector3(ca * 17.32, 0.62, sa * 17.32), dark_steel_mat, false)
+			_add_box(_arena_root, Vector3(0.14, 1.24, 0.14), Vector3(ca * 18.80, 0.62, sa * 18.80), dark_steel_mat, false)
 
 			# 高耸耐火砖主墙体 + 下部钢板护墙裙 + 顶部钢檐口（接缝收口于工字钢立柱内，杜绝共面闪烁）
 			var wpos := Vector3(ca * hall_r, wall_h * 0.5 - 0.5, sa * hall_r)
@@ -1077,7 +1432,7 @@ func _build_environment() -> void:
 				flg.rotation = Vector3(PI * 0.5, -ang, 0.0)
 
 			# 二层检修钢走道（仅在最北侧几段，丰富建筑层次）
-			if sa < -0.55:
+			if bi % 2 == 0:
 				var catwalk := _add_box(_arena_root, Vector3(1.65, 0.22, chord_cw), Vector3(ca * (hall_r - 1.15), 5.65, sa * (hall_r - 1.15)), grate_mat, false)
 				catwalk.rotation.y = -ang
 				var cw_rail := _add_box(_arena_root, Vector3(0.08, 0.08, chord_cw - 0.10), Vector3(ca * (hall_r - 1.90), 6.55, sa * (hall_r - 1.90)), rail_yellow_mat, false)
@@ -1409,6 +1764,11 @@ func _build_station(slot: int, total: int, pid: int, nick: String, cust: Array, 
 			var rig := inst as Node3D
 			rig.name = "OfficialCharacterRig"
 			rig.scale = Vector3(0.55, 0.55, 0.55)
+			# 官方角色模型正脸默认朝 -Z，旋转 180° 让全员面朝各自绞盘与熔炉中心
+			rig.rotation.y = PI
+			# 本地玩家采用第一人称操控台+双手视角，隐藏自身第三人称躯干避免穿模
+			if is_local:
+				rig.visible = false
 			visual.add_child(rig)
 			_mp_customize_rig(rig, slot, cust)
 			ap = _mp_setup_anim(rig, char_mod)
@@ -1422,9 +1782,21 @@ func _build_station(slot: int, total: int, pid: int, nick: String, cust: Array, 
 	var brass_mat := _pbr_mat(Color("#b88d3e"), 0.34, 0.85)
 	var steel_bright := _pbr_mat(Color("#b6c0cc"), 0.30, 0.88)
 
-	_add_torus(visual, 0.76, 0.92, Vector3(0.0, 0.025, 0.0), dark_mat, 28, 8, false)
-	var ring_led_mat := _pbr_mat(ring_col, 0.22, 0.15, ring_col, 2.0)
-	_add_torus(visual, 0.67, 0.76, Vector3(0.0, 0.035, 0.0), ring_led_mat, 28, 8, false)
+	_add_torus(visual, 0.78, 0.92, Vector3(0.0, 0.018, 0.0), dark_mat, 28, 8, false)
+	if _station_ring_shader == null:
+		_station_ring_shader = _create_station_ring_shader()
+	var sring_mat := ShaderMaterial.new()
+	sring_mat.shader = _station_ring_shader
+	sring_mat.set_shader_parameter("u_color", ring_col)
+	sring_mat.set_shader_parameter("u_time", 0.0)
+	var sring_mi := MeshInstance3D.new()
+	var sring_pm := PlaneMesh.new()
+	sring_pm.size = Vector2(1.78, 1.78)
+	sring_mi.mesh = sring_pm
+	sring_mi.material_override = sring_mat
+	sring_mi.position = Vector3(0.0, 0.022, 0.0)
+	sring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	visual.add_child(sring_mi)
 
 	# 固定螺栓底座 + 警示前防撞杠（位于角色正前方炉坑边缘）
 	var base_plate := _add_box(root, Vector3(1.66, 0.18, 1.54), Vector3(0.0, 0.09, WINCH_OFFSET_FWD), dark_mat)
@@ -1454,67 +1826,171 @@ func _build_station(slot: int, total: int, pid: int, nick: String, cust: Array, 
 	_add_box(turret, Vector3(1.16, 0.36, 1.12), Vector3(0.0, 0.48, 0.0), dark_mat)
 	_add_box(turret, Vector3(1.20, 0.10, 1.14), Vector3(0.0, 0.65, 0.0), _pbr_mat(ring_col.darkened(0.18), 0.42, 0.45, ring_col, 0.32), false)
 
-	# 两侧 A 形加厚钢板支臂 + 轴承端盖
+	# 两侧低重心 A 形加厚钢板支臂 + 轴承端盖（压低高度避免遮挡下方熔池）
 	for sx in [-0.48, 0.48]:
-		_add_box(turret, Vector3(0.14, 0.76, 0.76), Vector3(float(sx), 0.94, 0.0), plate_mat)
-		_add_box(turret, Vector3(0.18, 0.24, 0.84), Vector3(float(sx), 0.72, 0.0), rust_mat, false)
-		var cap := _add_cyl(turret, 0.18, 0.18, 0.20, Vector3(float(sx) * 1.08, 1.04, 0.0), brass_mat, 10, false)
+		_add_box(turret, Vector3(0.14, 0.48, 0.72), Vector3(float(sx), 0.78, 0.0), plate_mat)
+		_add_box(turret, Vector3(0.18, 0.20, 0.80), Vector3(float(sx), 0.66, 0.0), rust_mat, false)
+		var cap := _add_cyl(turret, 0.15, 0.15, 0.20, Vector3(float(sx) * 1.08, 0.84, 0.0), brass_mat, 10, false)
 		cap.rotation_degrees.z = 90.0
 
-	# 带两侧挡盘与绕缆肋纹的钢缆卷筒 + 侧置变速箱与手摇曲柄轮
+	# 低矮紧凑型钢缆卷筒（顶部压低至 1.14m，视野通透无遮挡）+ 侧置手摇轮
 	var drum := Node3D.new()
 	drum.name = "WinchDrum"
-	drum.position = Vector3(0.0, 1.04, 0.0)
+	drum.position = Vector3(0.0, 0.84, 0.0)
 	turret.add_child(drum)
-	var core_cyl := _add_cyl(drum, 0.30, 0.30, 0.80, Vector3.ZERO, drum_mat, 16)
+	var core_cyl := _add_cyl(drum, 0.22, 0.22, 0.80, Vector3.ZERO, drum_mat, 16)
 	core_cyl.rotation_degrees.z = 90.0
 	for fx in [-0.36, 0.36]:
-		var fl := _add_cyl(drum, 0.42, 0.42, 0.06, Vector3(float(fx), 0.0, 0.0), dark_mat, 16, false)
+		var fl := _add_cyl(drum, 0.30, 0.30, 0.06, Vector3(float(fx), 0.0, 0.0), dark_mat, 16, false)
 		fl.rotation_degrees.z = 90.0
 	for rx in [-0.22, -0.07, 0.07, 0.22]:
-		var rib := _add_cyl(drum, 0.33, 0.33, 0.05, Vector3(float(rx), 0.0, 0.0), steel_bright, 14, false)
+		var rib := _add_cyl(drum, 0.245, 0.245, 0.045, Vector3(float(rx), 0.0, 0.0), steel_bright, 14, false)
 		rib.rotation_degrees.z = 90.0
 	# 右侧手摇轮（随卷筒联动旋转）
-	var wheel_rim := _add_torus(drum, 0.19, 0.24, Vector3(0.64, 0.0, 0.0), brass_mat, 14, 6, false)
+	var wheel_rim := _add_torus(drum, 0.16, 0.20, Vector3(0.62, 0.0, 0.0), brass_mat, 14, 6, false)
 	wheel_rim.rotation_degrees.z = 90.0
-	_add_box(drum, Vector3(0.05, 0.42, 0.06), Vector3(0.64, 0.0, 0.0), dark_mat, false)
-	_add_box(drum, Vector3(0.05, 0.06, 0.42), Vector3(0.64, 0.0, 0.0), dark_mat, false)
+	_add_box(drum, Vector3(0.05, 0.34, 0.06), Vector3(0.62, 0.0, 0.0), dark_mat, false)
+	_add_box(drum, Vector3(0.05, 0.06, 0.34), Vector3(0.62, 0.0, 0.0), dark_mat, false)
 
-	# 后倾式官方工业控制台面板（面向操作角色）
-	var panel_box := _add_box(turret, Vector3(0.74, 0.34, 0.22), Vector3(0.0, 0.90, -0.46), console_mat)
-	panel_box.rotation_degrees.x = -34.0
+	# 后倾式官方工业控制台面板 + 钢制护框（面向操作员第一人称近景）
+	_add_box(turret, Vector3(0.96, 0.38, 0.30), Vector3(0.0, 0.86, -0.48), dark_mat)
+	var panel_box := _add_box(turret, Vector3(0.84, 0.32, 0.18), Vector3(0.0, 0.96, -0.50), console_mat)
+	panel_box.rotation_degrees.x = -36.0
+	# 控制台顶部物理热量灯条（低温钢蓝 -> 高温琥珀 -> 过热红闪）
+	_add_box(turret, Vector3(0.56, 0.055, 0.07), Vector3(0.0, 1.11, -0.37), dark_mat, false)
+	var console_heat_mat := _pbr_mat(Color("#3b82b6"), 0.25, 0.15, Color("#3b82b6"), 1.2)
+	var console_heat_bar := _add_box(turret, Vector3(0.50, 0.032, 0.045), Vector3(0.0, 1.12, -0.39), console_heat_mat, false)
+	# 中央红色急停松钩按钮（右键/E 按下反馈）
+	_add_cyl(turret, 0.055, 0.062, 0.035, Vector3(0.0, 1.04, -0.54), dark_mat, 12, false)
+	var release_btn := _add_cyl(turret, 0.040, 0.042, 0.040, Vector3(0.0, 1.06, -0.54), _pbr_mat(Color("#cc2620"), 0.35, 0.12, Color("#a81814"), 0.45), 12, false)
 
-	# 顶部铁笼工业警示灯柱（过热时由玩家色转为红闪）
-	_add_cyl(turret, 0.16, 0.18, 0.10, Vector3(0.0, 1.30, -0.18), dark_mat, 10, false)
-	var heat_lamp := _add_cyl(turret, 0.13, 0.13, 0.24, Vector3(0.0, 1.46, -0.18), glow_mat, 12, false)
-	_add_cyl(turret, 0.16, 0.16, 0.05, Vector3(0.0, 1.59, -0.18), dark_mat, 10, false)
+	# 左侧方向操纵杆（随 A/D 与鼠标瞄准实时左右偏转）
+	var aim_lever := Node3D.new()
+	aim_lever.name = "AimLever"
+	aim_lever.position = Vector3(-0.33, 1.00, -0.50)
+	turret.add_child(aim_lever)
+	_add_cyl(aim_lever, 0.065, 0.080, 0.05, Vector3(0.0, 0.01, 0.0), dark_mat, 12, false)
+	_add_cyl(aim_lever, 0.020, 0.024, 0.22, Vector3(0.0, 0.12, 0.0), steel_bright, 10, false)
+	_add_cyl(aim_lever, 0.038, 0.034, 0.11, Vector3(0.0, 0.23, 0.0), _pbr_mat(Color("#1f2226"), 0.78, 0.15), 12, false)
+	_add_cyl(aim_lever, 0.032, 0.032, 0.022, Vector3(0.0, 0.29, 0.0), brass_mat, 10, false)
+
+	# 右侧重型液压拔河拉杆（发射前推、拔河狂按高频回拉）
+	var pull_lever := Node3D.new()
+	pull_lever.name = "PullLever"
+	pull_lever.position = Vector3(0.33, 1.00, -0.49)
+	turret.add_child(pull_lever)
+	_add_box(pull_lever, Vector3(0.11, 0.05, 0.18), Vector3(0.0, 0.01, 0.0), dark_mat, false)
+	_add_cyl(pull_lever, 0.022, 0.026, 0.24, Vector3(0.0, 0.13, 0.0), steel_bright, 10, false)
+	var t_grip := _add_cyl(pull_lever, 0.034, 0.034, 0.16, Vector3(0.0, 0.25, 0.0), hazard_mat, 12, false)
+	t_grip.rotation_degrees.z = 90.0
+
+	# 第一人称专属双手与前臂（仅本地玩家显示，严格握在左右操纵杆上联动）
+	if is_local:
+		var suit_col: Color = MP_SUIT_TINTS[slot % MP_SUIT_TINTS.size()]
+		var sleeve_mat := _pbr_mat(suit_col, 0.72, 0.08)
+		var cuff_mat := _pbr_mat(Color("#2d3238"), 0.55, 0.65)
+		var glove_mat := _pbr_mat(Color("#282422"), 0.80, 0.12)
+		var knuckle_mat := _pbr_mat(Color("#46423e"), 0.65, 0.35)
+
+		# 左手握住方向操纵杆
+		var lh := Node3D.new()
+		lh.name = "FPLeftHand"
+		lh.position = Vector3(-0.02, 0.23, -0.02)
+		aim_lever.add_child(lh)
+		_add_box(lh, Vector3(0.095, 0.085, 0.11), Vector3(-0.02, 0.0, -0.02), glove_mat, false)
+		_add_box(lh, Vector3(0.098, 0.030, 0.045), Vector3(-0.01, 0.035, 0.025), knuckle_mat, false)
+		_add_box(lh, Vector3(0.036, 0.034, 0.070), Vector3(0.045, 0.015, 0.01), glove_mat, false)
+		var l_cuff := _add_cyl(lh, 0.056, 0.058, 0.055, Vector3(-0.04, -0.02, -0.09), cuff_mat, 12, false)
+		l_cuff.rotation_degrees = Vector3(76.0, 14.0, 0.0)
+		var l_arm := _add_cyl(lh, 0.062, 0.072, 0.38, Vector3(-0.10, -0.08, -0.28), sleeve_mat, 12, false)
+		l_arm.rotation_degrees = Vector3(74.0, 18.0, 0.0)
+
+		# 右手紧握重型拔河拉杆
+		var rh := Node3D.new()
+		rh.name = "FPRightHand"
+		rh.position = Vector3(0.02, 0.25, -0.01)
+		pull_lever.add_child(rh)
+		_add_box(rh, Vector3(0.115, 0.082, 0.105), Vector3(0.0, 0.01, -0.01), glove_mat, false)
+		_add_box(rh, Vector3(0.110, 0.028, 0.042), Vector3(0.0, 0.042, 0.025), knuckle_mat, false)
+		_add_box(rh, Vector3(0.038, 0.034, 0.068), Vector3(-0.052, 0.0, 0.015), glove_mat, false)
+		var r_cuff := _add_cyl(rh, 0.056, 0.058, 0.055, Vector3(0.04, -0.02, -0.09), cuff_mat, 12, false)
+		r_cuff.rotation_degrees = Vector3(76.0, -14.0, 0.0)
+		var r_arm := _add_cyl(rh, 0.062, 0.072, 0.38, Vector3(0.10, -0.08, -0.28), sleeve_mat, 12, false)
+		r_arm.rotation_degrees = Vector3(74.0, -18.0, 0.0)
+
+	# 左侧偏置铁笼工业警示灯柱（移出中央视线，绝不遮挡第一人称瞄准）
+	_add_cyl(turret, 0.13, 0.15, 0.08, Vector3(-0.56, 1.12, -0.14), dark_mat, 10, false)
+	var heat_lamp := _add_cyl(turret, 0.105, 0.105, 0.20, Vector3(-0.56, 1.26, -0.14), glow_mat, 12, false)
+	_add_cyl(turret, 0.13, 0.13, 0.04, Vector3(-0.56, 1.37, -0.14), dark_mat, 10, false)
 	for c_i in range(4):
 		var c_a: float = float(c_i) * TAU / 4.0
-		_add_box(turret, Vector3(0.03, 0.28, 0.03), Vector3(cos(c_a) * 0.15, 1.46, -0.18 + sin(c_a) * 0.15), dark_mat, false)
+		_add_box(turret, Vector3(0.025, 0.24, 0.025), Vector3(-0.56 + cos(c_a) * 0.12, 1.26, -0.14 + sin(c_a) * 0.12), dark_mat, false)
 
-	# 前伸双导轮钢缆导口（Fairlead Jaws）
-	_add_box(turret, Vector3(0.36, 0.22, 0.88), Vector3(0.0, 0.96, 0.56), dark_mat)
-	for jx in [-0.18, 0.18]:
-		_add_cyl(turret, 0.07, 0.07, 0.28, Vector3(float(jx), 0.96, 0.98), steel_bright, 10, false)
-	_add_box(turret, Vector3(0.46, 0.06, 0.18), Vector3(0.0, 1.11, 0.98), hazard_mat, false)
-	_add_box(turret, Vector3(0.46, 0.06, 0.18), Vector3(0.0, 0.81, 0.98), hazard_mat, false)
+	# 前伸低矮双导轮钢缆导口（Fairlead Jaws）
+	_add_box(turret, Vector3(0.34, 0.18, 0.86), Vector3(0.0, 0.78, 0.56), dark_mat)
+	for jx in [-0.17, 0.17]:
+		_add_cyl(turret, 0.06, 0.06, 0.24, Vector3(float(jx), 0.78, 0.96), steel_bright, 10, false)
+	_add_box(turret, Vector3(0.44, 0.05, 0.16), Vector3(0.0, 0.90, 0.96), hazard_mat, false)
+	_add_box(turret, Vector3(0.44, 0.05, 0.16), Vector3(0.0, 0.66, 0.96), hazard_mat, false)
 
-	# 本地玩家激光准星线（柔和半透明脉冲光束，避免死硬白条）
-	var aim_mat := _pbr_mat(Color(ring_col.r, ring_col.g, ring_col.b, 0.55), 0.2, 0.0, ring_col, 2.2, true, true)
-	var aim_line := _add_box(turret, Vector3(0.045, 0.025, 9.6), Vector3(0.0, 0.52, 5.5), aim_mat, false)
+	# 本地玩家世界空间斜向下双正交十字激光束 + 物品中心锁定光斑
+	if _aim_laser_shader == null:
+		_aim_laser_shader = _create_aim_laser_shader()
+	if _aim_dot_shader == null:
+		_aim_dot_shader = _create_aim_dot_shader()
+	var aim_smat := ShaderMaterial.new()
+	aim_smat.shader = _aim_laser_shader
+	aim_smat.set_shader_parameter("u_color", ring_col)
+	aim_smat.set_shader_parameter("u_time", 0.0)
+	var aim_line := Node3D.new()
+	aim_line.name = "AimLaser_%d" % pid
 	aim_line.visible = is_local
+	_fx_root.add_child(aim_line)
+	var aim_pm := PlaneMesh.new()
+	aim_pm.size = Vector2(0.11, 1.0)
+	for ai_rot in [0.0, PI * 0.5]:
+		var beam_q := MeshInstance3D.new()
+		beam_q.mesh = aim_pm
+		beam_q.material_override = aim_smat
+		beam_q.rotation.z = float(ai_rot)
+		beam_q.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		aim_line.add_child(beam_q)
 
-	# 钢缆（世界空间动态拉伸）与三爪精工工业抓钩
+	var aim_dot_smat := ShaderMaterial.new()
+	aim_dot_smat.shader = _aim_dot_shader
+	aim_dot_smat.set_shader_parameter("u_color", ring_col)
+	aim_dot_smat.set_shader_parameter("u_time", 0.0)
+	aim_dot_smat.set_shader_parameter("u_locked", 0.0)
+	var aim_dot := MeshInstance3D.new()
+	var dot_qm := QuadMesh.new()
+	dot_qm.size = Vector2(0.62, 0.62)
+	aim_dot.mesh = dot_qm
+	aim_dot.material_override = aim_dot_smat
+	aim_dot.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	aim_dot.visible = is_local
+	_fx_root.add_child(aim_dot)
+
+	# 细腻机械锻造铁链（MultiMeshInstance3D 单批次正交扣合链节）与三爪精工工业抓钩
 	var cable_mat := StandardMaterial3D.new()
-	cable_mat.albedo_color = Color("#c8d1dc")
-	cable_mat.metallic = 0.88
-	cable_mat.roughness = 0.24
+	cable_mat.albedo_color = Color("#464d56")
+	cable_mat.metallic = 0.90
+	cable_mat.roughness = 0.30
 	cable_mat.emission_enabled = true
-	cable_mat.emission = Color("#ff8a18")
-	cable_mat.emission_energy_multiplier = 0.25
+	cable_mat.emission = Color("#ff7818")
+	cable_mat.emission_energy_multiplier = 0.0
 
-	var cable_mesh := _add_cyl(_fx_root, 0.085, 0.085, 1.0, Vector3.ZERO, cable_mat, 10, false)
+	var chain_mm := MultiMesh.new()
+	chain_mm.transform_format = MultiMesh.TRANSFORM_3D
+	chain_mm.instance_count = 115
+	chain_mm.visible_instance_count = 0
+	chain_mm.mesh = _get_chain_link_mesh()
+	var cable_mesh := MultiMeshInstance3D.new()
+	cable_mesh.name = "IronChain_%d" % pid
+	cable_mesh.multimesh = chain_mm
+	cable_mesh.material_override = cable_mat
+	cable_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	cable_mesh.visible = false
+	_fx_root.add_child(cable_mesh)
 
 	var hook_node := Node3D.new()
 	hook_node.name = "Hook_%d" % pid
@@ -1550,7 +2026,18 @@ func _build_station(slot: int, total: int, pid: int, nick: String, cust: Array, 
 		"drum": drum,
 		"heat_lamp": heat_lamp,
 		"glow_mat": glow_mat,
+		"aim_lever": aim_lever,
+		"pull_lever": pull_lever,
+		"release_btn": release_btn,
+		"console_heat_bar": console_heat_bar,
+		"console_heat_mat": console_heat_mat,
 		"aim_line": aim_line,
+		"aim_smat": aim_smat,
+		"aim_dot": aim_dot,
+		"aim_dot_smat": aim_dot_smat,
+		"chain_scroll": 0.0,
+		"chain_spark_cd": 0.0,
+		"sring_mat": sring_mat,
 		"cable_mesh": cable_mesh,
 		"cable_mat": cable_mat,
 		"hook_node": hook_node,
@@ -1581,66 +2068,68 @@ func _build_station(slot: int, total: int, pid: int, nick: String, cust: Array, 
 # ---------------------------------------------------------------------------
 func _build_item_visual(kind: int) -> Node3D:
 	var root := Node3D.new()
-	var gold_mat := _pbr_mat(Color("#f2be2c"), 0.22, 0.90, Color("#ff9c00"), 1.35)
-	var mega_core_mat := _pbr_mat(Color("#ffe57f"), 0.16, 0.85, Color("#ffb200"), 2.8)
-	var dark_cage_mat := _tex_mat(MP_TEX_DARK_METAL, Color("#3a404a"), 0.45, 0.82, Vector3(0.8, 0.8, 0.8), true)
-	var rust_mat := _tex_mat(MP_TEX_HEAVY_RUST, Color("#966549"), 0.70, 0.62, Vector3(0.8, 0.8, 0.8), true)
-	var steel_mat := _pbr_mat(Color("#b6c0cb"), 0.30, 0.88)
+	var gold_mat := _pbr_mat(Color("#d9a528"), 0.28, 0.88, Color("#c97c10"), 0.35)
+	var brass_ring_mat := _pbr_mat(Color("#b88934"), 0.34, 0.86, Color("#8a5410"), 0.18)
+	var dark_cage_mat := _tex_mat(MP_TEX_DARK_METAL, Color("#363c46"), 0.45, 0.84, Vector3(0.8, 0.8, 0.8), true)
+	var rust_mat := _tex_mat(MP_TEX_HEAVY_RUST, Color("#8e5f45"), 0.72, 0.58, Vector3(0.8, 0.8, 0.8), true)
+	var steel_mat := _pbr_mat(Color("#aeb8c4"), 0.30, 0.88)
 	var hazard_mat := _hazard_mat(Vector3(1.2, 1.2, 1.2), true)
 
 	if kind == ItemKind.MEGA_CORE:
-		# 巨型熔金反应炉芯：炽热能量内球 + 暗铁约束笼 + 双层黄铜陀螺仪环 + 吊装耳
+		# 巨型熔岩反应炉芯：裂纹熔岩 Shader 内球 + 重型暗铁防撞笼 + 拉丝黄铜陀螺仪环
+		if _molten_core_shader == null:
+			_molten_core_shader = _create_molten_core_shader()
+		var core_smat := ShaderMaterial.new()
+		core_smat.shader = _molten_core_shader
+		core_smat.set_shader_parameter("u_time", 0.0)
 		var sph := MeshInstance3D.new()
+		sph.name = "MoltenCoreMesh"
 		var sm := SphereMesh.new()
-		sm.radius = 0.84
-		sm.height = 1.68
-		sm.radial_segments = 20
-		sm.rings = 12
+		sm.radius = 0.82
+		sm.height = 1.64
+		sm.radial_segments = 24
+		sm.rings = 14
 		sph.mesh = sm
-		sph.material_override = mega_core_mat
+		sph.material_override = core_smat
 		root.add_child(sph)
-		_add_cyl(root, 0.68, 0.76, 0.22, Vector3(0.0, 0.82, 0.0), dark_cage_mat, 12)
-		_add_cyl(root, 0.76, 0.68, 0.22, Vector3(0.0, -0.82, 0.0), dark_cage_mat, 12)
+		_add_cyl(root, 0.68, 0.76, 0.24, Vector3(0.0, 0.82, 0.0), dark_cage_mat, 12)
+		_add_cyl(root, 0.76, 0.68, 0.24, Vector3(0.0, -0.82, 0.0), dark_cage_mat, 12)
 		for ci in range(4):
 			var ca: float = float(ci) * TAU / 4.0
 			var rib := _add_box(root, Vector3(0.16, 1.66, 0.22), Vector3(cos(ca) * 0.84, 0.0, sin(ca) * 0.84), dark_cage_mat)
 			rib.rotation.y = -ca
-		var ring1 := _add_torus(root, 1.02, 1.20, Vector3.ZERO, gold_mat, 28, 8)
+		var ring1 := _add_torus(root, 1.00, 1.16, Vector3.ZERO, brass_ring_mat, 28, 8)
 		ring1.name = "GyroRing1"
-		var ring2 := _add_torus(root, 1.02, 1.20, Vector3.ZERO, gold_mat, 28, 8)
+		var ring2 := _add_torus(root, 1.00, 1.16, Vector3.ZERO, brass_ring_mat, 28, 8)
 		ring2.name = "GyroRing2"
 		ring2.rotation_degrees = Vector3(62.0, 45.0, 0.0)
 	elif kind == ItemKind.GOLD_CORE:
-		# 装甲黄金核心罐：八角铸金主体 + 暗铁紧固箍带 + 上下端盖与吊环
+		# 装甲铸金核心罐：八角铸金主体 + 暗铁紧固箍带 + 上下端盖与吊环（去掉悬浮霓虹圈）
 		_add_cyl(root, 0.58, 0.58, 0.96, Vector3.ZERO, gold_mat, 8)
 		_add_cyl(root, 0.63, 0.63, 0.14, Vector3(0.0, 0.26, 0.0), dark_cage_mat, 8)
 		_add_cyl(root, 0.63, 0.63, 0.14, Vector3(0.0, -0.26, 0.0), dark_cage_mat, 8)
 		_add_cyl(root, 0.44, 0.56, 0.16, Vector3(0.0, 0.54, 0.0), dark_cage_mat, 8)
 		_add_torus(root, 0.18, 0.26, Vector3(0.0, 0.68, 0.0), steel_mat, 14, 6, false).rotation_degrees.x = 90.0
-		_add_torus(root, 0.62, 0.72, Vector3.ZERO, mega_core_mat, 20, 6, false)
 	elif kind == ItemKind.GEAR:
 		# 重型工业生锈齿轮：加厚外圈 + 凹陷内腹 + 10 枚倒角轮齿 + 黄铜螺栓轴毂
 		_add_torus(root, 0.46, 0.66, Vector3.ZERO, rust_mat, 20, 8)
-		_add_cyl(root, 0.50, 0.50, 0.14, Vector3.ZERO, dark_cage_mat, 16)
-		_add_cyl(root, 0.24, 0.24, 0.34, Vector3.ZERO, gold_mat, 12)
+		_add_cyl(root, 0.50, 0.50, 0.14, Vector3(0.0, 0.0, 0.0), dark_cage_mat, 16)
+		_add_cyl(root, 0.24, 0.24, 0.34, Vector3.ZERO, brass_ring_mat, 12)
 		_add_cyl(root, 0.11, 0.11, 0.38, Vector3.ZERO, dark_cage_mat, 10, false)
 		for gi in range(10):
 			var ga: float = float(gi) * TAU / 10.0
 			var tooth := _add_box(root, Vector3(0.24, 0.22, 0.20), Vector3(cos(ga) * 0.72, 0.0, sin(ga) * 0.72), rust_mat)
 			tooth.rotation.y = -ga
 	else:
-		# 危险红色爆炸油桶：官方油桶贴图深红涂装 + 滚动钢箍 + 警示腰带 + 顶部爆闪雷管灯
-		var barrel_mat := _tex_mat(MP_TEX_BARREL, Color("#d4261c"), 0.46, 0.38, Vector3(1.0, 1.0, 1.0), false)
-		barrel_mat.emission_enabled = true
-		barrel_mat.emission = Color("#991208")
-		barrel_mat.emission_energy_multiplier = 0.65
+		# 危险红色爆炸油桶：哑光旧化深红铁桶（去掉整桶自发光）+ 滚动钢箍 + 警示腰带 + 仅顶部高频红闪雷管灯
+		var barrel_mat := _tex_mat(MP_TEX_BARREL, Color("#9e221a"), 0.58, 0.42, Vector3(1.0, 1.0, 1.0), false)
 		_add_cyl(root, 0.50, 0.50, 1.18, Vector3.ZERO, barrel_mat, 18)
 		for hy in [-0.54, -0.22, 0.22, 0.54]:
 			_add_torus(root, 0.48, 0.54, Vector3(0.0, float(hy), 0.0), dark_cage_mat, 18, 6, false)
-		_add_cyl(root, 0.525, 0.525, 0.24, Vector3.ZERO, hazard_mat, 18, false)
-		# 顶部注油口与红色危险爆闪盖
+		_add_cyl(root, 0.525, 0.525, 0.24, Vector3(0.0, 0.0, 0.0), hazard_mat, 18, false)
 		_add_cyl(root, 0.08, 0.08, 0.10, Vector3(0.22, 0.62, 0.10), steel_mat, 8, false)
-		var beacon := _add_cyl(root, 0.16, 0.20, 0.22, Vector3(0.0, 0.68, 0.0), _pbr_mat(Color("#ff3b30"), 0.2, 0.1, Color("#ff2414"), 3.2), 12, false)
+		_add_cyl(root, 0.18, 0.20, 0.07, Vector3(0.0, 0.61, 0.0), dark_cage_mat, 12, false)
+		var beacon := _add_cyl(root, 0.12, 0.14, 0.16, Vector3(0.0, 0.70, 0.0), _pbr_mat(Color("#ff3b30"), 0.2, 0.1, Color("#ff2414"), 2.8), 12, false)
 		beacon.name = "DangerBeacon"
 	return root
 
@@ -1730,75 +2219,105 @@ func _build_hud() -> void:
 
 	var font: Font = _get_cjk_terminal_font()
 
-	# 顶部中央标题 & 倒计时（工业深钢黑 + 暖琥珀边框）
-	var top_bar := VBoxContainer.new()
-	top_bar.set_anchors_preset(Control.PRESET_TOP_WIDE)
-	top_bar.offset_top = 8
-	top_bar.offset_left = 18
-	top_bar.offset_right = -18
-	top_bar.add_theme_constant_override("separation", 6)
-	_hud_layer.add_child(top_bar)
+	# 边缘热浪/受击径向暗角（不遮挡中央平视视野）
+	_vignette_rect = ColorRect.new()
+	_vignette_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_vignette_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_vignette_rect.color = Color.WHITE
+	_vignette_mat = ShaderMaterial.new()
+	_vignette_mat.shader = _create_vignette_shader()
+	_vignette_mat.set_shader_parameter("u_tint", _vignette_tint)
+	_vignette_mat.set_shader_parameter("u_strength", 0.0)
+	_vignette_rect.material = _vignette_mat
+	_hud_layer.add_child(_vignette_rect)
 
-	var header_row := HBoxContainer.new()
-	header_row.alignment = BoxContainer.ALIGNMENT_CENTER
-	header_row.add_theme_constant_override("separation", 10)
-	top_bar.add_child(header_row)
-
-	var title_panel := PanelContainer.new()
-	title_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.08, 0.07, 0.07, 0.90), Color("#d97a1e"), 6))
-	header_row.add_child(title_panel)
-	_title_badge_lbl = Label.new()
-	_title_badge_lbl.text = "熔炉拔河 // FURNACE PIT"
-	_title_badge_lbl.add_theme_font_size_override("font_size", 15)
-	_title_badge_lbl.add_theme_color_override("font_color", Color("#ffd584"))
-	_title_badge_lbl.add_theme_font_override("font", font)
-	title_panel.add_child(_title_badge_lbl)
-
+	# 顶部中央：工业暗钢磨砂倒计时面板（去除冗余英文标题条）
 	var timer_panel := PanelContainer.new()
-	timer_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.10, 0.08, 0.06, 0.94), Color("#f5c23b"), 6))
-	header_row.add_child(timer_panel)
+	timer_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	timer_panel.offset_left = -82
+	timer_panel.offset_right = 82
+	timer_panel.offset_top = 12
+	timer_panel.offset_bottom = 60
+	timer_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_timer_style = StyleBoxFlat.new()
+	_timer_style.bg_color = Color(0.08, 0.08, 0.10, 0.82)
+	_timer_style.border_color = Color(0.42, 0.44, 0.48, 0.88)
+	_timer_style.border_width_left = 2
+	_timer_style.border_width_right = 2
+	_timer_style.border_width_top = 2
+	_timer_style.border_width_bottom = 3
+	_timer_style.corner_radius_top_left = 6
+	_timer_style.corner_radius_top_right = 6
+	_timer_style.corner_radius_bottom_left = 6
+	_timer_style.corner_radius_bottom_right = 6
+	_timer_style.content_margin_left = 16
+	_timer_style.content_margin_right = 16
+	_timer_style.content_margin_top = 4
+	_timer_style.content_margin_bottom = 4
+	_timer_style.shadow_size = 8
+	_timer_style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	timer_panel.add_theme_stylebox_override("panel", _timer_style)
+	_hud_layer.add_child(timer_panel)
+
 	_timer_lbl = Label.new()
 	_timer_lbl.text = "0:45"
-	_timer_lbl.add_theme_font_size_override("font_size", 24)
-	_timer_lbl.add_theme_color_override("font_color", Color("#fff6de"))
+	_timer_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_timer_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_timer_lbl.add_theme_font_size_override("font_size", 28)
+	_timer_lbl.add_theme_color_override("font_color", Color("#f4f6fa"))
+	_timer_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.95))
+	_timer_lbl.add_theme_constant_override("outline_size", 5)
 	_timer_lbl.add_theme_font_override("font", font)
 	timer_panel.add_child(_timer_lbl)
+	_title_badge_lbl = null
 
-	# 顶部 12 人实时排名分数条
-	_scoreboard_box = HBoxContainer.new()
-	_scoreboard_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_scoreboard_box.add_theme_constant_override("separation", 5)
-	top_bar.add_child(_scoreboard_box)
+	# 右上角精简实时排行榜（显示前 4 名 + 本地玩家，告别顶部 12 色拥挤横条）
+	var lb_panel := PanelContainer.new()
+	lb_panel.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	lb_panel.offset_left = -182
+	lb_panel.offset_right = -14
+	lb_panel.offset_top = 12
+	lb_panel.offset_bottom = 174
+	lb_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lb_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.07, 0.08, 0.10, 0.74), Color(0.30, 0.34, 0.40, 0.80), 6, 1))
+	_hud_layer.add_child(lb_panel)
 
-	# 底部：绞盘热量条 & 操控提示
+	_scoreboard_box = VBoxContainer.new()
+	_scoreboard_box.add_theme_constant_override("separation", 4)
+	_scoreboard_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	lb_panel.add_child(_scoreboard_box)
+
+	# 底部精简工业压力表风格热量条 + 键帽提示
 	var bottom_panel := PanelContainer.new()
 	bottom_panel.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
-	bottom_panel.offset_top = -52
-	bottom_panel.offset_bottom = -10
-	bottom_panel.offset_left = -350
-	bottom_panel.offset_right = 350
-	bottom_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.07, 0.07, 0.08, 0.88), Color("#586270"), 6))
+	bottom_panel.offset_top = -54
+	bottom_panel.offset_bottom = -12
+	bottom_panel.offset_left = -225
+	bottom_panel.offset_right = 225
+	bottom_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bottom_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.07, 0.08, 0.10, 0.84), Color(0.32, 0.36, 0.42, 0.85), 6, 2))
 	_hud_layer.add_child(bottom_panel)
 
 	var b_hbox := HBoxContainer.new()
 	b_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	b_hbox.add_theme_constant_override("separation", 12)
+	b_hbox.add_theme_constant_override("separation", 10)
+	b_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	bottom_panel.add_child(b_hbox)
 
 	_heat_hint_lbl = Label.new()
-	_heat_hint_lbl.text = "左键/Space 钩取·狂按拔河  |  右键/E 松钩油桶  |  绞盘温度:"
-	_heat_hint_lbl.add_theme_font_size_override("font_size", 13)
-	_heat_hint_lbl.add_theme_color_override("font_color", Color("#dce3ec"))
+	_heat_hint_lbl.text = "[左键/Space] 钩取·拔河   [右键/E] 松钩   热量"
+	_heat_hint_lbl.add_theme_font_size_override("font_size", 12)
+	_heat_hint_lbl.add_theme_color_override("font_color", Color("#d8e0ea"))
 	_heat_hint_lbl.add_theme_font_override("font", font)
 	b_hbox.add_child(_heat_hint_lbl)
 
 	_heat_bar = ProgressBar.new()
-	_heat_bar.custom_minimum_size = Vector2(148, 18)
+	_heat_bar.custom_minimum_size = Vector2(126, 14)
 	_heat_bar.max_value = 100.0
 	_heat_bar.value = 0.0
 	_heat_bar.show_percentage = false
-	_heat_bar.add_theme_stylebox_override("background", _make_badge_style(Color(0.12, 0.13, 0.16, 0.96), Color("#596370"), 4, 1))
-	_heat_fill_sb = _make_badge_style(Color("#e88414"), Color("#ffd646"), 3, 1)
+	_heat_bar.add_theme_stylebox_override("background", _make_badge_style(Color(0.11, 0.12, 0.15, 0.96), Color("#4a5360"), 3, 1))
+	_heat_fill_sb = _make_badge_style(Color("#3b82b6"), Color("#7bc2f5"), 2, 1)
 	_heat_bar.add_theme_stylebox_override("fill", _heat_fill_sb)
 	b_hbox.add_child(_heat_bar)
 
@@ -1811,10 +2330,10 @@ func _build_hud() -> void:
 	_banner_lbl.offset_bottom = 44
 	_banner_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_banner_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_banner_lbl.add_theme_font_size_override("font_size", 46)
+	_banner_lbl.add_theme_font_size_override("font_size", 44)
 	_banner_lbl.add_theme_color_override("font_color", Color("#ffe066"))
 	_banner_lbl.add_theme_color_override("font_outline_color", Color("#1a0c04"))
-	_banner_lbl.add_theme_constant_override("outline_size", 9)
+	_banner_lbl.add_theme_constant_override("outline_size", 8)
 	_banner_lbl.add_theme_font_override("font", font)
 	_banner_lbl.visible = false
 	_hud_layer.add_child(_banner_lbl)
@@ -1836,130 +2355,139 @@ func _rebuild_player_hud() -> void:
 	for pid in _stations.keys():
 		var st: Dictionary = _stations[pid]
 		var col: Color = st["ring_color"] as Color
+		var is_loc: bool = bool(st.get("is_local", false))
 		var chip_panel := PanelContainer.new()
-		chip_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.08, 0.08, 0.10, 0.90), col, 5))
+		var bg_c := Color(0.16, 0.18, 0.22, 0.92) if is_loc else Color(0.09, 0.10, 0.12, 0.80)
+		chip_panel.add_theme_stylebox_override("panel", _make_badge_style(bg_c, col if is_loc else Color(0.24, 0.27, 0.32, 0.75), 4, 1))
 		_scoreboard_box.add_child(chip_panel)
+
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 6)
+		chip_panel.add_child(hbox)
+		var dot := ColorRect.new()
+		dot.custom_minimum_size = Vector2(4.0, 14.0)
+		dot.color = col
+		hbox.add_child(dot)
+
 		var chip_lbl := Label.new()
 		chip_lbl.add_theme_font_size_override("font_size", 12)
-		chip_lbl.add_theme_color_override("font_color", Color("#f2f4f8"))
+		chip_lbl.add_theme_color_override("font_color", Color("#fff2cc") if is_loc else Color("#e4e8f0"))
 		chip_lbl.add_theme_font_override("font", font)
-		chip_panel.add_child(chip_lbl)
+		hbox.add_child(chip_lbl)
 		_score_chips[pid] = {"panel": chip_panel, "label": chip_lbl}
 
 		var b_panel := PanelContainer.new()
 		b_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		b_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.07, 0.07, 0.09, 0.84), col, 8))
+		b_panel.add_theme_stylebox_override("panel", _make_badge_style(Color(0.07, 0.08, 0.10, 0.78), col, 5, 1))
 		_hud_layer.add_child(b_panel)
 		var b_lbl := Label.new()
-		b_lbl.add_theme_font_size_override("font_size", 12)
-		b_lbl.add_theme_color_override("font_color", Color("#f6f8fb"))
+		b_lbl.add_theme_font_size_override("font_size", 11)
+		b_lbl.add_theme_color_override("font_color", Color("#f2f5fa"))
 		b_lbl.add_theme_font_override("font", font)
 		b_panel.add_child(b_lbl)
 		_station_bubbles[pid] = {"panel": b_panel, "label": b_lbl}
 
 
 func _spawn_fx_burst(world_pos: Vector3, col: Color, max_life: float = 0.55, is_explosion: bool = false) -> void:
-	if _fx_root == null or not is_instance_valid(_fx_root) or _fx_bursts.size() >= 12:
+	if _fx_root == null or not is_instance_valid(_fx_root) or _fx_bursts.size() >= 14:
 		return
 	var node := Node3D.new()
 	node.position = world_pos
 	_fx_root.add_child(node)
 
-	var ring_key: String = "%s_%s" % [col.to_html(false), "1" if is_explosion else "0"]
-	if not _fx_ring_mat_cache.has(ring_key):
-		if _fx_ring_mat_cache.size() >= 24:
-			_fx_ring_mat_cache.clear()
-		_fx_ring_mat_cache[ring_key] = _pbr_mat(col, 0.2, 0.0, col, 3.2 if is_explosion else 2.2, true, true)
-	var ring_mat: StandardMaterial3D = _fx_ring_mat_cache[ring_key] as StandardMaterial3D
-
-	if _fx_ring_mesh == null:
-		_fx_ring_mesh = TorusMesh.new()
-		_fx_ring_mesh.inner_radius = 0.35
-		_fx_ring_mesh.outer_radius = 0.52
-		_fx_ring_mesh.rings = 20
-		_fx_ring_mesh.ring_segments = 6
+	if _fx_blast_shader == null:
+		_fx_blast_shader = _create_blast_wave_shader()
+	if _fx_blast_mesh == null:
+		_fx_blast_mesh = PlaneMesh.new()
+		_fx_blast_mesh.size = Vector2(1.4, 1.4)
+	var blast_smat := ShaderMaterial.new()
+	blast_smat.shader = _fx_blast_shader
+	blast_smat.set_shader_parameter("u_color", col)
+	blast_smat.set_shader_parameter("u_prog", 0.0)
 	var ring := MeshInstance3D.new()
-	ring.mesh = _fx_ring_mesh
-	ring.position = Vector3(0.0, 0.15, 0.0)
-	ring.material_override = ring_mat
+	ring.mesh = _fx_blast_mesh
+	ring.position = Vector3(0.0, 0.12, 0.0)
+	ring.material_override = blast_smat
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	node.add_child(ring)
 
-	var spark_key: String = col.to_html(false)
-	if not _fx_spark_mat_cache.has(spark_key):
-		if _fx_spark_mat_cache.size() >= 16:
-			_fx_spark_mat_cache.clear()
-		_fx_spark_mat_cache[spark_key] = _pbr_mat(Color("#fff2c2"), 0.15, 0.0, col, 3.8, true)
-	var spark_mat: StandardMaterial3D = _fx_spark_mat_cache[spark_key] as StandardMaterial3D
-
-	if _fx_spark_mesh_big == null:
-		_fx_spark_mesh_big = BoxMesh.new()
-		_fx_spark_mesh_big.size = Vector3(0.08, 0.08, 0.42)
-	if _fx_spark_mesh_small == null:
-		_fx_spark_mesh_small = BoxMesh.new()
-		_fx_spark_mesh_small.size = Vector3(0.08, 0.08, 0.28)
-	var spark_mesh: BoxMesh = _fx_spark_mesh_big if is_explosion else _fx_spark_mesh_small
+	if _fx_spark_shader == null:
+		_fx_spark_shader = _create_spark_shader()
+	if _fx_spark_quad == null:
+		_fx_spark_quad = QuadMesh.new()
+		_fx_spark_quad.size = Vector2(0.14, 0.34)
 
 	var sparks: Array = []
 	var crowded: bool = _stations.size() > 8
-	var count: int = (8 if crowded else 12) if is_explosion else (5 if crowded else 7)
+	var count: int = (12 if crowded else 18) if is_explosion else (7 if crowded else 10)
 	for i in range(count):
-		var a: float = float(i) * TAU / float(count) + randf_range(-0.22, 0.22)
-		var spd: float = randf_range(4.2, 8.8) if is_explosion else randf_range(2.6, 5.2)
+		var a: float = float(i) * TAU / float(count) + randf_range(-0.28, 0.28)
+		var spd: float = randf_range(4.8, 10.5) if is_explosion else randf_range(2.8, 6.2)
+		var sp_smat := ShaderMaterial.new()
+		sp_smat.shader = _fx_spark_shader
+		sp_smat.set_shader_parameter("u_tint", col)
+		sp_smat.set_shader_parameter("u_heat", 1.0)
 		var sp := MeshInstance3D.new()
-		sp.mesh = spark_mesh
-		sp.position = Vector3(0.0, 0.2, 0.0)
-		sp.material_override = spark_mat
+		sp.mesh = _fx_spark_quad
+		sp.position = Vector3(0.0, 0.18, 0.0)
+		sp.material_override = sp_smat
 		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-		sp.rotation.y = -a
 		node.add_child(sp)
 		sparks.append({
 			"node": sp,
-			"vel": Vector3(cos(a) * spd, randf_range(2.8, 6.2), sin(a) * spd),
+			"smat": sp_smat,
+			"vel": Vector3(cos(a) * spd, randf_range(3.2, 7.6), sin(a) * spd),
 		})
 
 	_fx_bursts.append({
 		"root": node,
 		"ring": ring,
+		"blast_smat": blast_smat,
 		"sparks": sparks,
 		"life": max_life,
 		"max_life": max_life,
 		"is_explosion": is_explosion,
 	})
 
-	if is_explosion and _blast_flashes.size() < 3:
-		var flash := OmniLight3D.new()
-		flash.position = world_pos + Vector3.UP * 1.1
-		flash.light_color = Color("#ff6e1a")
-		flash.light_energy = 10.5
-		flash.omni_range = 16.0
-		_fx_root.add_child(flash)
-		_blast_flashes.append({"light": flash, "life": 0.34, "max_life": 0.34, "base_energy": 10.5})
+	if is_explosion:
+		for _sk in range(3):
+			_spawn_smoke_puff(world_pos + Vector3(randf_range(-0.45, 0.45), 0.2, randf_range(-0.45, 0.45)))
+		if _blast_flashes.size() < 3:
+			var flash := OmniLight3D.new()
+			flash.position = world_pos + Vector3.UP * 1.1
+			flash.light_color = Color("#ff6e1a")
+			flash.light_energy = 11.5
+			flash.omni_range = 18.0
+			_fx_root.add_child(flash)
+			_blast_flashes.append({"light": flash, "life": 0.34, "max_life": 0.34, "base_energy": 11.5})
 
 
 func _spawn_smoke_puff(world_pos: Vector3) -> void:
-	if _fx_root == null or not is_instance_valid(_fx_root) or _smoke_puffs.size() >= 18:
+	if _fx_root == null or not is_instance_valid(_fx_root) or _smoke_puffs.size() >= 22:
 		return
-	if _fx_smoke_mat == null:
-		_fx_smoke_mat = _pbr_mat(Color(0.24, 0.22, 0.21, 0.72), 0.95, 0.0, Color.BLACK, 0.0, false, true)
-	if _fx_smoke_mesh == null:
-		_fx_smoke_mesh = SphereMesh.new()
-		_fx_smoke_mesh.radius = 0.22
-		_fx_smoke_mesh.height = 0.44
-		_fx_smoke_mesh.radial_segments = 8
-		_fx_smoke_mesh.rings = 5
-	var sph := MeshInstance3D.new()
-	sph.mesh = _fx_smoke_mesh
-	sph.position = world_pos + Vector3(randf_range(-0.18, 0.18), 0.0, randf_range(-0.18, 0.18))
-	sph.material_override = _fx_smoke_mat
-	sph.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_fx_root.add_child(sph)
+	if _fx_smoke_shader == null:
+		_fx_smoke_shader = _create_soft_smoke_shader()
+	if _fx_smoke_quad == null:
+		_fx_smoke_quad = QuadMesh.new()
+		_fx_smoke_quad.size = Vector2(0.72, 0.72)
+	var smat := ShaderMaterial.new()
+	smat.shader = _fx_smoke_shader
+	smat.set_shader_parameter("u_color", Color(0.24, 0.22, 0.21, 0.55))
+	smat.set_shader_parameter("u_alpha", 0.56)
+	smat.set_shader_parameter("u_seed", randf_range(0.0, 40.0))
+	var quad := MeshInstance3D.new()
+	quad.mesh = _fx_smoke_quad
+	quad.position = world_pos + Vector3(randf_range(-0.18, 0.18), 0.0, randf_range(-0.18, 0.18))
+	quad.material_override = smat
+	quad.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_fx_root.add_child(quad)
 	_smoke_puffs.append({
-		"node": sph,
-		"vel": Vector3(randf_range(-0.4, 0.4), randf_range(1.4, 2.2), randf_range(-0.4, 0.4)),
-		"life": 0.78,
-		"max_life": 0.78,
-		"grow": randf_range(1.6, 2.4),
+		"node": quad,
+		"smat": smat,
+		"vel": Vector3(randf_range(-0.45, 0.45), randf_range(1.4, 2.3), randf_range(-0.45, 0.45)),
+		"life": 0.82,
+		"max_life": 0.82,
+		"grow": randf_range(1.6, 2.5),
 	})
 
 
@@ -2079,9 +2607,31 @@ func start_round(roster: Array) -> void:
 		_scores[pid] = 0
 		_stations[pid] = _build_station(i, n, pid, nick, cust, is_local, is_bot)
 
+	_update_local_camera_anchor()
 	_rebuild_player_hud()
 	if _is_server_sim:
 		_maintain_items()
+
+
+func _update_local_camera_anchor() -> void:
+	var st: Dictionary = {}
+	if _stations.has(_local_pid):
+		st = _stations[_local_pid]
+	elif not _stations.is_empty():
+		var first_pid: int = int(_stations.keys()[0])
+		st = _stations[first_pid]
+	if st.is_empty():
+		return
+	var bpos: Vector3 = st["base_pos"] as Vector3
+	var dir_out := Vector3(bpos.x, 0.0, bpos.z).normalized()
+	if dir_out.length_squared() < 0.01:
+		dir_out = Vector3(0.0, 0.0, 1.0)
+	# 抬高第一人称操作台+双手平面视角（y=2.20m，17° 微俯，双手贴底边且完整看见下方熔池近区）
+	_cam_base_pos = bpos + dir_out * 0.35 + Vector3(0.0, 2.20, 0.0)
+	_cam_look_target = -dir_out * 0.45 + Vector3(0.0, -1.25, 0.0)
+	if _cam != null and is_instance_valid(_cam):
+		_cam.position = _cam_base_pos
+		_cam.look_at(_cam_look_target, Vector3.UP)
 
 
 func player_disconnected(network_id: int) -> void:
@@ -2106,18 +2656,28 @@ func _unhandled_input(event: InputEvent) -> void:
 		var mpos: Vector2 = (event as InputEventMouseMotion).position
 		var ro: Vector3 = _cam.project_ray_origin(mpos)
 		var rd: Vector3 = _cam.project_ray_normal(mpos)
-		if absf(rd.y) > 0.001:
-			var t: float = (ITEM_Y - ro.y) / rd.y
-			if t > 0.0:
-				var hit: Vector3 = ro + rd * t
-				if _stations.has(_local_pid):
-					var st: Dictionary = _stations[_local_pid]
-					var nozzle := _get_nozzle_world(st)
-					var d := Vector3(hit.x - nozzle.x, 0.0, hit.z - nozzle.z)
-					if d.length_squared() > 0.1:
-						var world_yaw: float = atan2(d.x, d.z)
-						_local_aim_yaw = clampf(wrapf(world_yaw - float(st["base_yaw"]), -PI, PI), -0.92, 0.92)
-						_mouse_aim_valid = true
+		if _stations.has(_local_pid):
+			var hit := Vector3.ZERO
+			var valid_hit := false
+			if rd.y < -0.02:
+				var t: float = (ITEM_Y - ro.y) / rd.y
+				if t > 0.0 and t < 65.0:
+					hit = ro + rd * t
+					valid_hit = true
+			if not valid_hit:
+				var flat_rd := Vector3(rd.x, 0.0, rd.z)
+				if flat_rd.length_squared() > 0.001:
+					hit = ro + flat_rd.normalized() * 26.0
+					valid_hit = true
+			if valid_hit:
+				var st: Dictionary = _stations[_local_pid]
+				var nozzle := _get_nozzle_world(st)
+				var d := Vector3(hit.x - nozzle.x, 0.0, hit.z - nozzle.z)
+				if d.length_squared() > 0.1:
+					var world_yaw: float = atan2(d.x, d.z)
+					_local_aim_yaw = clampf(wrapf(world_yaw - float(st["base_yaw"]), -PI, PI), -0.92, 0.92)
+					_local_mouse_hit_dist = clampf(d.length(), 3.2, MAX_CABLE_LEN - 1.2)
+					_mouse_aim_valid = true
 	elif event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed:
@@ -2168,7 +2728,7 @@ func _get_nozzle_world(st: Dictionary) -> Vector3:
 	var root := st["root"] as Node3D
 	var turret := st["turret"] as Node3D
 	if root != null and turret != null:
-		return root.to_global(turret.position + Vector3(0.0, 0.96, 0.96))
+		return root.to_global(turret.position + Vector3(0.0, 0.78, 0.96))
 	return st["base_pos"] as Vector3
 
 
@@ -2810,6 +3370,9 @@ func _update_visuals(delta: float) -> void:
 			node.position = (it["pos"] as Vector3) + Vector3(0.0, sin(_sim_time * 3.1 + float(iid)) * 0.075, 0.0)
 			node.rotation.y += (1.15 if kind == ItemKind.MEGA_CORE else 0.72) * delta
 			if kind == ItemKind.MEGA_CORE:
+				var mc := node.get_node_or_null("MoltenCoreMesh") as MeshInstance3D
+				if mc != null and mc.material_override is ShaderMaterial:
+					(mc.material_override as ShaderMaterial).set_shader_parameter("u_time", _sim_time)
 				var g1 := node.get_node_or_null("GyroRing1") as Node3D
 				var g2 := node.get_node_or_null("GyroRing2") as Node3D
 				if g1 != null:
@@ -2844,6 +3407,43 @@ func _update_visuals(delta: float) -> void:
 		if drum != null and (hs == HookState.REELING or hs == HookState.TUG_OF_WAR or hs == HookState.EXTENDING):
 			drum.rotation.x += (9.5 if hs == HookState.TUG_OF_WAR else 6.2) * delta
 
+		# 操控台左右操纵杆、物理热量条与双手实时联动动画
+		var aim_lev := st.get("aim_lever") as Node3D
+		if aim_lev != null:
+			var target_z: float = clampf(-float(st["aim_offset"]) * 0.42, -0.36, 0.36)
+			if hs == HookState.OVERHEAT or hs == HookState.STUNNED:
+				target_z += sin(_sim_time * 48.0 + float(pid)) * 0.10
+			aim_lev.rotation.z = lerpf(aim_lev.rotation.z, target_z, clampf(delta * 14.0, 0.0, 1.0))
+
+		var pull_lev := st.get("pull_lever") as Node3D
+		if pull_lev != null:
+			var target_x: float = 0.0
+			if hs == HookState.EXTENDING:
+				target_x = 0.38
+			elif hs == HookState.TUG_OF_WAR:
+				target_x = -0.36 + sin(_sim_time * 28.0 + float(pid)) * 0.16
+			elif hs == HookState.REELING:
+				target_x = -0.24 + sin(_sim_time * 14.0 + float(pid)) * 0.08
+			elif hs == HookState.TANGLED:
+				target_x = -0.18 + sin(_sim_time * 36.0 + float(pid)) * 0.10
+			elif hs == HookState.OVERHEAT or hs == HookState.STUNNED:
+				target_x = 0.12 + sin(_sim_time * 52.0 + float(pid)) * 0.12
+			pull_lev.rotation.x = lerpf(pull_lev.rotation.x, target_x, clampf(delta * 16.0, 0.0, 1.0))
+
+		var c_hbar := st.get("console_heat_bar") as Node3D
+		var c_hmat := st.get("console_heat_mat") as StandardMaterial3D
+		if c_hbar != null and c_hmat != null:
+			var hf: float = clampf(heat / 100.0, 0.06, 1.0)
+			c_hbar.scale.x = hf
+			var hcol: Color = Color("#3b82b6")
+			if hs == HookState.OVERHEAT or heat >= 78.0:
+				hcol = Color("#ff3b30")
+			elif heat >= 45.0:
+				hcol = Color("#ff981a")
+			c_hmat.albedo_color = hcol
+			c_hmat.emission = hcol
+			c_hmat.emission_energy_multiplier = (3.2 if int(_sim_time * 12.0) % 2 == 0 else 0.8) if hs == HookState.OVERHEAT else (0.9 + hf * 1.4)
+
 		if char_mod != null:
 			char_mod.stunned_weight = 1.0 if (hs == HookState.STUNNED or hs == HookState.OVERHEAT) else 0.0
 			char_mod.pull_weight = 1.0 if (hs == HookState.TUG_OF_WAR or hs == HookState.REELING or hs == HookState.TANGLED) else 0.0
@@ -2856,6 +3456,12 @@ func _update_visuals(delta: float) -> void:
 				st["smoke_acc"] = 0.0
 				_spawn_smoke_puff(_get_nozzle_world(st) + Vector3(0.0, 0.55, 0.0))
 
+		var aim_smat := st.get("aim_smat") as ShaderMaterial
+		if aim_smat != null:
+			aim_smat.set_shader_parameter("u_time", _sim_time)
+		var sring_mat := st.get("sring_mat") as ShaderMaterial
+		if sring_mat != null:
+			sring_mat.set_shader_parameter("u_time", _sim_time)
 		var gmat := st["glow_mat"] as StandardMaterial3D
 		if gmat != null:
 			if hs == HookState.OVERHEAT:
@@ -2869,36 +3475,130 @@ func _update_visuals(delta: float) -> void:
 				gmat.emission = st["ring_color"] as Color
 				gmat.emission_energy_multiplier = 1.5
 
-		var cable := st["cable_mesh"] as MeshInstance3D
+		var cable := st["cable_mesh"] as MultiMeshInstance3D
 		var hook := st["hook_node"] as Node3D
 		var show_hook: bool = (hs == HookState.EXTENDING or hs == HookState.REELING or hs == HookState.TUG_OF_WAR or hs == HookState.TANGLED)
+
+		# 本地玩家倾斜向下激光瞄准线（精准指向物品 3D 中心并截断，自动变色提示油桶/高分核）
+		var aim_node := st.get("aim_line") as Node3D
+		var aim_dot_node := st.get("aim_dot") as MeshInstance3D
+		var aim_dot_mat := st.get("aim_dot_smat") as ShaderMaterial
+		if aim_node != null and aim_dot_node != null:
+			var show_aim: bool = bool(st.get("is_local", false)) and (not show_hook) and hs != HookState.OVERHEAT and hs != HookState.STUNNED and _active and (not _ended)
+			aim_node.visible = show_aim
+			aim_dot_node.visible = show_aim
+			if show_aim:
+				var noz_p := _get_nozzle_world(st)
+				var adir := _get_aim_dir(st)
+				var target_p := Vector3(noz_p.x + adir.x * _local_mouse_hit_dist, ITEM_Y, noz_p.z + adir.z * _local_mouse_hit_dist)
+
+				var aim_span: Vector3 = target_p - noz_p
+				var aim_len: float = maxf(0.25, aim_span.length())
+				aim_node.position = (noz_p + target_p) * 0.5
+				if aim_len > 0.05:
+					aim_node.look_at(target_p, Vector3.UP)
+				aim_node.scale = Vector3(1.0, 1.0, aim_len)
+
+				var beam_col: Color = st["ring_color"] as Color
+				if aim_smat != null:
+					aim_smat.set_shader_parameter("u_color", beam_col)
+				aim_dot_node.position = target_p
+				aim_dot_node.scale = Vector3.ONE * 0.70
+				if aim_dot_mat != null:
+					aim_dot_mat.set_shader_parameter("u_color", beam_col)
+					aim_dot_mat.set_shader_parameter("u_time", _sim_time)
+					aim_dot_mat.set_shader_parameter("u_locked", 0.0)
+
 		if cable != null and hook != null:
 			cable.visible = show_hook
 			hook.visible = show_hook
-			if show_hook:
+			var mm: MultiMesh = cable.multimesh
+			if show_hook and mm != null:
 				var start_p := _get_nozzle_world(st)
 				var end_p: Vector3 = st["hook_pos"] as Vector3
-				var mid := (start_p + end_p) * 0.5
 				var span := end_p - start_p
-				var length: float = maxf(0.15, span.length())
-				cable.position = mid
+				var length: float = maxf(0.18, span.length())
 				var dir_n := span.normalized()
-				var q := Quaternion(Vector3.UP, dir_n)
-				var thick: float = 1.18 if hs == HookState.TUG_OF_WAR else 1.0
-				cable.basis = Basis(q).scaled_local(Vector3(thick, length, thick))
+				var side_perp := Vector3(-dir_n.z, 0.0, dir_n.x)
+				if side_perp.length_squared() < 0.001:
+					side_perp = Vector3.RIGHT
+				else:
+					side_perp = side_perp.normalized()
+
+				# 悬链重力垂度（飞出/轻拉自然下垂，拔河对拉瞬间绷直并高频颤动）
+				var sag: float = 0.02
+				var vib_amp: float = 0.0
+				if hs == HookState.EXTENDING:
+					sag = clampf(length * 0.052, 0.06, 0.72)
+					st["chain_scroll"] = fmod(float(st.get("chain_scroll", 0.0)) + delta * 4.5, 1.0)
+				elif hs == HookState.REELING:
+					sag = clampf(length * 0.028, 0.03, 0.36)
+					st["chain_scroll"] = fmod(float(st.get("chain_scroll", 0.0)) - delta * 3.8 + 1.0, 1.0)
+				elif hs == HookState.TUG_OF_WAR:
+					sag = 0.015
+					vib_amp = 0.052
+				elif hs == HookState.TANGLED:
+					sag = 0.02
+					vib_amp = 0.042
+
+				var link_pitch: float = 0.182
+				var n_links: int = clampi(int(ceil(length / link_pitch)), 1, mm.instance_count)
+				mm.visible_instance_count = n_links
+				var inv_n: float = 1.0 / float(n_links)
+				for li in range(n_links):
+					var t0: float = float(li) * inv_n
+					var t1: float = float(li + 1) * inv_n
+					var tm: float = (t0 + t1) * 0.5
+					var p0: Vector3 = start_p.lerp(end_p, t0)
+					p0.y -= sin(t0 * PI) * sag
+					var p1: Vector3 = start_p.lerp(end_p, t1)
+					p1.y -= sin(t1 * PI) * sag
+					var pm: Vector3 = (p0 + p1) * 0.5
+					if vib_amp > 0.001:
+						var v_env: float = sin(tm * PI)
+						pm += side_perp * (sin(_sim_time * 62.0 + float(pid) + tm * 18.0) * vib_amp * v_env)
+						pm.y += cos(_sim_time * 70.0 + float(pid) + tm * 14.0) * vib_amp * 0.45 * v_env
+					var tang: Vector3 = (p1 - p0).normalized()
+					if tang.length_squared() < 0.001:
+						tang = dir_n
+					var ref_up: Vector3 = Vector3.UP if absf(tang.y) < 0.94 else Vector3.RIGHT
+					var bx: Vector3 = ref_up.cross(tang).normalized()
+					var bz: Vector3 = tang.cross(bx).normalized()
+					var link_b := Basis(bx, tang, bz)
+					# 相邻铁链环严格交替旋转 90° 实现真实正交扣合
+					if li % 2 == 1:
+						link_b = link_b.rotated(tang, PI * 0.5)
+					mm.set_instance_transform(li, Transform3D(link_b, pm))
+
 				hook.position = end_p
 				hook.look_at(start_p, Vector3.UP)
 				var cmat := st["cable_mat"] as StandardMaterial3D
 				if cmat != null:
+					var heat_frac: float = clampf(heat / 100.0, 0.0, 1.0)
 					if hs == HookState.TUG_OF_WAR:
-						cmat.emission = Color("#ff9d22")
-						cmat.emission_energy_multiplier = 2.6
+						cmat.albedo_color = Color("#464d56").lerp(Color("#8c3b22"), heat_frac * 0.7)
+						cmat.emission = Color("#ff5a14").lerp(Color("#ff9824"), heat_frac)
+						cmat.emission_energy_multiplier = 0.85 + heat_frac * 1.45
 					elif hs == HookState.TANGLED:
-						cmat.emission = Color("#ff5522")
-						cmat.emission_energy_multiplier = 2.2
+						cmat.albedo_color = Color("#5e433a")
+						cmat.emission = Color("#ff4c18")
+						cmat.emission_energy_multiplier = 1.25
 					else:
-						cmat.emission = Color("#ff8a18")
-						cmat.emission_energy_multiplier = 0.25
+						cmat.albedo_color = Color("#464d56")
+						cmat.emission = Color("#d8681c")
+						cmat.emission_energy_multiplier = heat_frac * 0.35
+
+				# 拔河高张力或铁链缠绕时沿链身偶发细碎金属摩擦火花
+				if hs == HookState.TUG_OF_WAR or hs == HookState.TANGLED:
+					var scd: float = float(st.get("chain_spark_cd", 0.0)) - delta
+					if scd <= 0.0:
+						st["chain_spark_cd"] = randf_range(0.18, 0.36)
+						var sp_p: Vector3 = start_p.lerp(end_p, randf_range(0.28, 0.78))
+						_spawn_fx_burst(sp_p, Color("#ffaa33"), 0.28, false)
+					else:
+						st["chain_spark_cd"] = scd
+			elif mm != null:
+				mm.visible_instance_count = 0
 
 	# 刷新 3D 工业 CRT 大屏工况文本
 	if _crt_status_lbl != null:
@@ -2925,22 +3625,33 @@ func _update_visuals(delta: float) -> void:
 				froot.queue_free()
 			_fx_bursts.remove_at(i)
 		else:
-			var t_rat: float = 1.0 - (float(fx["life"]) / float(fx["max_life"]))
+			var t_rat: float = clampf(1.0 - (float(fx["life"]) / float(fx["max_life"])), 0.0, 1.0)
 			var ring := fx.get("ring") as Node3D
 			if ring != null and is_instance_valid(ring):
-				var rs: float = 0.6 + t_rat * (4.6 if bool(fx["is_explosion"]) else 2.2)
-				ring.scale = Vector3(rs, 1.0 - t_rat * 0.7, rs)
+				var rs: float = 0.8 + t_rat * (5.2 if bool(fx["is_explosion"]) else 2.4)
+				ring.scale = Vector3(rs, 1.0, rs)
+			var bsmat := fx.get("blast_smat") as ShaderMaterial
+			if bsmat != null:
+				bsmat.set_shader_parameter("u_prog", t_rat)
 			for sp in (fx["sparks"] as Array):
 				var snode := sp["node"] as Node3D
 				var svel: Vector3 = sp["vel"] as Vector3
-				svel.y -= 14.0 * delta
-				sp["vel"] = svel
+				svel.y -= 16.5 * delta
 				if snode != null and is_instance_valid(snode):
 					snode.position += svel * delta
-					var ss: float = maxf(0.15, 1.0 - t_rat)
-					snode.scale = Vector3(ss, ss, ss)
+					if snode.position.y < -0.25 and svel.y < 0.0:
+						snode.position.y = -0.25
+						svel.y = -svel.y * 0.42
+						svel.x *= 0.78
+						svel.z *= 0.78
+					var ss: float = maxf(0.18, 1.0 - t_rat * 0.78)
+					snode.scale = Vector3(ss, ss * (1.0 + svel.length() * 0.08), ss)
+				sp["vel"] = svel
+				var sp_smat := sp.get("smat") as ShaderMaterial
+				if sp_smat != null:
+					sp_smat.set_shader_parameter("u_heat", clampf(1.0 - t_rat, 0.0, 1.0))
 
-	# 刷新过热黑烟
+	# 刷新过热软边缘噪点烟雾
 	for i in range(_smoke_puffs.size() - 1, -1, -1):
 		var sp: Dictionary = _smoke_puffs[i]
 		sp["life"] = float(sp["life"]) - delta
@@ -2950,10 +3661,13 @@ func _update_visuals(delta: float) -> void:
 				snode.queue_free()
 			_smoke_puffs.remove_at(i)
 		else:
-			var t_rat: float = 1.0 - (float(sp["life"]) / float(sp["max_life"]))
+			var t_rat: float = clampf(1.0 - (float(sp["life"]) / float(sp["max_life"])), 0.0, 1.0)
 			snode.position += (sp["vel"] as Vector3) * delta
-			var sc: float = 0.7 + t_rat * float(sp["grow"])
+			var sc: float = 0.65 + t_rat * float(sp["grow"])
 			snode.scale = Vector3.ONE * sc
+			var smat := sp.get("smat") as ShaderMaterial
+			if smat != null:
+				smat.set_shader_parameter("u_alpha", 0.56 * pow(1.0 - t_rat, 1.25))
 
 	# 刷新爆炸闪光灯
 	for i in range(_blast_flashes.size() - 1, -1, -1):
@@ -2978,7 +3692,15 @@ func _update_hud(delta: float) -> void:
 
 	if _timer_lbl != null:
 		_timer_lbl.text = time_str
-		_timer_lbl.add_theme_color_override("font_color", Color("#ff5a45") if secs <= 10 else Color("#fff6de"))
+		if secs <= 10:
+			var up: float = 0.5 + 0.5 * sin(_sim_time * 8.0)
+			_timer_lbl.add_theme_color_override("font_color", Color("#ff9b82").lerp(Color("#ff3b30"), up))
+			if _timer_style != null:
+				_timer_style.border_color = Color(0.72, 0.24, 0.18, 0.90).lerp(Color(1.0, 0.34, 0.22, 0.98), up)
+		else:
+			_timer_lbl.add_theme_color_override("font_color", Color("#f4f6fa"))
+			if _timer_style != null:
+				_timer_style.border_color = Color(0.42, 0.44, 0.48, 0.88)
 	if _crt_timer_lbl != null:
 		_crt_timer_lbl.text = time_str
 		_crt_timer_lbl.modulate = Color("#ff5a45") if secs <= 10 else Color("#ffd966")
@@ -2993,19 +3715,42 @@ func _update_hud(delta: float) -> void:
 		else:
 			_banner_lbl.visible = false
 
-	if _heat_bar != null and _stations.has(_local_pid):
-		var hval: float = clampf(float((_stations[_local_pid] as Dictionary)["heat"]), 0.0, 100.0)
-		_heat_bar.value = hval
+	var local_heat: float = 0.0
+	var local_overheat := false
+	if _stations.has(_local_pid):
+		var lst: Dictionary = _stations[_local_pid]
+		local_heat = clampf(float(lst["heat"]), 0.0, 100.0)
+		local_overheat = (int(lst["state"]) == HookState.OVERHEAT)
+
+	if _heat_bar != null:
+		_heat_bar.value = local_heat
 		if _heat_fill_sb != null:
-			if hval >= 75.0:
-				_heat_fill_sb.bg_color = Color("#ff3b30")
-				_heat_fill_sb.border_color = Color("#ff9f80")
-			elif hval >= 45.0:
-				_heat_fill_sb.bg_color = Color("#ff8c1a")
-				_heat_fill_sb.border_color = Color("#ffd646")
+			if local_overheat or local_heat >= 78.0:
+				_heat_fill_sb.bg_color = Color("#e8382c")
+				_heat_fill_sb.border_color = Color("#ff9b82")
+			elif local_heat >= 45.0:
+				_heat_fill_sb.bg_color = Color("#e58a1c")
+				_heat_fill_sb.border_color = Color("#ffd466")
 			else:
-				_heat_fill_sb.bg_color = Color("#d99a1e")
-				_heat_fill_sb.border_color = Color("#ffe082")
+				_heat_fill_sb.bg_color = Color("#3b82b6")
+				_heat_fill_sb.border_color = Color("#7bc2f5")
+
+	if _vignette_mat != null:
+		var target_str: float = 0.0
+		var target_tint := Color(0.95, 0.22, 0.06, 1.0)
+		if local_overheat:
+			target_str = 0.56 + 0.14 * sin(_sim_time * 10.0)
+			target_tint = Color(0.98, 0.16, 0.05, 1.0)
+		elif _shake_trauma > 0.08:
+			target_str = minf(0.68, _shake_trauma * 0.92)
+			target_tint = Color(1.0, 0.26, 0.06, 1.0)
+		elif local_heat > 72.0:
+			target_str = ((local_heat - 72.0) / 28.0) * 0.34
+			target_tint = Color(0.95, 0.36, 0.08, 1.0)
+		_vignette_strength = lerpf(_vignette_strength, target_str, clampf(delta * 9.0, 0.0, 1.0))
+		_vignette_tint = _vignette_tint.lerp(target_tint, clampf(delta * 9.0, 0.0, 1.0))
+		_vignette_mat.set_shader_parameter("u_strength", _vignette_strength)
+		_vignette_mat.set_shader_parameter("u_tint", _vignette_tint)
 
 	var ranked: Array = _scores.keys()
 	ranked.sort_custom(func(a, b): return int(_scores[a]) > int(_scores[b]))
@@ -3017,13 +3762,20 @@ func _update_hud(delta: float) -> void:
 			var panel := chip["panel"] as Control
 			var lbl := chip["label"] as Label
 			_scoreboard_box.move_child(panel, idx)
-			lbl.text = "P%d %d" % [int(st["slot"]) + 1, int(_scores.get(pid, 0))]
+			var is_loc: bool = (pid == _local_pid)
+			panel.visible = (idx < 4) or is_loc
+			var prefix: String = "#%d " % (idx + 1)
+			lbl.text = "%sP%d%s  %d" % [prefix, int(st["slot"]) + 1, " (你)" if is_loc else "", int(_scores.get(pid, 0))]
 
 		if _station_bubbles.has(pid) and _stations.has(pid) and _cam != null:
 			var st: Dictionary = _stations[pid]
 			var b: Dictionary = _station_bubbles[pid]
 			var bp := b["panel"] as Control
 			var bl := b["label"] as Label
+			# 方案 A 下本地玩家就在镜头正前方，隐藏自身头顶气泡避免遮挡画面
+			if pid == _local_pid:
+				bp.visible = false
+				continue
 			var anchor: Vector3 = (st["base_pos"] as Vector3) + Vector3(0.0, 2.35, 0.0)
 			if _cam.is_position_behind(anchor):
 				bp.visible = false
@@ -3032,7 +3784,7 @@ func _update_hud(delta: float) -> void:
 			var vp_size: Vector2 = get_viewport().get_visible_rect().size
 			var bpos: Vector2 = sp - bp.size * 0.5
 			bpos.x = clampf(bpos.x, 8.0, maxf(8.0, vp_size.x - bp.size.x - 8.0))
-			bpos.y = clampf(bpos.y, 96.0, maxf(96.0, vp_size.y - 72.0))
+			bpos.y = clampf(bpos.y, 74.0, maxf(74.0, vp_size.y - 72.0))
 			bp.visible = true
 			bp.position = bpos
 			var hs: int = int(st["state"])
@@ -3040,15 +3792,15 @@ func _update_hud(delta: float) -> void:
 			if not over_txt.is_empty():
 				bl.text = "P%d %s" % [int(st["slot"]) + 1, over_txt]
 			elif hs == HookState.TUG_OF_WAR:
-				bl.text = "P%d MASH SPACE!" % (int(st["slot"]) + 1)
+				bl.text = "P%d 拔河对拉!" % (int(st["slot"]) + 1)
 			elif hs == HookState.OVERHEAT:
-				bl.text = "P%d OVERHEAT!!" % (int(st["slot"]) + 1)
+				bl.text = "P%d 过热!" % (int(st["slot"]) + 1)
 			elif hs == HookState.TANGLED:
-				bl.text = "P%d TANGLED!" % (int(st["slot"]) + 1)
+				bl.text = "P%d 缠绕!" % (int(st["slot"]) + 1)
 			elif hs == HookState.STUNNED:
-				bl.text = "P%d STUNNED!" % (int(st["slot"]) + 1)
+				bl.text = "P%d 眩晕!" % (int(st["slot"]) + 1)
 			else:
-				bl.text = "P%d %dpts" % [int(st["slot"]) + 1, int(_scores.get(pid, 0))]
+				bl.text = "P%d  %d" % [int(st["slot"]) + 1, int(_scores.get(pid, 0))]
 
 	for i in range(_popups.size() - 1, -1, -1):
 		var pop: Dictionary = _popups[i]

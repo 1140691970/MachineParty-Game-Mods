@@ -28,6 +28,48 @@ static var _adaptive_boost: int = 0
 static var _sampled_minigame_iid: int = 0
 static var _tracked_syncs: Array[MultiplayerSynchronizer] = []
 static var _tracked_sync_iids: Dictionary = {}
+static var _low_end_gpu_checked: bool = false
+static var _low_end_gpu_detected: bool = false
+static var _low_end_sticky: bool = false
+static var _very_low_fps_streak: int = 0
+
+
+static func is_low_end_gpu() -> bool:
+	if _low_end_gpu_checked:
+		return _low_end_gpu_detected
+	_low_end_gpu_checked = true
+	var adapter: String = RenderingServer.get_video_adapter_name().to_lower()
+	for marker in [
+		"intel(r) hd",
+		"intel(r) uhd",
+		"intel(r) iris",
+		"uhd graphics",
+		"hd graphics",
+		"vega 3",
+		"vega 6",
+		"vega 8",
+		"radeon(tm) graphics",
+		"radeon(tm) vega",
+		"geforce gt ",
+		"geforce mx",
+		"gtx 6",
+		"gtx 7",
+		"gtx 950",
+		"gtx 960",
+		"rx 550",
+		"rx 560",
+		"microsoft basic",
+		"llvmpipe",
+		"swiftshader",
+	]:
+		if adapter.contains(marker):
+			_low_end_gpu_detected = true
+			break
+	return _low_end_gpu_detected
+
+
+static func is_low_end_mode() -> bool:
+	return is_low_end_gpu() or _low_end_sticky
 
 
 static func remote_peer_count() -> int:
@@ -76,6 +118,7 @@ static func reset_cache() -> void:
 	_fps_frames = 0
 	_low_fps_streak = 0
 	_high_fps_streak = 0
+	_very_low_fps_streak = 0
 	_adaptive_boost = 0
 	_tracked_syncs.clear()
 	_tracked_sync_iids.clear()
@@ -253,25 +296,45 @@ static func tune_particles(gp: GPUParticles3D, tier: int, synced_ratio_iids: Dic
 	if not gp.has_meta(META_ORIG_FIXED_FPS):
 		gp.set_meta(META_ORIG_FIXED_FPS, int(gp.fixed_fps))
 		gp.set_meta(META_ORIG_AMOUNT_RATIO, float(gp.amount_ratio))
-	if gp.has_meta(META_PARTICLE_TUNED) and int(gp.get_meta(META_PARTICLE_TUNED)) == tier:
+
+	var low_end: bool = is_low_end_mode()
+	var effective_p_tier: int = tier + (10 if low_end else 0)
+	if gp.has_meta(META_PARTICLE_TUNED) and int(gp.get_meta(META_PARTICLE_TUNED)) == effective_p_tier:
 		return
-	gp.set_meta(META_PARTICLE_TUNED, tier)
+	gp.set_meta(META_PARTICLE_TUNED, effective_p_tier)
 
 	var orig_fps: int = int(gp.get_meta(META_ORIG_FIXED_FPS))
 	var orig_ratio: float = float(gp.get_meta(META_ORIG_AMOUNT_RATIO))
 	var is_synced_ratio: bool = synced_ratio_iids.has(gp.get_instance_id())
 
-	if tier <= 1:
+	if tier <= 1 and not low_end:
 		gp.fixed_fps = orig_fps
 		if not is_synced_ratio:
 			gp.amount_ratio = orig_ratio
 		return
 
 	# Never mutate gp.amount at runtime (avoids Vulkan/D3D12 GPU SSBO reallocation freeze/CTD).
-	if orig_fps == 0 or orig_fps > 30:
-		gp.fixed_fps = 30
+	var target_fps: int = 20 if low_end else 30
+	if orig_fps == 0 or orig_fps > target_fps:
+		gp.fixed_fps = target_fps
+	var target_ratio: float = 0.50 if low_end else 0.65
 	if not is_synced_ratio and int(gp.amount) > 12:
-		gp.amount_ratio = minf(orig_ratio, 0.65)
+		gp.amount_ratio = minf(orig_ratio, target_ratio)
+
+
+static func _tune_world_environment(we: WorldEnvironment, tier: int, low_end: bool) -> void:
+	if we == null or not is_instance_valid(we) or we.environment == null:
+		return
+	if tier < 2 and not low_end:
+		return
+	var env: Environment = we.environment
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.ssr_enabled = false
+	env.sdfgi_enabled = false
+	env.volumetric_fog_enabled = false
+	if low_end:
+		env.glow_enabled = false
 
 
 static func _retune_tracked_synchronizers(count: int) -> void:
@@ -297,6 +360,12 @@ static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
 	var avg_fps: float = float(_fps_frames) / maxf(_fps_accum_time, 0.001)
 	_fps_accum_time = 0.0
 	_fps_frames = 0
+	if not _low_end_sticky and avg_fps < 30.0:
+		_very_low_fps_streak += 1
+		if _very_low_fps_streak >= 4:
+			_low_end_sticky = true
+	else:
+		_very_low_fps_streak = 0
 	var count: int = live_player_count()
 	if count >= 5 and avg_fps < 35.0:
 		_high_fps_streak = 0
@@ -326,9 +395,12 @@ static func tune_minigame_subtree(root: Node) -> void:
 
 
 static func _apply_subtree_tuning(root: Node, count: int, tier: int) -> void:
+	var low_end: bool = is_low_end_mode()
 	var syncs: Array[MultiplayerSynchronizer] = []
 	var particles: Array[GPUParticles3D] = []
 	var lights: Array[Light3D] = []
+	var dir_lights: Array[DirectionalLight3D] = []
+	var world_envs: Array[WorldEnvironment] = []
 	var synced_ratio_iids: Dictionary = {}
 
 	var stack: Array[Node] = [root]
@@ -338,9 +410,15 @@ static func _apply_subtree_tuning(root: Node, count: int, tier: int) -> void:
 			var sync: MultiplayerSynchronizer = cur as MultiplayerSynchronizer
 			syncs.append(sync)
 			_collect_synced_amount_ratios(sync, synced_ratio_iids)
-		elif tier >= 2 and cur is GPUParticles3D:
+		elif (tier >= 2 or low_end) and cur is GPUParticles3D:
 			particles.append(cur as GPUParticles3D)
-		elif tier >= 2 and cur is Light3D and not (cur is DirectionalLight3D):
+		elif (tier >= 2 or low_end) and cur is WorldEnvironment:
+			world_envs.append(cur as WorldEnvironment)
+		elif (tier >= 2 or low_end) and cur is DirectionalLight3D:
+			var dl: DirectionalLight3D = cur as DirectionalLight3D
+			if dl.shadow_enabled:
+				dir_lights.append(dl)
+		elif (tier >= 2 or low_end) and cur is Light3D and not (cur is DirectionalLight3D):
 			var l3: Light3D = cur as Light3D
 			if l3.shadow_enabled:
 				lights.append(l3)
@@ -351,8 +429,16 @@ static func _apply_subtree_tuning(root: Node, count: int, tier: int) -> void:
 		tune_synchronizer(sync, count, true)
 	for gp in particles:
 		tune_particles(gp, tier, synced_ratio_iids)
+	for we in world_envs:
+		_tune_world_environment(we, tier, low_end)
 
-	var max_shadow_lights: int = 999 if tier <= 1 else 3
+	var max_shadow_lights: int = 0 if low_end else (999 if tier <= 1 else 2)
 	if lights.size() > max_shadow_lights:
 		for i in range(max_shadow_lights, lights.size()):
 			lights[i].shadow_enabled = false
+
+	if low_end and not dir_lights.is_empty():
+		dir_lights[0].directional_shadow_mode = DirectionalLight3D.SHADOW_ORTHOGONAL
+		dir_lights[0].directional_shadow_max_distance = minf(float(dir_lights[0].directional_shadow_max_distance), 45.0)
+		for i in range(1, dir_lights.size()):
+			dir_lights[i].shadow_enabled = false

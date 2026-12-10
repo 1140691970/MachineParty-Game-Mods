@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "suiteVersion": "0.0.3",
+  "suiteVersion": "0.0.4",
   "brand": {
     "en": "MachineParty Game Mods",
     "zh-CN": "机械狂欢游戏模组中心",
@@ -30,7 +30,7 @@
     },
     {
       "id": "mpgm-multiplayer",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "required": true,
       "sourceDir": "core/mpgm-multiplayer",
       "author": "kk",
@@ -48,7 +48,7 @@
     },
     {
       "id": "mpgm-bots",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "required": false,
       "sourceDir": "core/mpgm-bots",
       "author": "kk",
@@ -86,7 +86,7 @@
   "games": [
     {
       "id": "rail-eist",
-      "version": "0.0.3",
+      "version": "0.0.4",
       "category": "race",
       "sourceDir": "games/rail-eist",
       "cover": "covers/rail-eist.png",
@@ -113,7 +113,7 @@
     },
     {
       "id": "roller-carnival",
-      "version": "0.1.16",
+      "version": "0.1.17",
       "category": "race",
       "sourceDir": "games/roller-carnival",
       "cover": "covers/roller-carnival.png",
@@ -140,7 +140,7 @@
     },
     {
       "id": "bubble-blitz",
-      "version": "0.1.10",
+      "version": "0.1.11",
       "category": "party",
       "sourceDir": "games/bubble-blitz",
       "cover": "covers/bubble-blitz.png",
@@ -167,7 +167,7 @@
     },
     {
       "id": "spike-ring",
-      "version": "0.1.8",
+      "version": "0.1.9",
       "category": "survival",
       "sourceDir": "games/spike-ring",
       "cover": "covers/spike-ring.png",
@@ -302,7 +302,7 @@
     },
     {
       "id": "cut-off-chaos",
-      "version": "0.0.2",
+      "version": "0.0.3",
       "category": "race",
       "sourceDir": "games/cut-off-chaos",
       "cover": "covers/cut-off-chaos.png",
@@ -329,7 +329,7 @@
     },
     {
       "id": "furnace-tug",
-      "version": "0.0.1",
+      "version": "0.0.2",
       "category": "party",
       "sourceDir": "games/furnace-tug",
       "cover": "covers/furnace-tug.png",

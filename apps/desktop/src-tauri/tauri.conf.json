@@ -1,6 +1,6 @@
 {
   "productName": "机械狂欢游戏模组中心",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "identifier": "community.machineparty.gamemods",
   "build": {
     "frontendDist": "../ui"

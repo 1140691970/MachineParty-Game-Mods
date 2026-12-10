@@ -8,7 +8,7 @@ extends Node3D
 ##   - 乘坐过山车返回时，视角自动切换为面向跑道中央，可通过鼠标移动准心瞄准，使用车内火炮发射【全程仅 1 枚】炮弹击退跑道上的对手！
 ##   - 若过山车正忙则需等待且期间不刷新新头盔，其余玩家可通过官方推人动作（仅限正前方）抢夺头盔。
 ##   - 2 座巨型大摆锤：正面撞到仅阻挡前进，侧面撞到会将玩家狠狠撞下悬崖！
-##   - 红/蓝高对比单线激光：高位红激光按 [Ctrl] 蹲下，贴地蓝激光按 [Space] 跳跃（命中留血迹倒地后回起点复活，无粒子特效）。
+##   - 失控工业大齿轮：从远端高空砸落→原地空转磨出机械火花→沿单列高速滚向起点，撞击首名玩家后碎裂消失（无需跳/蹲，纯靠横向换道躲避）。
 ##   - 步行时完全固定第三人称默认视角（鼠标不旋转视角）；乘过山车时自动开启鼠标准心瞄准。
 ##
 ## 8–12 人动态扩容：<=8 人走 StandardMode，>8 人走 ExpandedMode。
@@ -165,10 +165,18 @@ const SHOVE_STUN_DURATION := 0.55
 
 const OBS_SPAWN_Z := 40.2
 const OBS_DESPAWN_Z := 6.2
-const OBS_INTERVAL_START := 4.80
-const OBS_INTERVAL_END := 3.30
-const OBS_SPEED_START := 6.4
-const OBS_SPEED_END := 8.6
+const GEAR_RADIUS := 0.84
+const GEAR_THICKNESS := 0.32
+const GEAR_DROP_START_Y := 8.5
+const GEAR_DROP_DUR := 0.42
+const GEAR_REV_DUR := 0.75
+const GEAR_INTERVAL_MIN_START := 3.20
+const GEAR_INTERVAL_MAX_START := 5.20
+const GEAR_INTERVAL_MIN_END := 2.60
+const GEAR_INTERVAL_MAX_END := 4.40
+const GEAR_SPEED_START := 11.0
+const GEAR_SPEED_END := 13.5
+const MAX_GEAR_SPARKS := 200
 
 const PENDULUM_PIVOT_Y := 6.65
 const PENDULUM_ARM_LEN := 5.45
@@ -188,6 +196,9 @@ const MP_TEX_DARK_METAL := "res://minigames/chisel_gauntlet_multiplayer/models/c
 const MP_TEX_METAL_PLATE := "res://minigames/dvd_roomba/models/dvd roomba visuals1_metal plate1.png"
 const MP_TEX_PIPES := "res://minigames/forklift_certified/models/forklift certified visuals1/forklift certified visuals1_fc pipes2.png"
 const MP_TRAFFIC_CONE_GLB := "res://models/character cosmetics/cosmetic_traffic cone/cosmetic_traffic cone.glb"
+const MP_TEX_CIRCULAR_SAW := "res://minigames/dvd_roomba/models/dvd roomba visuals1_circular saw2.png"
+const MP_TEX_CIRCULAR_SAW_BLOODY := "res://minigames/dvd_roomba/models/dvd roomba visuals1_circular saw bloody.png"
+const MP_SFX_GEAR := "res://audio/sfx/manufacture_gun_pickup_gear.ogg"
 
 const GADGET_NAMES := {
 	"chicken": "延迟尖叫鸡",
@@ -220,13 +231,17 @@ var _delivery_seq: int = 0
 var _obstacles: Array = []
 var _obs_spawn_timer: float = 2.6
 var _obs_seq: int = 0
-var _last_obs_type: String = ""
-var _obs_warn_active: bool = false
-var _obs_warn_type: String = ""
-var _obs_warn_time: float = 0.0
-var _obs_warn_node: Node3D = null
-var _obs_warn_beam: MeshInstance3D = null
-var _obs_warn_beacons: Array = []
+var _last_gear_lane: int = -1
+var _gear_spark_mmi: MultiMeshInstance3D = null
+var _gear_spark_mm: MultiMesh = null
+var _gear_sparks: Array = []
+var _gear_mesh_cache: Dictionary = {}
+var _fading_warns: Array = []
+var _soft_puffs: Array = []
+var _blast_waves: Array = []
+var _flash_lights: Array = []
+var _scorch_marks: Array = []
+var _sfx_gear: AudioStreamPlayer = null
 var _airdrop_timer: float = 8.0
 
 var _pendulums: Array = []
@@ -285,6 +300,17 @@ var _banner_timer: float = 0.0
 var _alert_panel: PanelContainer = null
 var _gadget_label: Label = null
 var _danger_vignette: ColorRect = null
+var _danger_vignette_mat: ShaderMaterial = null
+var _danger_strength: float = 0.0
+var _danger_tint: Color = Color(0.95, 0.08, 0.04, 1.0)
+var _timer_panel: PanelContainer = null
+var _timer_style: StyleBoxFlat = null
+var _banner_accent: ColorRect = null
+var _banner_max_dur: float = 2.0
+var _ch_ticks: Array = []
+var _ch_dot: ColorRect = null
+var _ch_reload_bg: ColorRect = null
+var _ch_reload_fill: ColorRect = null
 
 
 # ---------------------------------------------------------------------------
@@ -718,6 +744,24 @@ func _create_cone_visual(scale_mult: float = 1.0) -> Node3D:
 # ---------------------------------------------------------------------------
 # 第三人称 HUD + 过山车炮台瞄准准心（仅乘车时显示）
 # ---------------------------------------------------------------------------
+func _create_vignette_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type canvas_item;
+uniform vec4 u_tint : source_color = vec4(0.92, 0.08, 0.05, 1.0);
+uniform float u_strength : hint_range(0.0, 1.0) = 0.0;
+
+void fragment() {
+	vec2 d = (UV - vec2(0.5)) * vec2(1.12, 1.28);
+	float r = length(d);
+	float edge = smoothstep(0.38, 0.88, r);
+	float alpha = pow(edge, 1.65) * u_strength;
+	COLOR = vec4(u_tint.rgb, alpha);
+}
+"""
+	return sh
+
+
 func _build_hud() -> void:
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -732,79 +776,195 @@ func _build_hud() -> void:
 		root_ctrl.theme = hud_theme
 	layer.add_child(root_ctrl)
 
+	# 边缘径向暗角受击遮罩（仅屏幕四周压暗泛红，不遮挡中央视野）
 	_danger_vignette = ColorRect.new()
 	_danger_vignette.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_danger_vignette.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_danger_vignette.color = Color(1.0, 0.08, 0.04, 0.0)
+	_danger_vignette.color = Color.WHITE
+	_danger_vignette_mat = ShaderMaterial.new()
+	_danger_vignette_mat.shader = _create_vignette_shader()
+	_danger_vignette_mat.set_shader_parameter("u_tint", _danger_tint)
+	_danger_vignette_mat.set_shader_parameter("u_strength", 0.0)
+	_danger_vignette.material = _danger_vignette_mat
 	root_ctrl.add_child(_danger_vignette)
 
-	# 过山车火炮瞄准准心（仅乘车时显示）
+	# 过山车火炮四向分段工业准心 + 装填进度条（仅乘车时显示）
 	_crosshair_root = Control.new()
 	_crosshair_root.set_anchors_preset(Control.PRESET_CENTER)
 	_crosshair_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_crosshair_root.visible = false
 	root_ctrl.add_child(_crosshair_root)
 
-	var ch_h := ColorRect.new()
-	ch_h.offset_left = -12
-	ch_h.offset_right = 12
-	ch_h.offset_top = -1.5
-	ch_h.offset_bottom = 1.5
-	ch_h.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ch_h.color = Color(1.0, 0.85, 0.25, 0.92)
-	_crosshair_root.add_child(ch_h)
+	_ch_ticks.clear()
+	var tick_col := Color(1.0, 0.88, 0.36, 0.94)
+	# 0: 上, 1: 下, 2: 左, 3: 右
+	var tick_rects: Array = [
+		Rect2(-1.25, -16.0, 2.5, 10.0),
+		Rect2(-1.25, 6.0, 2.5, 10.0),
+		Rect2(-16.0, -1.25, 10.0, 2.5),
+		Rect2(6.0, -1.25, 10.0, 2.5),
+	]
+	for tr in tick_rects:
+		var r := tr as Rect2
+		var tk := ColorRect.new()
+		tk.offset_left = r.position.x
+		tk.offset_top = r.position.y
+		tk.offset_right = r.position.x + r.size.x
+		tk.offset_bottom = r.position.y + r.size.y
+		tk.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		tk.color = tick_col
+		_crosshair_root.add_child(tk)
+		_ch_ticks.append(tk)
 
-	var ch_v := ColorRect.new()
-	ch_v.offset_left = -1.5
-	ch_v.offset_right = 1.5
-	ch_v.offset_top = -12
-	ch_v.offset_bottom = 12
-	ch_v.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	ch_v.color = Color(1.0, 0.85, 0.25, 0.92)
-	_crosshair_root.add_child(ch_v)
+	_ch_dot = ColorRect.new()
+	_ch_dot.offset_left = -1.5
+	_ch_dot.offset_top = -1.5
+	_ch_dot.offset_right = 1.5
+	_ch_dot.offset_bottom = 1.5
+	_ch_dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ch_dot.color = Color(1.0, 0.96, 0.82, 0.96)
+	_crosshair_root.add_child(_ch_dot)
+
+	_ch_reload_bg = ColorRect.new()
+	_ch_reload_bg.offset_left = -36.0
+	_ch_reload_bg.offset_right = 36.0
+	_ch_reload_bg.offset_top = 24.0
+	_ch_reload_bg.offset_bottom = 29.0
+	_ch_reload_bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ch_reload_bg.color = Color(0.06, 0.07, 0.09, 0.78)
+	_crosshair_root.add_child(_ch_reload_bg)
+
+	_ch_reload_fill = ColorRect.new()
+	_ch_reload_fill.offset_left = -35.0
+	_ch_reload_fill.offset_right = 35.0
+	_ch_reload_fill.offset_top = 25.0
+	_ch_reload_fill.offset_bottom = 28.0
+	_ch_reload_fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_ch_reload_fill.color = Color(0.98, 0.82, 0.28, 0.95)
+	_crosshair_root.add_child(_ch_reload_fill)
 
 	_ammo_label = Label.new()
-	_ammo_label.offset_left = -110
-	_ammo_label.offset_right = 110
-	_ammo_label.offset_top = 20
-	_ammo_label.offset_bottom = 48
+	_ammo_label.offset_left = -120
+	_ammo_label.offset_right = 120
+	_ammo_label.offset_top = 33
+	_ammo_label.offset_bottom = 58
 	_ammo_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_ammo_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_ammo_label.add_theme_font_size_override("font_size", 18)
-	_ammo_label.add_theme_color_override("font_color", Color("#ffe066"))
-	_ammo_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_ammo_label.add_theme_constant_override("outline_size", 5)
+	_ammo_label.add_theme_font_size_override("font_size", 15)
+	_ammo_label.add_theme_color_override("font_color", Color("#ffe48a"))
+	_ammo_label.add_theme_color_override("font_outline_color", Color(0.05, 0.06, 0.08, 0.95))
+	_ammo_label.add_theme_constant_override("outline_size", 4)
 	_ammo_label.text = "火炮就绪 [左键发射]"
 	_crosshair_root.add_child(_ammo_label)
 
-	# 顶部中央仅保留倒计时
-	var top_box := VBoxContainer.new()
-	top_box.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	top_box.offset_left = -180
-	top_box.offset_right = 180
-	top_box.offset_top = 12
-	top_box.offset_bottom = 64
-	top_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	root_ctrl.add_child(top_box)
+	# 顶部中央工业暗钢磨砂倒计时面板
+	_timer_panel = PanelContainer.new()
+	_timer_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_timer_panel.offset_left = -94
+	_timer_panel.offset_right = 94
+	_timer_panel.offset_top = 12
+	_timer_panel.offset_bottom = 64
+	_timer_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	_timer_style = StyleBoxFlat.new()
+	_timer_style.bg_color = Color(0.08, 0.09, 0.11, 0.80)
+	_timer_style.border_color = Color(0.34, 0.38, 0.44, 0.88)
+	_timer_style.border_width_left = 2
+	_timer_style.border_width_right = 2
+	_timer_style.border_width_top = 2
+	_timer_style.border_width_bottom = 3
+	_timer_style.corner_radius_top_left = 6
+	_timer_style.corner_radius_top_right = 6
+	_timer_style.corner_radius_bottom_left = 6
+	_timer_style.corner_radius_bottom_right = 6
+	_timer_style.content_margin_left = 18
+	_timer_style.content_margin_right = 18
+	_timer_style.content_margin_top = 4
+	_timer_style.content_margin_bottom = 4
+	_timer_style.shadow_size = 8
+	_timer_style.shadow_color = Color(0.0, 0.0, 0.0, 0.45)
+	_timer_panel.add_theme_stylebox_override("panel", _timer_style)
+	root_ctrl.add_child(_timer_panel)
 
 	_timer_label = Label.new()
 	_timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_timer_label.add_theme_font_size_override("font_size", 34)
-	_timer_label.add_theme_color_override("font_color", Color.WHITE)
-	_timer_label.add_theme_color_override("font_outline_color", Color.BLACK)
-	_timer_label.add_theme_constant_override("outline_size", 7)
+	_timer_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_timer_label.add_theme_font_size_override("font_size", 32)
+	_timer_label.add_theme_color_override("font_color", Color("#f2f5f8"))
+	_timer_label.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.95))
+	_timer_label.add_theme_constant_override("outline_size", 5)
 	_timer_label.text = "02:00"
-	top_box.add_child(_timer_label)
+	_timer_panel.add_child(_timer_label)
+
+	# 顶部轻量化工业事件横幅（带左侧色条与平滑淡出）
+	_alert_panel = PanelContainer.new()
+	_alert_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
+	_alert_panel.offset_left = -220
+	_alert_panel.offset_right = 220
+	_alert_panel.offset_top = 74
+	_alert_panel.offset_bottom = 112
+	_alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_panel.visible = false
+	_alert_panel.modulate.a = 0.0
+
+	var banner_style := StyleBoxFlat.new()
+	banner_style.bg_color = Color(0.08, 0.09, 0.12, 0.84)
+	banner_style.border_color = Color(0.28, 0.32, 0.38, 0.82)
+	banner_style.border_width_left = 1
+	banner_style.border_width_right = 1
+	banner_style.border_width_top = 1
+	banner_style.border_width_bottom = 2
+	banner_style.corner_radius_top_left = 5
+	banner_style.corner_radius_top_right = 5
+	banner_style.corner_radius_bottom_left = 5
+	banner_style.corner_radius_bottom_right = 5
+	banner_style.content_margin_left = 10
+	banner_style.content_margin_right = 14
+	banner_style.content_margin_top = 5
+	banner_style.content_margin_bottom = 5
+	banner_style.shadow_size = 6
+	banner_style.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
+	_alert_panel.add_theme_stylebox_override("panel", banner_style)
+	root_ctrl.add_child(_alert_panel)
+
+	var banner_hbox := HBoxContainer.new()
+	banner_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+	banner_hbox.add_theme_constant_override("separation", 10)
+	banner_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_alert_panel.add_child(banner_hbox)
+
+	_banner_accent = ColorRect.new()
+	_banner_accent.custom_minimum_size = Vector2(4.0, 22.0)
+	_banner_accent.color = Color("#ffaa44")
+	_banner_accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_hbox.add_child(_banner_accent)
+
+	_banner_label = Label.new()
+	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	_banner_label.add_theme_font_size_override("font_size", 17)
+	_banner_label.add_theme_color_override("font_color", Color("#f5efe6"))
+	_banner_label.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.95))
+	_banner_label.add_theme_constant_override("outline_size", 4)
+	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	banner_hbox.add_child(_banner_label)
 
 	_hud_label = null
 	_coaster_hud_label = null
-	_alert_panel = null
-	_banner_label = null
 	_gadget_label = null
 
 
-func _show_banner(_msg: String, _tint: Color = Color("#ffe2b8"), _duration: float = 2.0) -> void:
-	pass
+func _show_banner(msg: String, tint: Color = Color("#ffe2b8"), duration: float = 2.0) -> void:
+	if _alert_panel == null or _banner_label == null:
+		return
+	_banner_label.text = msg
+	_banner_label.add_theme_color_override("font_color", tint.lerp(Color.WHITE, 0.35))
+	if _banner_accent != null:
+		_banner_accent.color = tint
+	_banner_timer = maxf(0.5, duration)
+	_banner_max_dur = _banner_timer
+	_alert_panel.visible = true
+	_alert_panel.modulate.a = 1.0
 
 
 # ---------------------------------------------------------------------------
@@ -815,6 +975,14 @@ func _clear_dynamic_fx() -> void:
 	_airdrops.clear()
 	_tracers.clear()
 	_obstacles.clear()
+	_gear_sparks.clear()
+	_gear_spark_mmi = null
+	_gear_spark_mm = null
+	_fading_warns.clear()
+	_soft_puffs.clear()
+	_blast_waves.clear()
+	_flash_lights.clear()
+	_scorch_marks.clear()
 	_cannonballs.clear()
 	_blood_stains.clear()
 	if is_instance_valid(_fx_root):
@@ -1120,14 +1288,59 @@ func _build_start_zone() -> void:
 	_scene["start_zone"] = nodes
 
 
+func _create_pendulum_floor_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, depth_draw_never, blend_mix;
+
+uniform float u_hx_uv = 0.5;
+uniform float u_height_factor = 1.0;
+
+float hash21(vec2 p) {
+	p = fract(p * vec2(123.34, 456.21));
+	p += dot(p, p + 45.32);
+	return fract(p.x * p.y);
+}
+
+void fragment() {
+	vec2 uv = UV;
+	float edge_x = smoothstep(0.0, 0.06, uv.x) * smoothstep(1.0, 0.94, uv.x);
+	float edge_y = smoothstep(0.0, 0.14, uv.y) * smoothstep(1.0, 0.86, uv.y);
+	float border_line = step(abs(uv.y - 0.5), 0.42) - step(abs(uv.y - 0.5), 0.35);
+
+	float stripe = step(0.5, fract((uv.x * 16.0 + uv.y * 1.45)));
+	vec3 ochre = vec3(0.68, 0.44, 0.12);
+	vec3 slate = vec3(0.11, 0.12, 0.14);
+	vec3 col = mix(slate, ochre, stripe);
+
+	float wear = hash21(floor(uv * vec2(84.0, 22.0)));
+	float chip = smoothstep(0.66, 0.92, wear);
+	col = mix(col, vec3(0.18, 0.19, 0.21), chip * 0.45);
+	col = mix(col, ochre * 1.15, clamp(border_line, 0.0, 1.0) * 0.65);
+
+	float dist_h = abs(uv.x - u_hx_uv);
+	float prox = exp(-dist_h * dist_h * 42.0) * u_height_factor;
+	col += vec3(0.42, 0.16, 0.04) * prox;
+
+	float alpha = edge_x * edge_y * (0.58 + 0.18 * prox) * (1.0 - chip * 0.25);
+	ALBEDO = col;
+	ALPHA = clamp(alpha, 0.0, 0.82);
+}
+"""
+	return sh
+
+
 func _build_pendulums() -> void:
 	var rw_half: float = _runway_half_w()
-	var rod_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.18, 0.20), 0.42, 0.85, Vector3(0.4, 0.4, 0.4))
-	var head_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.44, 0.22, 0.15), 0.46, 0.78, Vector3(0.35, 0.35, 0.35))
-	var stripe_mat := _pbr_mat(Color(0.98, 0.56, 0.10), 0.32, 0.25, 0, 0.1, 1.0, Color(0.95, 0.42, 0.06), 1.4)
-	var strip_floor_mat := _pbr_mat(Color(0.85, 0.42, 0.10), 0.55, 0.20, 0, 0.1, 1.0, Color(0.75, 0.32, 0.06), 0.55, 0.65)
+	var rod_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var head_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.40, 0.21, 0.15), 0.50, 0.78, Vector3(0.35, 0.35, 0.35))
+	var plate_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.30, 0.33), 0.38, 0.88, Vector3(0.35, 0.35, 0.35))
+	var hazard_paint_mat := _pbr_mat(Color(0.74, 0.46, 0.11), 0.68, 0.16, 17, 0.14, 1.6)
+	var beacon_mat := _pbr_mat(Color(0.95, 0.42, 0.08), 0.22, 0.15, 0, 0.1, 1.0, Color(0.95, 0.36, 0.06), 1.65)
+	var floor_shader := _create_pendulum_floor_shader()
 
-	# 2 座巨型工业大摆锤：正面撞仅阻挡，侧面撞会把玩家撞飞下悬崖！
+	# 2 座巨型工业大摆锤：带悬崖锚固龙门架、双臂、倒角重钢锤头、磨损警示漆与实时投影
 	var zs := [13.5, 21.5]
 	var speeds := [1.55, 1.85]
 	var phases := [0.0, 2.2]
@@ -1139,24 +1352,89 @@ func _build_pendulums() -> void:
 
 	for i in range(zs.size()):
 		var pz: float = float(zs[i])
-		decor_nodes.append(_box(self, Vector3(rw_half * 1.92, 0.025, 0.55), Vector3(0.0, 0.015, pz), strip_floor_mat))
 
+		# 1. 地面磨损斜纹警示带（随摆锤横坐标动态高亮）
+		var floor_mi := MeshInstance3D.new()
+		var floor_pm := PlaneMesh.new()
+		floor_pm.size = Vector2(rw_half * 1.96, 1.08)
+		floor_mi.mesh = floor_pm
+		var floor_mat := ShaderMaterial.new()
+		floor_mat.shader = floor_shader
+		floor_mat.set_shader_parameter("u_hx_uv", 0.5)
+		floor_mat.set_shader_parameter("u_height_factor", 1.0)
+		floor_mi.material_override = floor_mat
+		floor_mi.position = Vector3(0.0, 0.018, pz)
+		floor_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		add_child(floor_mi)
+		decor_nodes.append(floor_mi)
+
+		# 2. 摆锤实时动态软阴影
+		var shadow_mi := _make_soft_shadow_quad(head_w * 1.38)
+		shadow_mi.position = Vector3(0.0, 0.024, pz)
+		add_child(shadow_mi)
+		decor_nodes.append(shadow_mi)
+
+		# 3. 悬崖锚固重型工字钢龙门架（彻底消除悬浮感）
+		var gantry := Node3D.new()
+		gantry.name = "PendulumGantry_%d" % i
+		gantry.position = Vector3(0.0, 0.0, pz)
+		add_child(gantry)
+		decor_nodes.append(gantry)
+
+		var pillar_x: float = rw_half + 0.58
+		var gantry_top_y: float = PENDULUM_PIVOT_Y + 0.42
+		var pillar_h: float = gantry_top_y + 5.8
+		var pillar_cy: float = gantry_top_y - pillar_h * 0.5
+		for side in [-1.0, 1.0]:
+			var sx: float = float(side) * pillar_x
+			# 工字钢立柱（腹板 + 前后翼缘 + 桥面锚固座）
+			_box(gantry, Vector3(0.24, pillar_h, 0.42), Vector3(sx, pillar_cy, 0.0), rod_mat)
+			_box(gantry, Vector3(0.46, pillar_h, 0.10), Vector3(sx, pillar_cy, 0.24), head_mat)
+			_box(gantry, Vector3(0.46, pillar_h, 0.10), Vector3(sx, pillar_cy, -0.24), head_mat)
+			_box(gantry, Vector3(0.68, 0.44, 0.78), Vector3(sx, 0.16, 0.0), plate_mat)
+			# 顶部斜撑角钢
+			var brace := _box(gantry, Vector3(1.15, 0.18, 0.22), Vector3(sx - float(side) * 0.52, gantry_top_y - 0.62, 0.0), rod_mat)
+			brace.rotation_degrees.z = 42.0 * float(side)
+
+		# 顶部重型桁架横梁 + 中央轴承座 + 警示灯
+		var span_w: float = pillar_x * 2.0 + 0.72
+		_box(gantry, Vector3(span_w, 0.44, 0.62), Vector3(0.0, gantry_top_y, 0.0), rod_mat)
+		_box(gantry, Vector3(span_w + 0.16, 0.12, 0.78), Vector3(0.0, gantry_top_y + 0.24, 0.0), head_mat)
+		_box(gantry, Vector3(1.12, 0.76, 0.94), Vector3(0.0, PENDULUM_PIVOT_Y + 0.08, 0.0), plate_mat)
+		_cyl(gantry, 0.13, 0.15, 0.22, Vector3(0.0, gantry_top_y + 0.42, 0.0), beacon_mat, "", 12)
+
+		# 4. 摆锤本体（双平行钢臂 + 横撑 + 倒角重钢锤头 + 磨损哑光警示漆 + 侧面撞击钢板）
 		var pivot := Node3D.new()
 		pivot.name = "GiantPendulum_%d" % i
 		pivot.position = Vector3(0.0, PENDULUM_PIVOT_Y, pz)
 		add_child(pivot)
 
-		var hub := _cyl(pivot, 0.34, 0.34, 0.90, Vector3.ZERO, rod_mat, "", 16)
+		var hub := _cyl(pivot, 0.36, 0.36, 1.06, Vector3.ZERO, plate_mat, "", 18)
 		hub.rotation_degrees.x = 90.0
+		var hub_cap := _cyl(pivot, 0.20, 0.20, 1.18, Vector3.ZERO, head_mat, "", 14)
+		hub_cap.rotation_degrees.x = 90.0
 
-		_cyl(pivot, 0.13, 0.15, PENDULUM_ARM_LEN, Vector3(0.0, -PENDULUM_ARM_LEN * 0.5, 0.0), rod_mat, "", 14)
+		# 双平行主摆臂 + 3 道横向加强连杆
+		for arm_side in [-1.0, 1.0]:
+			_box(pivot, Vector3(0.14, PENDULUM_ARM_LEN, 0.22), Vector3(float(arm_side) * 0.26, -PENDULUM_ARM_LEN * 0.5, 0.0), rod_mat)
+		for rung_i in range(3):
+			var ry: float = -1.25 - float(rung_i) * 1.35
+			_box(pivot, Vector3(0.56, 0.12, 0.16), Vector3(0.0, ry, 0.0), head_mat)
 
 		var head_pos := Vector3(0.0, -PENDULUM_ARM_LEN, 0.0)
-		_box(pivot, Vector3(head_w, head_h, head_d), head_pos, head_mat)
-		_box(pivot, Vector3(head_w + 0.10, 0.18, head_d + 0.08), head_pos + Vector3(0.0, -head_h * 0.35, 0.0), stripe_mat)
-		_box(pivot, Vector3(head_w + 0.10, 0.18, head_d + 0.08), head_pos + Vector3(0.0, head_h * 0.35, 0.0), stripe_mat)
+		# 重钢主锤体 + 上下倒角钢盖 + 哑光磨损警示漆带（非荧光塑料）
+		_box(pivot, Vector3(head_w, head_h * 0.78, head_d), head_pos, head_mat)
+		_box(pivot, Vector3(head_w - 0.18, head_h * 0.16, head_d - 0.10), head_pos + Vector3(0.0, head_h * 0.44, 0.0), rod_mat)
+		_box(pivot, Vector3(head_w - 0.18, head_h * 0.16, head_d - 0.10), head_pos + Vector3(0.0, -head_h * 0.44, 0.0), rod_mat)
+		_box(pivot, Vector3(head_w + 0.04, 0.16, head_d + 0.04), head_pos + Vector3(0.0, -head_h * 0.24, 0.0), hazard_paint_mat)
+		_box(pivot, Vector3(head_w + 0.04, 0.16, head_d + 0.04), head_pos + Vector3(0.0, head_h * 0.24, 0.0), hazard_paint_mat)
+		# 锤面竖向加强筋
+		for rib_x in [-0.45, 0.0, 0.45]:
+			_box(pivot, Vector3(0.10, head_h * 0.86, head_d + 0.08), head_pos + Vector3(float(rib_x) * head_w * 0.62, 0.0, 0.0), plate_mat)
+		# 左右加厚铆接撞击侧板
 		for side in [-1.0, 1.0]:
-			_box(pivot, Vector3(0.18, head_h * 0.82, head_d * 0.82), head_pos + Vector3(float(side) * (head_w * 0.5 + 0.08), 0.0, 0.0), rod_mat)
+			_box(pivot, Vector3(0.16, head_h * 0.82, head_d * 0.84), head_pos + Vector3(float(side) * (head_w * 0.5 + 0.07), 0.0, 0.0), plate_mat)
+			_box(pivot, Vector3(0.08, head_h * 0.58, head_d * 0.62), head_pos + Vector3(float(side) * (head_w * 0.5 + 0.15), 0.0, 0.0), rod_mat)
 
 		_pendulums.append({
 			"node": pivot,
@@ -1172,6 +1450,9 @@ func _build_pendulums() -> void:
 			"hy": PENDULUM_PIVOT_Y - PENDULUM_ARM_LEN,
 			"angle": 0.0,
 			"ang_vel": 0.0,
+			"floor_mat": floor_mat,
+			"shadow_mi": shadow_mi,
+			"rw_half": rw_half,
 		})
 	_scene["pendulum_marks"] = decor_nodes
 	_scene["pendulums"] = _pendulums
@@ -1182,12 +1463,50 @@ func _build_covers_and_props() -> void:
 	_scene["airdrop_pads"] = []
 
 
+func _create_boost_pad_shader() -> Shader:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode cull_disabled;
+
+uniform float u_time = 0.0;
+uniform float u_flash = 0.0;
+
+void fragment() {
+	vec2 uv = UV;
+	// 暗钢格栅底座纹理
+	float slat = smoothstep(0.18, 0.30, abs(fract(uv.y * 22.0) - 0.5));
+	float side_rail = smoothstep(0.06, 0.10, uv.x) * smoothstep(0.94, 0.90, uv.x);
+	vec3 metal_base = mix(vec3(0.07, 0.08, 0.09), vec3(0.14, 0.16, 0.18), slat);
+
+	// 沿 +Z（跑道前进方向）流动的克制青绿工业双箭头
+	float cx = abs(uv.x - 0.5) * 2.0;
+	float flow = fract(uv.y * 3.0 - u_time * 1.45 - cx * 0.48);
+	float chev = smoothstep(0.08, 0.18, flow) * (1.0 - smoothstep(0.32, 0.44, flow));
+	chev *= smoothstep(0.92, 0.72, cx) * side_rail;
+
+	// 透过钢格栅缝隙透出的嵌入式流光
+	float grate_mask = mix(0.35, 1.0, slat);
+	float pulse = 0.72 + 0.28 * sin(u_time * 5.0) + u_flash * 1.35;
+	vec3 cyan_col = mix(vec3(0.10, 0.82, 0.58), vec3(0.55, 1.0, 0.84), clamp(u_flash, 0.0, 1.0));
+
+	ALBEDO = mix(metal_base, cyan_col * 0.55, chev * 0.55);
+	METALLIC = mix(0.76, 0.25, chev);
+	ROUGHNESS = mix(0.46, 0.24, chev);
+	EMISSION = cyan_col * chev * grate_mask * (1.15 * pulse);
+}
+"""
+	return sh
+
+
 func _build_boost_pads() -> void:
 	var rw_half: float = _runway_half_w()
 	var lane_off: float = rw_half * 0.52
-	var pad_w: float = 1.10
-	var pad_l: float = 2.65
-	var frame_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.16, 0.17, 0.19), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var pad_w: float = 1.12
+	var pad_l: float = 2.68
+	var frame_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.15, 0.16, 0.18), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var bolt_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.34, 0.36, 0.39), 0.34, 0.90, Vector3(0.4, 0.4, 0.4))
+	var boost_shader := _create_boost_pad_shader()
 	var pad_zs := [10.0, 17.5]
 	var nodes: Array = []
 
@@ -1201,23 +1520,27 @@ func _build_boost_pads() -> void:
 			add_child(pad_root)
 			nodes.append(pad_root)
 
-			# 窄幅重工业加速带钢框
-			_box(pad_root, Vector3(pad_w + 0.14, 0.04, pad_l + 0.14), Vector3(0.0, 0.015, 0.0), frame_mat)
+			# 铆接暗钢外框 + 四角螺栓 + 前后防绊倒斜边
+			_box(pad_root, Vector3(pad_w + 0.18, 0.042, pad_l + 0.18), Vector3(0.0, 0.016, 0.0), frame_mat)
+			for bx in [-1.0, 1.0]:
+				for bz in [-1.0, 1.0]:
+					_cyl(pad_root, 0.045, 0.045, 0.055, Vector3(float(bx) * (pad_w * 0.5 + 0.03), 0.028, float(bz) * (pad_l * 0.5 + 0.03)), bolt_mat, "", 8)
+			for end_s in [-1.0, 1.0]:
+				var lip := _box(pad_root, Vector3(pad_w + 0.16, 0.022, 0.12), Vector3(0.0, 0.012, float(end_s) * (pad_l * 0.5 + 0.12)), frame_mat)
+				lip.rotation_degrees.x = float(end_s) * 14.0
 
-			# 常亮绿青工业加速底板
-			var glow_mat := _pbr_mat(Color(0.14, 0.42, 0.28), 0.28, 0.65, 0, 0.1, 1.0, Color(0.10, 0.98, 0.56), 1.45)
-			_box(pad_root, Vector3(pad_w, 0.032, pad_l), Vector3(0.0, 0.028, 0.0), glow_mat)
-
-			# 3 组朝前方的窄幅 V 型流光箭头
-			var arrow_mats: Array = []
-			for k in range(3):
-				var amat := _pbr_mat(Color(0.24, 1.0, 0.66), 0.15, 0.10, 0, 0.1, 1.0, Color(0.16, 1.0, 0.62), 2.4)
-				arrow_mats.append(amat)
-				var az: float = -0.74 + float(k) * 0.74
-				var arm_l := _box(pad_root, Vector3(0.42, 0.025, 0.11), Vector3(-0.14, 0.048, az), amat)
-				arm_l.rotation_degrees.y = -32.0
-				var arm_r := _box(pad_root, Vector3(0.42, 0.025, 0.11), Vector3(0.14, 0.048, az), amat)
-				arm_r.rotation_degrees.y = 32.0
+			# 嵌入式格栅流光板（UV.y 沿 +Z 方向前进）
+			var deck_mi := MeshInstance3D.new()
+			var deck_pm := PlaneMesh.new()
+			deck_pm.size = Vector2(pad_w, pad_l)
+			deck_mi.mesh = deck_pm
+			var pad_smat := ShaderMaterial.new()
+			pad_smat.shader = boost_shader
+			pad_smat.set_shader_parameter("u_time", 0.0)
+			pad_smat.set_shader_parameter("u_flash", 0.0)
+			deck_mi.material_override = pad_smat
+			deck_mi.position = Vector3(0.0, 0.040, 0.0)
+			pad_root.add_child(deck_mi)
 
 			_boost_pads.append({
 				"group": g_idx,
@@ -1226,8 +1549,8 @@ func _build_boost_pads() -> void:
 				"z": pz,
 				"half_w": pad_w * 0.56,
 				"half_l": pad_l * 0.54,
-				"glow_mat": glow_mat,
-				"arrow_mats": arrow_mats,
+				"shader_mat": pad_smat,
+				"flash": 0.0,
 				"active": true,
 			})
 
@@ -1265,7 +1588,7 @@ func _build_bridges_and_lava() -> void:
 		lava_lights.append(ol)
 	_scene["lava_lights"] = lava_lights
 
-	# 尽头前 12m（Z: 26~38）：3 条横向工业传送带平台，平台间留有跳跃缝隙，站上去会持续往左/右岩浆悬崖边推移！
+	# 尽头前 12m（Z: 26~38）：3 条无缝衔接的横向工业传送带平台，无需跳跃，站上去会持续往左/右岩浆悬崖边推移！
 	var belt_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.52, 0.72, Vector3(0.50, 0.50, 0.50))
 	var frame_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.27, 0.26), 0.44, 0.84, Vector3(0.4, 0.4, 0.4))
 	var edge_mat := _pbr_mat(Color(0.90, 0.56, 0.12), 0.46, 0.32)
@@ -1273,8 +1596,8 @@ func _build_bridges_and_lava() -> void:
 	var bridges: Array = []
 
 	var strip_w: float = rw_half * 2.0
-	var strip_l: float = 2.85
-	var row_zs := [28.05, 32.00, 35.95]
+	var strip_l: float = 4.00
+	var row_zs := [28.00, 32.00, 36.00]
 	var row_dirs := [-1.0, 1.0, -1.0] # 第 1、3 条向左推，第 2 条向右推（站着不动就会被带向岩浆边缘）
 
 	for row_i in range(row_zs.size()):
@@ -1449,16 +1772,17 @@ func _build_item_pedestal() -> void:
 
 func _build_boxing_springs() -> void:
 	var rw_half: float = _runway_half_w()
-	var housing_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
-	var rust_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.36, 0.22, 0.16), 0.55, 0.78, Vector3(0.4, 0.4, 0.4))
-	var spring_mat := _pbr_mat(Color(0.76, 0.78, 0.82), 0.22, 0.94)
-	var glove_mat := _pbr_mat(Color(0.86, 0.10, 0.10), 0.34, 0.08, 0, 0.1, 1.0, Color(0.45, 0.04, 0.04), 0.25)
-	var cuff_mat := _pbr_mat(Color(0.92, 0.92, 0.94), 0.55, 0.05)
+	var housing_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.17, 0.18, 0.20), 0.42, 0.86, Vector3(0.4, 0.4, 0.4))
+	var rust_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.36, 0.21, 0.15), 0.54, 0.78, Vector3(0.4, 0.4, 0.4))
+	var chrome_mat := _pbr_mat(Color(0.80, 0.83, 0.87), 0.16, 0.96)
+	var sleeve_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.30, 0.34), 0.36, 0.88, Vector3(0.4, 0.4, 0.4))
+	var rubber_mat := _pbr_mat(Color(0.12, 0.12, 0.13), 0.82, 0.05, 29, 0.18, 1.8)
+	var hazard_mat := _pbr_mat(Color(0.78, 0.48, 0.10), 0.64, 0.18, 11, 0.14, 1.4)
 	var nodes: Array = []
 
-	# 4 座有规律伸缩的终点拳击弹簧：
-	# - 后墙左右各 1 座（朝 -Z 方向直拳，覆盖装备台通往左右过山车的通道）
-	# - 远端平台入口左右各 1 座（朝跑道中央横拳，拦截刚跳过三横传送带冲上来的玩家）
+	# 4 座有规律伸缩的终点重型液压撞锤（保留原布局、伸出距离与撞击判定）：
+	# - 后墙左右各 1 座（朝 -Z 方向直推，覆盖装备台通往左右过山车的通道）
+	# - 远端平台入口左右各 1 座（朝跑道中央横推，拦截刚通过三横传送带冲上来的玩家）
 	var specs: Array = [
 		{"pos": Vector3(-2.35, 0.92, 47.35), "dir": Vector2(0.0, -1.0), "reach": 3.1, "phase": 0.0},
 		{"pos": Vector3(2.35, 0.92, 47.35), "dir": Vector2(0.0, -1.0), "reach": 3.1, "phase": 1.8},
@@ -1481,69 +1805,56 @@ func _build_boxing_springs() -> void:
 		add_child(root)
 		nodes.append(root)
 
-		# 重工业弹簧发射箱底座 + 支柱
-		_box(root, Vector3(0.92, 0.92, 0.78), Vector3(0.0, 0.0, -0.32), housing_mat)
-		_box(root, Vector3(0.56, 0.96, 0.56), Vector3(0.0, -0.46, -0.32), rust_mat)
-		_cyl(root, 0.34, 0.34, 0.14, Vector3(0.0, 0.0, 0.08), rust_mat, "", 16).rotation_degrees.x = 90.0
+		# 重型液压缸机匣 + 锚固底座 + 两侧气压管路 + 法兰套筒口
+		_box(root, Vector3(0.96, 0.94, 0.84), Vector3(0.0, 0.0, -0.34), housing_mat)
+		_box(root, Vector3(0.62, 0.96, 0.62), Vector3(0.0, -0.46, -0.34), rust_mat)
+		for side in [-1.0, 1.0]:
+			_cyl(root, 0.06, 0.06, 0.72, Vector3(float(side) * 0.52, 0.16, -0.32), rust_mat, "", 10).rotation_degrees.x = 90.0
+			_box(root, Vector3(0.12, 0.20, 0.16), Vector3(float(side) * 0.50, 0.16, 0.04), sleeve_mat)
+		_cyl(root, 0.34, 0.36, 0.18, Vector3(0.0, 0.0, 0.09), sleeve_mat, "", 16).rotation_degrees.x = 90.0
 
-		# 顶部预警灯（弹出前 0.65s 高频红闪）
+		# 顶部护笼预警灯（弹出前 0.65s 高频红闪）
 		var lamp_mat := _pbr_mat(Color(1.0, 0.32, 0.12), 0.18, 0.10, 0, 0.1, 1.0, Color(1.0, 0.20, 0.08), 0.25)
-		_cyl(root, 0.12, 0.12, 0.18, Vector3(0.0, 0.55, -0.28), lamp_mat, "", 12)
+		_cyl(root, 0.15, 0.16, 0.08, Vector3(0.0, 0.49, -0.28), sleeve_mat, "", 12)
+		_cyl(root, 0.11, 0.11, 0.16, Vector3(0.0, 0.59, -0.28), lamp_mat, "", 12)
 
-		# 伸缩螺旋钢弹簧（6 节钢环随伸出比例动态拉长）
-		var coils: Array = []
-		for c_i in range(6):
-			var ring_mi := MeshInstance3D.new()
-			var tm := TorusMesh.new()
-			tm.inner_radius = 0.14
-			tm.outer_radius = 0.21
-			tm.rings = 16
-			tm.ring_segments = 8
-			ring_mi.mesh = tm
-			ring_mi.material_override = spring_mat
-			ring_mi.rotation_degrees.x = 90.0
-			ring_mi.position = Vector3(0.0, 0.0, 0.12 + float(c_i) * 0.05)
-			root.add_child(ring_mi)
-			coils.append(ring_mi)
+		# 两级实心伸缩液压活塞杆（外级枪钢套筒 + 内级镀铬油压杆，彻底告别悬浮钢圈）
+		var piston_outer := _cyl(root, 0.16, 0.16, 1.0, Vector3(0.0, 0.0, 0.20), sleeve_mat, "PistonOuter", 16)
+		piston_outer.rotation_degrees.x = 90.0
+		var piston_inner := _cyl(root, 0.105, 0.105, 1.0, Vector3(0.0, 0.0, 0.28), chrome_mat, "PistonInner", 16)
+		piston_inner.rotation_degrees.x = 90.0
 
-		# 巨型红色拳击手套（拳面 + 拇指 + 白色护腕）
+		# 重型钢铁橡胶撞锤头（倒角钢板 + 耐磨橡胶缓冲块 + 哑光警示漆边 + 四角铆钉）
 		var glove := Node3D.new()
-		glove.name = "BoxingGlove"
+		glove.name = "HydraulicRamHead"
 		glove.position = Vector3(0.0, 0.0, 0.42)
 		root.add_child(glove)
-		_cyl(glove, 0.22, 0.20, 0.26, Vector3(0.0, 0.0, -0.18), cuff_mat, "", 14).rotation_degrees.x = 90.0
-		var fist := MeshInstance3D.new()
-		var fsm := SphereMesh.new()
-		fsm.radius = 0.38
-		fsm.height = 0.72
-		fsm.radial_segments = 16
-		fsm.rings = 10
-		fist.mesh = fsm
-		fist.material_override = glove_mat
-		fist.scale = Vector3(1.0, 0.92, 1.15)
-		fist.position = Vector3(0.0, 0.02, 0.16)
-		glove.add_child(fist)
-		var thumb := MeshInstance3D.new()
-		var tsm := SphereMesh.new()
-		tsm.radius = 0.17
-		tsm.height = 0.34
-		thumb.mesh = tsm
-		thumb.material_override = glove_mat
-		thumb.position = Vector3(0.28, -0.10, 0.12)
-		glove.add_child(thumb)
+		_cyl(glove, 0.22, 0.24, 0.16, Vector3(0.0, 0.0, -0.14), sleeve_mat, "", 14).rotation_degrees.x = 90.0
+		_box(glove, Vector3(0.76, 0.64, 0.22), Vector3(0.0, 0.0, 0.04), rust_mat)
+		_box(glove, Vector3(0.80, 0.10, 0.24), Vector3(0.0, 0.29, 0.04), hazard_mat)
+		_box(glove, Vector3(0.80, 0.10, 0.24), Vector3(0.0, -0.29, 0.04), hazard_mat)
+		# 正面三道厚重耐磨橡胶撞击条 + 四角钢栓
+		for rb_y in [-0.17, 0.0, 0.17]:
+			_box(glove, Vector3(0.68, 0.11, 0.10), Vector3(0.0, float(rb_y), 0.18), rubber_mat)
+		for bx in [-1.0, 1.0]:
+			for by in [-1.0, 1.0]:
+				_cyl(glove, 0.036, 0.036, 0.08, Vector3(float(bx) * 0.30, float(by) * 0.22, 0.14), chrome_mat, "", 8).rotation_degrees.x = 90.0
 
 		_boxing_springs.append({
 			"node": root,
 			"glove": glove,
-			"coils": coils,
+			"piston_outer": piston_outer,
+			"piston_inner": piston_inner,
 			"lamp_mat": lamp_mat,
 			"base_x": base_pos.x,
+			"base_y": base_pos.y,
 			"base_z": base_pos.z,
 			"dir": pdir,
 			"reach": reach,
 			"phase": phase,
 			"ext": 0.0,
 			"active_punch": false,
+			"was_punching": false,
 		})
 
 	_scene["boxing_springs"] = nodes
@@ -1610,12 +1921,11 @@ func start_round(roster: Array) -> void:
 	_countdown = 2.8
 	_lmb_shove_queued = false
 	_lmb_fire_queued = false
-	_obs_spawn_timer = 2.6
+	_obs_spawn_timer = randf_range(2.2, 3.2)
 	_obs_seq = 0
 	_cannon_seq = 0
 	_drop_seq = 0
-	_last_obs_type = ""
-	_clear_laser_warning()
+	_last_gear_lane = -1
 	_airdrop_timer = 6.0
 	_pedestal_available = true
 	_pedestal_cd = 0.0
@@ -1727,7 +2037,7 @@ func start_round(roster: Array) -> void:
 		}
 
 	_spawn_airdrop_crates()
-	_show_banner("小心悬崖与大摆锤侧面撞击！红光 Ctrl 蹲 · 蓝光 Space 跳，乘过山车可发射 1 发炮弹！", Color("#ffcf70"), 4.2)
+	_show_banner("小心悬崖、大摆锤与空投大齿轮！看清红色警示列横向换道，乘过山车可发射炮弹！", Color("#ffcf70"), 4.2)
 
 
 func player_disconnected(network_id: int) -> void:
@@ -1779,8 +2089,8 @@ func _read_local_input(_delta: float) -> Dictionary:
 	var local_in := Vector2(right_in, fwd_in).limit_length(1.0)
 	var move_world := Vector2(-local_in.x, local_in.y)
 
-	var want_jump := Input.is_key_pressed(KEY_SPACE)
-	var want_crouch := Input.is_key_pressed(KEY_CTRL)
+	var want_jump := false
+	var want_crouch := false
 	var want_shove := _lmb_shove_queued or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	_lmb_shove_queued = false
 	var want_gadget := Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
@@ -1803,9 +2113,8 @@ func _rpc_client_input(move_x: float, move_z: float, yaw: float, flags: int) -> 
 	var entry: Dictionary = _remote_inputs.get(sender, {})
 	entry["dir"] = Vector2(clampf(move_x, -1.0, 1.0), clampf(move_z, -1.0, 1.0)).limit_length(1.0)
 	entry["yaw"] = yaw
-	if (flags & 1) != 0:
-		entry["jump"] = true
-	entry["crouch"] = (flags & 2) != 0
+	entry["jump"] = false
+	entry["crouch"] = false
 	if (flags & 4) != 0:
 		entry["shove"] = true
 	if (flags & 8) != 0:
@@ -1831,18 +2140,24 @@ func _rpc_spawn_cannonball(ball_id: int, origin: Vector3, vel: Vector3, owner_pi
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_warn_obstacle(pick: String, warn_dur: float) -> void:
+func _rpc_detonate_cannonball(ball_id: int, bx: float, by: float, bz: float) -> void:
 	if _is_server_sim:
 		return
-	_start_laser_warning(pick, warn_dur)
+	_detonate_cannonball_by_id(ball_id, Vector3(bx, by, bz))
 
 
 @rpc("authority", "call_remote", "reliable")
-func _rpc_spawn_obstacle(obs_id: int, pick: String, base_speed: float) -> void:
+func _rpc_spawn_gear(obs_id: int, lane_x: float, base_speed: float, bloody: bool) -> void:
 	if _is_server_sim:
 		return
-	_clear_laser_warning()
-	_create_obstacle_visual(obs_id, pick, base_speed)
+	_create_gear_obstacle_visual(obs_id, lane_x, base_speed, bloody)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_destroy_gear(obs_id: int, hit_x: float, hit_z: float) -> void:
+	if _is_server_sim:
+		return
+	_destroy_gear_obstacle(obs_id, true, Vector3(hit_x, GEAR_RADIUS, hit_z))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2074,85 +2389,92 @@ func _server_fire_cannon(pid: int, origin: Vector3, aim_dir: Vector3) -> void:
 
 func _build_detailed_cannonball_parts(parent: Node3D, scale_mult: float = 1.0) -> Dictionary:
 	if not _mat_cache.has("cannonball_iron"):
-		_mat_cache["cannonball_iron"] = _pbr_mat(Color(0.048, 0.050, 0.056), 0.32, 0.92, 731, 0.24, 9.0)
-		_mat_cache["cannonball_band"] = _pbr_mat(Color(0.025, 0.028, 0.032), 0.26, 0.95, 732, 0.16, 12.0)
-		_mat_cache["cannonball_brass"] = _pbr_mat(Color(0.60, 0.46, 0.20), 0.28, 0.88, 0, 0.08, 1.0)
-		_mat_cache["cannonball_fuse"] = _pbr_mat(Color(0.32, 0.24, 0.15), 0.92, 0.04, 0, 0.1, 1.0)
-		_mat_cache["cannonball_ember"] = _pbr_mat(Color(1.0, 0.76, 0.26), 0.12, 0.0, 0, 0.1, 1.0, Color(1.0, 0.46, 0.08), 5.2)
+		_mat_cache["cannonball_iron"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.20, 0.21, 0.23), 0.42, 0.88, Vector3(0.85, 0.85, 0.85))
+		_mat_cache["cannonball_band"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.36, 0.24, 0.17), 0.56, 0.78, Vector3(0.75, 0.75, 0.75))
+		_mat_cache["cannonball_hazard"] = _pbr_mat(Color(0.82, 0.56, 0.12), 0.62, 0.22, 733, 0.14, 4.0)
+		_mat_cache["cannonball_brass"] = _pbr_mat(Color(0.66, 0.50, 0.22), 0.30, 0.88, 0, 0.08, 1.0)
+		_mat_cache["cannonball_fuse"] = _pbr_mat(Color(0.34, 0.26, 0.17), 0.92, 0.04, 0, 0.1, 1.0)
+		_mat_cache["cannonball_ember"] = _pbr_mat(Color(1.0, 0.92, 0.72), 0.10, 0.0, 0, 0.1, 1.0, Color(1.0, 0.55, 0.14), 4.5)
 
 	var holder := Node3D.new()
 	holder.scale = Vector3(scale_mult, scale_mult, scale_mult)
 	parent.add_child(holder)
 
-	# 主体：高精度锻造黑铁球体（带微凹凸金属质感）
+	# 主体：带官方暗金属纹理的铸铁破片弹体
 	var core := MeshInstance3D.new()
 	var sm := SphereMesh.new()
 	sm.radius = 0.34
 	sm.height = 0.68
-	sm.radial_segments = 32
-	sm.rings = 18
+	sm.radial_segments = 28
+	sm.rings = 16
 	core.mesh = sm
 	core.material_override = _mat_cache["cannonball_iron"]
 	holder.add_child(core)
 
-	# 铸铁赤道加固箍环
+	# 锈铁赤道箍环 + 剥落工业警示黄窄环
 	var band := MeshInstance3D.new()
 	var tm := TorusMesh.new()
 	tm.inner_radius = 0.318
-	tm.outer_radius = 0.356
-	tm.rings = 28
-	tm.ring_segments = 12
+	tm.outer_radius = 0.358
+	tm.rings = 24
+	tm.ring_segments = 10
 	band.mesh = tm
 	band.material_override = _mat_cache["cannonball_band"]
 	holder.add_child(band)
 
-	# 箍环四周 8 颗精细铆钉
+	var h_ring := _cyl(holder, 0.344, 0.344, 0.055, Vector3(0.0, 0.11, 0.0), _mat_cache["cannonball_hazard"], "", 24)
+	h_ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+
+	# 箍环四周 8 颗重钢铆钉
 	var rivet_mesh := SphereMesh.new()
-	rivet_mesh.radius = 0.028
-	rivet_mesh.height = 0.056
-	rivet_mesh.radial_segments = 10
-	rivet_mesh.rings = 6
+	rivet_mesh.radius = 0.026
+	rivet_mesh.height = 0.052
+	rivet_mesh.radial_segments = 8
+	rivet_mesh.rings = 5
 	for ri in range(8):
 		var ang: float = float(ri) * TAU / 8.0
 		var rv := MeshInstance3D.new()
 		rv.mesh = rivet_mesh
 		rv.material_override = _mat_cache["cannonball_band"]
-		rv.position = Vector3(cos(ang) * 0.348, 0.0, sin(ang) * 0.348)
+		rv.position = Vector3(cos(ang) * 0.350, 0.0, sin(ang) * 0.350)
 		holder.add_child(rv)
 
-	# 顶部引信底座（阶梯黑铁座 + 黄铜螺纹塞 + 金属提环）
-	_cyl(holder, 0.115, 0.140, 0.055, Vector3(0.0, 0.320, 0.0), _mat_cache["cannonball_band"], "", 18)
-	_cyl(holder, 0.078, 0.090, 0.068, Vector3(0.0, 0.362, 0.0), _mat_cache["cannonball_brass"], "", 18)
+	# 顶部引信底座（阶梯暗铁座 + 黄铜螺纹塞）
+	_cyl(holder, 0.115, 0.140, 0.055, Vector3(0.0, 0.320, 0.0), _mat_cache["cannonball_band"], "", 16)
+	_cyl(holder, 0.078, 0.090, 0.068, Vector3(0.0, 0.362, 0.0), _mat_cache["cannonball_brass"], "", 16)
 
 	# 弯曲麻绳引信（3 段折线）
-	var f1 := _cyl(holder, 0.018, 0.021, 0.105, Vector3(0.018, 0.430, 0.0), _mat_cache["cannonball_fuse"], "", 8)
+	var f1 := _cyl(holder, 0.017, 0.020, 0.105, Vector3(0.018, 0.430, 0.0), _mat_cache["cannonball_fuse"], "", 8)
 	f1.rotation_degrees = Vector3(0.0, 0.0, -18.0)
-	var f2 := _cyl(holder, 0.017, 0.019, 0.095, Vector3(0.068, 0.492, 0.018), _mat_cache["cannonball_fuse"], "", 8)
+	var f2 := _cyl(holder, 0.016, 0.018, 0.095, Vector3(0.068, 0.492, 0.018), _mat_cache["cannonball_fuse"], "", 8)
 	f2.rotation_degrees = Vector3(12.0, 0.0, -48.0)
-	var f3 := _cyl(holder, 0.015, 0.017, 0.080, Vector3(0.125, 0.512, 0.038), _mat_cache["cannonball_fuse"], "", 8)
+	var f3 := _cyl(holder, 0.014, 0.016, 0.080, Vector3(0.125, 0.512, 0.038), _mat_cache["cannonball_fuse"], "", 8)
 	f3.rotation_degrees = Vector3(18.0, 0.0, -78.0)
 
-	# 燃烧引信火星 + 柔和暖光映照黑铁表面
+	# 微小灼热引信尖端（不再使用大纯黄球，火星粒子从该挂载点实时喷射）
+	var fuse_tip := Node3D.new()
+	fuse_tip.name = "FuseTip"
+	fuse_tip.position = Vector3(0.162, 0.515, 0.048)
+	holder.add_child(fuse_tip)
+
 	var ember := MeshInstance3D.new()
 	var em_m := SphereMesh.new()
-	em_m.radius = 0.042
-	em_m.height = 0.084
-	em_m.radial_segments = 12
-	em_m.rings = 8
+	em_m.radius = 0.018
+	em_m.height = 0.036
+	em_m.radial_segments = 8
+	em_m.rings = 5
 	ember.mesh = em_m
 	ember.material_override = _mat_cache["cannonball_ember"]
-	ember.position = Vector3(0.165, 0.516, 0.050)
-	holder.add_child(ember)
+	fuse_tip.add_child(ember)
 
 	var ember_light := OmniLight3D.new()
-	ember_light.position = Vector3(0.175, 0.525, 0.052)
-	ember_light.light_color = Color(1.0, 0.58, 0.18)
-	ember_light.light_energy = 1.8
-	ember_light.omni_range = 3.0
+	ember_light.light_color = Color(1.0, 0.56, 0.18)
+	ember_light.light_energy = 1.25
+	ember_light.omni_range = 2.4
 	ember_light.shadow_enabled = false
-	holder.add_child(ember_light)
+	fuse_tip.add_child(ember_light)
 
-	return {"holder": holder, "ember": ember}
+	return {"holder": holder, "ember": ember, "fuse_tip": fuse_tip}
 
 
 func _create_cannonball_visual(ball_id: int, origin: Vector3, vel: Vector3, owner_pid: int) -> void:
@@ -2167,16 +2489,63 @@ func _create_cannonball_visual(ball_id: int, origin: Vector3, vel: Vector3, owne
 	ball_root.add_child(spin_node)
 	var parts: Dictionary = _build_detailed_cannonball_parts(spin_node, 1.0)
 
+	# 飞行中的动态贴地圆影，让跑道上的玩家能直观预判炸弹落点
+	var shadow := _make_soft_shadow_quad(1.15)
+	shadow.position = Vector3(origin.x, 0.022, origin.z)
+	shadow.visible = _pos_has_ground(origin.x, origin.z)
+	_fx_root.add_child(shadow)
+
+	# 出膛瞬间反馈：瞬态暖橙炮口火光 + 扩散硝烟 + 短火星
+	var shot_dir: Vector3 = vel.normalized() if vel.length_squared() > 0.01 else Vector3(0.0, 0.2, -1.0)
+	_spawn_flash_light(origin, Color(1.0, 0.62, 0.22), 4.2, 5.5, 0.09)
+	_spawn_gear_sparks(origin, shot_dir, 12, 5.5, 13.5, 1.25)
+	for _si in range(3):
+		_spawn_soft_puff(origin + shot_dir * 0.25, shot_dir * randf_range(1.2, 2.8) + Vector3(randf_range(-0.8, 0.8), randf_range(0.4, 1.4), randf_range(-0.8, 0.8)), 0.34, 1.05, Color(0.24, 0.22, 0.21, 0.58), randf_range(0.32, 0.52))
+
 	_cannonballs.append({
 		"id": ball_id,
 		"node": ball_root,
 		"spin": spin_node,
 		"ember": parts["ember"],
+		"fuse_tip": parts["fuse_tip"],
+		"shadow": shadow,
+		"spark_acc": 0.0,
+		"smoke_acc": 0.0,
 		"pos": origin,
 		"vel": vel,
 		"owner": owner_pid,
-		"life": 14.0,
+		"life": 6.5,
 	})
+
+
+func _detonate_cannonball_by_id(ball_id: int, blast_pos: Vector3) -> void:
+	for i in range(_cannonballs.size() - 1, -1, -1):
+		var b: Dictionary = _cannonballs[i]
+		if int(b["id"]) == ball_id:
+			var node := b.get("node", null) as Node3D
+			var sh := b.get("shadow", null) as Node3D
+			if is_instance_valid(node):
+				node.queue_free()
+			if is_instance_valid(sh):
+				sh.queue_free()
+			_cannonballs.remove_at(i)
+			break
+	_spawn_bomb_explosion_fx(blast_pos)
+
+
+func _spawn_bomb_explosion_fx(pos: Vector3) -> void:
+	if _fx_root == null:
+		return
+	_spawn_flash_light(pos + Vector3(0.0, 0.45, 0.0), Color(1.0, 0.58, 0.18), 6.2, 8.5, 0.16)
+	_spawn_blast_wave(pos + Vector3(0.0, 0.25, 0.0), 0.35, 2.35, 0.24)
+	_spawn_gear_sparks(pos + Vector3(0.0, 0.22, 0.0), Vector3(0.0, 0.72, 0.0), 32, 6.0, 16.0, 1.5)
+	for _i in range(5):
+		var sv := Vector3(randf_range(-2.6, 2.6), randf_range(1.4, 3.8), randf_range(-2.6, 2.6))
+		var dark_t: float = randf_range(0.10, 0.22)
+		_spawn_soft_puff(pos + Vector3(randf_range(-0.25, 0.25), 0.2, randf_range(-0.25, 0.25)), sv, 0.45, 1.65, Color(dark_t, dark_t * 0.94, dark_t * 0.90, 0.72), randf_range(0.55, 0.92))
+	if _pos_has_ground(pos.x, pos.z):
+		_spawn_scorch_mark(pos.x, pos.z)
+	_play_gear_sfx()
 
 
 func _pos_has_ground(px: float, pz: float) -> bool:
@@ -2205,16 +2574,20 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 		vel.y += CANNON_GRAVITY * delta
 		var pos: Vector3 = prev_pos + vel * delta
 
-		# 撞到两侧固定混凝土外墙时反弹，不穿透墙体
+		# 撞到两侧固定混凝土外墙时反弹，并带出摩擦火花
 		if absf(pos.x) > wall_x_limit and pos.y > -2.0:
 			pos.x = clampf(pos.x, -wall_x_limit, wall_x_limit)
 			vel.x = -vel.x * 0.45
+			_spawn_gear_sparks(pos, Vector3(-signf(pos.x), 0.4, 0.0), 8, 4.0, 9.0, 1.1)
 
-		# 真实落地弹跳、地面滚动摩擦与自然停下；滚出悬崖边后自由落体直至坠入深渊消失
+		# 真实落地弹跳、地面滚动摩擦与灰尘火星反馈
 		var over_ground: bool = _pos_has_ground(pos.x, pos.z)
 		if over_ground and prev_pos.y >= ball_r - 0.18 and pos.y <= ball_r:
 			pos.y = ball_r
 			if vel.y < -1.8:
+				_spawn_gear_sparks(Vector3(pos.x, 0.05, pos.z), Vector3(0.0, 0.65, 0.0), 8, 3.8, 8.5, 1.15)
+				for _di in range(2):
+					_spawn_soft_puff(Vector3(pos.x, 0.08, pos.z), Vector3(randf_range(-1.4, 1.4), randf_range(0.5, 1.3), randf_range(-1.4, 1.4)), 0.26, 0.82, Color(0.42, 0.39, 0.35, 0.44), 0.36)
 				vel.y = -vel.y * 0.42
 				vel.x *= 0.78
 				vel.z *= 0.78
@@ -2239,16 +2612,45 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 		if is_instance_valid(spin_node):
 			var h_spd: float = Vector2(vel.x, vel.z).length()
 			if h_spd > 0.15:
-				spin_node.rotate_x(delta * h_spd * 1.2)
-				spin_node.rotate_z(delta * h_spd * 0.6)
+				spin_node.rotate_x(delta * h_spd * 1.25)
+				spin_node.rotate_z(delta * h_spd * 0.65)
 		var ember := b.get("ember", null) as Node3D
 		if is_instance_valid(ember):
-			var pulse: float = 0.85 + 0.30 * absf(sin(float(b["life"]) * 34.0))
+			var pulse: float = 0.85 + 0.30 * absf(sin(float(b["life"]) * 38.0))
 			ember.scale = Vector3(pulse, pulse, pulse)
 
-		var remove_me := float(b["life"]) <= 0.0 or pos.y < -12.0
+		# 更新贴地动态圆影（随离地高度缩放并衰减）
+		var sh := b.get("shadow", null) as MeshInstance3D
+		if is_instance_valid(sh):
+			if over_ground and pos.y >= -0.1:
+				sh.visible = true
+				sh.position = Vector3(pos.x, 0.024, pos.z)
+				var h_fac: float = clampf((pos.y - ball_r) / 6.5, 0.0, 1.0)
+				var sc_sh: float = lerpf(0.75, 1.55, h_fac)
+				sh.scale = Vector3(sc_sh, 1.0, sc_sh)
+				var smat := sh.material_override as ShaderMaterial
+				if smat != null:
+					smat.set_shader_parameter("u_alpha", lerpf(0.58, 0.16, h_fac))
+			else:
+				sh.visible = false
+
+		# 引信滋滋火星流 + 淡灰细烟尾迹
+		var fuse_tip := b.get("fuse_tip", null) as Node3D
+		var tip_pos: Vector3 = fuse_tip.global_position if is_instance_valid(fuse_tip) else (pos + Vector3(0.0, 0.35, 0.0))
+		b["spark_acc"] = float(b.get("spark_acc", 0.0)) + delta * 18.0
+		if float(b["spark_acc"]) >= 1.0:
+			b["spark_acc"] = 0.0
+			_spawn_gear_sparks(tip_pos, Vector3(randf_range(-0.4, 0.4), 0.9, randf_range(-0.4, 0.4)), 2, 2.2, 5.2, 1.05)
+		b["smoke_acc"] = float(b.get("smoke_acc", 0.0)) + delta * 9.0
+		if float(b["smoke_acc"]) >= 1.0:
+			b["smoke_acc"] = 0.0
+			_spawn_soft_puff(tip_pos, Vector3(randf_range(-0.35, 0.35), randf_range(0.7, 1.3), randf_range(-0.35, 0.35)), 0.16, 0.56, Color(0.28, 0.27, 0.26, 0.38), 0.34)
+
+		var fell_out: bool = pos.y < -12.0
+		var timed_out: bool = float(b["life"]) <= 0.0
+		var hit_explode: bool = false
 		var ball_speed: float = vel.length()
-		if check_hits and not remove_me and ball_speed > 2.2:
+		if check_hits and not fell_out and not timed_out and ball_speed > 1.2:
 			var owner_pid: int = int(b["owner"])
 			for pid in _meta:
 				if pid == owner_pid:
@@ -2263,23 +2665,33 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 						push_xz = Vector2(0.0, -1.0)
 					else:
 						push_xz = push_xz.normalized()
-					var kb_scale: float = clampf(ball_speed / CANNON_SPEED, 0.45, 1.0)
+					var kb_scale: float = clampf(ball_speed / CANNON_SPEED, 0.65, 1.15)
 					om["vx"] = float(om["vx"]) + push_xz.x * CANNON_KNOCKBACK * kb_scale
 					om["vz"] = float(om["vz"]) + push_xz.y * CANNON_KNOCKBACK * kb_scale
 					om["shoved_anim_t"] = 0.48
 					if bool(om.get("has_item", false)):
 						_drop_player_item(om)
 					if bool(om["is_local"]):
-						_shake_trauma = maxf(_shake_trauma, 0.42)
-						_show_banner("被过山车炮弹击中，向后击退！", Color("#ff8844"), 2.0)
-					vel.x *= -0.25
-					vel.z *= -0.25
-					vel.y = maxf(vel.y, 2.2)
-					b["vel"] = vel
+						_shake_trauma = maxf(_shake_trauma, 0.48)
+						_show_banner("被过山车炸弹击中，震飞击退！", Color("#ff8844"), 2.0)
+					hit_explode = true
 					break
-		if remove_me:
+
+		if hit_explode or (timed_out and not fell_out):
+			var bid: int = int(b["id"])
 			if is_instance_valid(node):
 				node.queue_free()
+			if is_instance_valid(sh):
+				sh.queue_free()
+			_cannonballs.remove_at(i)
+			_spawn_bomb_explosion_fx(pos)
+			if check_hits and _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+				_rpc_detonate_cannonball.rpc(bid, pos.x, pos.y, pos.z)
+		elif fell_out:
+			if is_instance_valid(node):
+				node.queue_free()
+			if is_instance_valid(sh):
+				sh.queue_free()
 			_cannonballs.remove_at(i)
 
 
@@ -2352,8 +2764,8 @@ func _physics_process(delta: float) -> void:
 		_step_dropped_items(delta, false)
 		if not _pedestal_available:
 			_pedestal_cd = maxf(0.0, _pedestal_cd - delta)
-		_update_laser_warning_visuals(delta)
 		_advance_obstacles(delta)
+		_step_gear_sparks(delta)
 		_step_cannonballs(delta, false)
 		var lerp_t: float = clampf(delta * 18.0, 0.0, 1.0)
 		for pid in _meta:
@@ -2381,6 +2793,7 @@ func _physics_process(delta: float) -> void:
 	_step_boxing_springs(delta, true)
 	_step_dropped_items(delta, true)
 	_step_obstacles(delta)
+	_step_gear_sparks(delta)
 	_step_side_coasters(delta)
 	_step_cannonballs(delta, true)
 	_step_pedestal_refresh(delta)
@@ -2537,7 +2950,25 @@ func _update_hud(delta: float) -> void:
 	var secs := rem_secs % 60
 	if _timer_label != null:
 		_timer_label.text = "%02d:%02d" % [mins, secs]
-		_timer_label.add_theme_color_override("font_color", Color("#ff5544") if _time_left <= 15.0 else Color.WHITE)
+		if _time_left <= 20.0:
+			var urgent_p: float = 0.5 + 0.5 * sin(_elapsed * 7.5)
+			_timer_label.add_theme_color_override("font_color", Color("#ff9884").lerp(Color("#ff3b30"), urgent_p))
+			if _timer_style != null:
+				_timer_style.border_color = Color(0.68, 0.22, 0.18, 0.90).lerp(Color(1.0, 0.32, 0.24, 0.98), urgent_p)
+		else:
+			_timer_label.add_theme_color_override("font_color", Color("#f2f5f8"))
+			if _timer_style != null:
+				_timer_style.border_color = Color(0.34, 0.38, 0.44, 0.88)
+
+	if _alert_panel != null and _alert_panel.visible:
+		_banner_timer -= delta
+		if _banner_timer <= 0.0:
+			_alert_panel.visible = false
+			_alert_panel.modulate.a = 0.0
+		elif _banner_timer < 0.45:
+			_alert_panel.modulate.a = clampf(_banner_timer / 0.45, 0.0, 1.0)
+		else:
+			_alert_panel.modulate.a = 1.0
 
 	var local_m: Dictionary = {}
 	for pid in _meta:
@@ -2550,14 +2981,39 @@ func _update_hud(delta: float) -> void:
 
 	if _crosshair_root != null:
 		_crosshair_root.visible = (local_riding >= 0)
-		if _ammo_label != null and local_riding >= 0:
+		if local_riding >= 0:
 			var l_ccd: float = float(local_m.get("cannon_cd", 0.0))
-			if l_ccd <= 0.0:
-				_ammo_label.text = "火炮就绪 [左键发射]"
-				_ammo_label.add_theme_color_override("font_color", Color("#ffe066"))
-			else:
-				_ammo_label.text = "装填中 %.1fs" % l_ccd
-				_ammo_label.add_theme_color_override("font_color", Color("#ff9d5c"))
+			var cd_frac: float = clampf(l_ccd / CANNON_COOLDOWN, 0.0, 1.0)
+			var ready_frac: float = 1.0 - cd_frac
+			var gap: float = 6.0 + cd_frac * 11.0
+			var tick_col: Color = Color(1.0, 0.88, 0.36, 0.94) if l_ccd <= 0.0 else Color(1.0, 0.58, 0.30, 0.82)
+			if _ch_ticks.size() == 4:
+				var tk_t := _ch_ticks[0] as ColorRect
+				tk_t.offset_top = -(gap + 10.0)
+				tk_t.offset_bottom = -gap
+				tk_t.color = tick_col
+				var tk_b := _ch_ticks[1] as ColorRect
+				tk_b.offset_top = gap
+				tk_b.offset_bottom = gap + 10.0
+				tk_b.color = tick_col
+				var tk_l := _ch_ticks[2] as ColorRect
+				tk_l.offset_left = -(gap + 10.0)
+				tk_l.offset_right = -gap
+				tk_l.color = tick_col
+				var tk_r := _ch_ticks[3] as ColorRect
+				tk_r.offset_left = gap
+				tk_r.offset_right = gap + 10.0
+				tk_r.color = tick_col
+			if _ch_reload_fill != null:
+				_ch_reload_fill.offset_right = -35.0 + 70.0 * ready_frac
+				_ch_reload_fill.color = Color(0.98, 0.84, 0.30, 0.95) if l_ccd <= 0.0 else Color(0.96, 0.52, 0.24, 0.92)
+			if _ammo_label != null:
+				if l_ccd <= 0.0:
+					_ammo_label.text = "火炮就绪 [左键发射]"
+					_ammo_label.add_theme_color_override("font_color", Color("#ffe48a"))
+				else:
+					_ammo_label.text = "装填中 %.1fs" % l_ccd
+					_ammo_label.add_theme_color_override("font_color", Color("#ff9d5c"))
 
 	for i in range(_side_coasters.size()):
 		var c: Dictionary = _side_coasters[i]
@@ -2615,15 +3071,22 @@ func _update_hud(delta: float) -> void:
 			_pedestal_lbl.text = "%.1fs" % maxf(0.0, _pedestal_cd)
 			_pedestal_lbl.modulate = Color("#fff08a") if (ped_imminent and ped_flash > 0.45) else Color("#ff8833")
 
-	if _danger_vignette != null:
-		var target_col := Color(1.0, 0.10, 0.06, 0.0)
+	if _danger_vignette_mat != null:
+		var target_str: float = 0.0
+		var target_tint := Color(0.95, 0.10, 0.06, 1.0)
 		if bool(local_m.get("dying", false)):
-			target_col = Color(0.75, 0.04, 0.04, 0.36)
-		elif _shake_trauma > 0.12:
-			target_col = Color(1.0, 0.12, 0.06, minf(0.32, _shake_trauma * 0.55))
+			target_str = 0.78
+			target_tint = Color(0.75, 0.04, 0.04, 1.0)
+		elif _shake_trauma > 0.08:
+			target_str = minf(0.68, _shake_trauma * 0.92)
+			target_tint = Color(0.98, 0.14, 0.06, 1.0)
 		elif float(local_m.get("invuln", 0.0)) > 0.0:
-			target_col = Color(0.95, 0.72, 0.25, 0.08)
-		_danger_vignette.color = _danger_vignette.color.lerp(target_col, clampf(delta * 10.0, 0.0, 1.0))
+			target_str = 0.22
+			target_tint = Color(0.95, 0.72, 0.25, 1.0)
+		_danger_strength = lerpf(_danger_strength, target_str, clampf(delta * 10.0, 0.0, 1.0))
+		_danger_tint = _danger_tint.lerp(target_tint, clampf(delta * 10.0, 0.0, 1.0))
+		_danger_vignette_mat.set_shader_parameter("u_strength", _danger_strength)
+		_danger_vignette_mat.set_shader_parameter("u_tint", _danger_tint)
 
 
 func _spawn_airdrop_crates() -> void:
@@ -2632,24 +3095,25 @@ func _spawn_airdrop_crates() -> void:
 func _spawn_blood_stain(bx: float, bz: float) -> void:
 	if _fx_root == null:
 		return
-	if not _mat_cache.has("blood_mat"):
-		_mat_cache["blood_mat"] = _pbr_mat(Color(0.15, 0.042, 0.045), 0.74, 0.04, 0, 0.1, 1.0, Color.BLACK, 0.0, 0.72)
-	var bmat: Material = _mat_cache["blood_mat"]
-
 	while _blood_stains.size() >= 24:
 		var old: Dictionary = _blood_stains[0]
 		if is_instance_valid(old["node"]):
 			(old["node"] as Node).queue_free()
 		_blood_stains.remove_at(0)
 
-	var stain := Node3D.new()
-	stain.position = Vector3(bx, 0.022, bz)
-	_fx_root.add_child(stain)
-	_cyl(stain, 0.68, 0.72, 0.014, Vector3.ZERO, bmat, "", 16)
-	_cyl(stain, 0.36, 0.40, 0.014, Vector3(0.42, 0.0, 0.24), bmat, "", 12)
-	_cyl(stain, 0.28, 0.32, 0.014, Vector3(-0.38, 0.0, -0.28), bmat, "", 12)
-	_cyl(stain, 0.18, 0.20, 0.014, Vector3(0.22, 0.0, -0.46), bmat, "", 10)
-	_blood_stains.append({"node": stain, "life": 22.0})
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	var sz: float = randf_range(1.65, 2.25)
+	pm.size = Vector2(sz, sz)
+	mi.mesh = pm
+	var smat: ShaderMaterial = _create_blood_splat_shader()
+	smat.set_shader_parameter("u_seed", randf() * 97.0)
+	mi.material_override = smat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(bx, 0.020, bz)
+	mi.rotation.y = randf() * TAU
+	_fx_root.add_child(mi)
+	_blood_stains.append({"node": mi, "life": 22.0})
 
 
 # ---------------------------------------------------------------------------
@@ -2681,8 +3145,14 @@ func _create_dropped_item_visual(drop_id: int, dx: float, dz: float) -> void:
 	cone.position = Vector3(0.0, 0.65, 0.0)
 	root.add_child(cone)
 
-	var rmat := _pbr_mat(Color(1.0, 0.60, 0.14), 0.2, 0.2, 0, 0.1, 1.0, Color(1.0, 0.52, 0.10), 2.2, 0.72)
-	var ring := _cyl(root, 0.92, 0.92, 0.03, Vector3(0.0, 0.025, 0.0), rmat, "", 20)
+	var ring := MeshInstance3D.new()
+	var rpm := PlaneMesh.new()
+	rpm.size = Vector2(2.15, 2.15)
+	ring.mesh = rpm
+	ring.material_override = _create_pickup_ring_shader()
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring.position = Vector3(0.0, 0.026, 0.0)
+	root.add_child(ring)
 
 	_dropped_items.append({
 		"id": drop_id,
@@ -2767,15 +3237,12 @@ func _step_boost_pads(_delta: float, apply_boost: bool) -> void:
 		return
 	for pad in _boost_pads:
 		pad["active"] = true
-		var gmat := pad.get("glow_mat", null) as StandardMaterial3D
-		if gmat != null:
-			gmat.emission_energy_multiplier = 1.35 + 0.25 * sin(_elapsed * 6.0)
-		var amats: Array = pad.get("arrow_mats", []) as Array
-		for k in range(amats.size()):
-			var amat := amats[k] as StandardMaterial3D
-			if amat != null:
-				var wave: float = 0.5 + 0.5 * sin(_elapsed * 10.0 - float(k) * 1.45)
-				amat.emission_energy_multiplier = 1.1 + 2.4 * wave
+		var cur_flash: float = maxf(0.0, float(pad.get("flash", 0.0)) - _delta * 2.8)
+		pad["flash"] = cur_flash
+		var smat := pad.get("shader_mat", null) as ShaderMaterial
+		if smat != null:
+			smat.set_shader_parameter("u_time", _elapsed)
+			smat.set_shader_parameter("u_flash", cur_flash)
 
 		if apply_boost:
 			var px_pad: float = float(pad["x"])
@@ -2787,7 +3254,11 @@ func _step_boost_pads(_delta: float, apply_boost: bool) -> void:
 				if not bool(m["alive"]) or bool(m.get("dying", false)) or int(m.get("riding_coaster", -1)) >= 0 or not bool(m.get("grounded", true)):
 					continue
 				if absf(float(m["x"]) - px_pad) <= hw and absf(float(m["z"]) - pz_pad) <= hl:
+					var prev_bt: float = float(m.get("boost_timer", 0.0))
 					m["boost_timer"] = BOOST_DURATION
+					if prev_bt < BOOST_DURATION - 0.30:
+						pad["flash"] = 1.0
+						_spawn_gear_sparks(Vector3(float(m["x"]), 0.14, float(m["z"])), Vector3(0.0, 0.35, -1.0).normalized(), 6, 2.5, 6.2, 0.95)
 
 	# 尽头 3 条横向传送带：流光箭头沿推移方向滚动，且站在带上的玩家持续被往左/右悬崖边推去
 	for blk in _bridge_blocks:
@@ -2837,19 +3308,38 @@ func _step_boxing_springs(_delta: float, check_hits: bool) -> void:
 			var r: float = (t_cyc - 3.12) / (SPRING_PUNCH_CYCLE - 3.12)
 			ext = 1.0 - clampf(r, 0.0, 1.0)
 
+		var prev_punching := bool(sp.get("was_punching", false))
+		sp["was_punching"] = punching_out
 		sp["ext"] = ext
 		sp["active_punch"] = punching_out or (ext >= 0.85 and t_cyc < 3.05)
+
+		# 液压冲出瞬间在缸口两侧喷出高压白汽
+		if punching_out and not prev_punching:
+			var pdir_s: Vector2 = sp["dir"]
+			var side_v := Vector3(-pdir_s.y, 0.0, pdir_s.x)
+			var vent_o := Vector3(float(sp["base_x"]) + pdir_s.x * 0.16, float(sp.get("base_y", 0.92)), float(sp["base_z"]) + pdir_s.y * 0.16)
+			for sv in [-1.0, 1.0]:
+				for _pk in range(2):
+					var pvel: Vector3 = side_v * float(sv) * randf_range(1.6, 3.0) + Vector3(pdir_s.x * 0.9, randf_range(0.3, 1.1), pdir_s.y * 0.9)
+					_spawn_soft_puff(vent_o + side_v * float(sv) * 0.34, pvel, 0.18, 0.62, Color(0.84, 0.87, 0.90, 0.42), randf_range(0.32, 0.52))
 
 		var dist_out: float = 0.42 + ext * reach
 		var glove := sp.get("glove", null) as Node3D
 		if is_instance_valid(glove):
 			glove.position.z = dist_out
-		var coils: Array = sp.get("coils", []) as Array
-		for ci in range(coils.size()):
-			var cn := coils[ci] as Node3D
-			if is_instance_valid(cn):
-				var frac: float = float(ci + 1) / float(coils.size() + 1)
-				cn.position.z = lerpf(0.10, dist_out - 0.16, frac)
+
+		# 两级伸缩液压杆无缝贴合：外筒伸展前半段，内镀铬杆覆盖全程直至撞锤头
+		var p_outer := sp.get("piston_outer", null) as Node3D
+		if is_instance_valid(p_outer):
+			var outer_len: float = maxf(0.18, (dist_out - 0.12) * 0.56)
+			p_outer.scale.y = outer_len
+			p_outer.position.z = 0.08 + outer_len * 0.5
+		var p_inner := sp.get("piston_inner", null) as Node3D
+		if is_instance_valid(p_inner):
+			var inner_len: float = maxf(0.22, dist_out - 0.12)
+			p_inner.scale.y = inner_len
+			p_inner.position.z = 0.08 + inner_len * 0.5
+
 		var lmat := sp.get("lamp_mat", null) as StandardMaterial3D
 		if lmat != null:
 			if telegraphing:
@@ -2897,200 +3387,516 @@ func _step_pendulums(_delta: float) -> void:
 		var ang: float = sin(_elapsed * spd + ph) * max_a
 		var ang_vel: float = cos(_elapsed * spd + ph) * max_a * spd
 		var arm: float = float(p["arm_len"])
+		var hx: float = sin(ang) * arm
+		var hy: float = PENDULUM_PIVOT_Y - cos(ang) * arm
 		p["angle"] = ang
 		p["ang_vel"] = ang_vel
-		p["hx"] = sin(ang) * arm
-		p["hy"] = PENDULUM_PIVOT_Y - cos(ang) * arm
+		p["hx"] = hx
+		p["hy"] = hy
 		var node := p["node"] as Node3D
 		if is_instance_valid(node):
 			node.rotation.z = ang
+
+		var h_factor: float = clampf(1.0 - (hy - 1.15) / 2.6, 0.18, 1.0)
+		var fmat := p.get("floor_mat", null) as ShaderMaterial
+		if fmat != null:
+			var rw_h: float = float(p.get("rw_half", 3.3))
+			var hx_uv: float = clampf((hx / (rw_h * 1.96)) + 0.5, 0.0, 1.0)
+			fmat.set_shader_parameter("u_hx_uv", hx_uv)
+			fmat.set_shader_parameter("u_height_factor", h_factor)
+
+		var smi := p.get("shadow_mi", null) as MeshInstance3D
+		if is_instance_valid(smi):
+			smi.position.x = hx
+			var s_sc: float = lerpf(1.28, 0.88, h_factor)
+			smi.scale = Vector3(s_sc, 1.0, s_sc * 0.72)
+			var sh_mat := smi.material_override as ShaderMaterial
+			if sh_mat != null:
+				sh_mat.set_shader_parameter("u_alpha", lerpf(0.18, 0.56, h_factor))
+
+
+func _gear_lane_xs() -> Array[float]:
+	if _mode == MODE_EXPANDED:
+		return [-3.45, -1.15, 1.15, 3.45]
+	return [-2.2, 0.0, 2.2]
+
+
+func _pick_next_gear_lane() -> int:
+	var lanes: Array[float] = _gear_lane_xs()
+	var idx: int = randi() % lanes.size()
+	if idx == _last_gear_lane and lanes.size() > 1 and randf() < 0.78:
+		idx = (idx + 1 + (randi() % (lanes.size() - 1))) % lanes.size()
+	_last_gear_lane = idx
+	return idx
+
+
+func _play_gear_sfx() -> void:
+	if _sfx_gear == null:
+		var stream = _mp_opt(MP_SFX_GEAR)
+		if stream is AudioStream:
+			_sfx_gear = AudioStreamPlayer.new()
+			_sfx_gear.stream = stream as AudioStream
+			_sfx_gear.volume_db = -5.0
+			add_child(_sfx_gear)
+	if _sfx_gear != null:
+		_sfx_gear.pitch_scale = randf_range(0.78, 0.96)
+		_sfx_gear.play()
+
+
+func _build_gear_spark_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw: float = 0.5
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(-hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(Vector3(hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(hw, -0.5, 0.0))
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(-hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(hw, -0.5, 0.0))
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(Vector3(-hw, -0.5, 0.0))
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, -hw))
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, hw))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, hw))
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, -hw))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, hw))
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, -hw))
+	return st.commit()
+
+
+func _create_gear_spark_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+varying vec4 v_custom;
+
+void vertex() {
+	v_custom = INSTANCE_CUSTOM;
+}
+
+void fragment() {
+	float rx = abs(UV.x - 0.5) * 2.0;
+	float core = exp(-rx * rx * 18.0);
+	float halo = exp(-rx * rx * 2.8) * 0.40;
+	float head = smoothstep(0.0, 0.12, UV.y);
+	float tail = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.65);
+	float shape = (core + halo) * head * tail;
+
+	float age = clamp(v_custom.r, 0.0, 1.0);
+	float seed = v_custom.g;
+	float boost = v_custom.b;
+
+	vec3 c_white = vec3(1.0, 0.97, 0.92);
+	vec3 c_amber = vec3(1.0, 0.48, 0.10);
+	vec3 c_red   = vec3(0.85, 0.14, 0.02);
+	vec3 col = mix(c_white, c_amber, smoothstep(0.05, 0.35, age));
+	col = mix(col, c_red, smoothstep(0.38, 0.84, age));
+
+	float flicker = 0.78 + 0.22 * sin(TIME * 52.0 + seed * 43.0 + age * 12.0);
+	float life_a = 1.0 - smoothstep(0.58, 1.0, age);
+	ALBEDO = col * mix(4.4, 1.2, age) * boost * flicker;
+	ALPHA = clamp(shape * life_a * 1.1, 0.0, 1.0);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _ensure_gear_spark_system() -> bool:
+	if _fx_root == null:
+		return false
+	if not is_instance_valid(_gear_spark_mmi):
+		if not _gear_mesh_cache.has("spark_streak"):
+			_gear_mesh_cache["spark_streak"] = _build_gear_spark_mesh()
+		if not _mat_cache.has("gear_spark_shader"):
+			_mat_cache["gear_spark_shader"] = _create_gear_spark_shader()
+		_gear_spark_mm = MultiMesh.new()
+		_gear_spark_mm.transform_format = MultiMesh.TRANSFORM_3D
+		_gear_spark_mm.use_custom_data = true
+		_gear_spark_mm.mesh = _gear_mesh_cache["spark_streak"] as ArrayMesh
+		_gear_spark_mm.instance_count = MAX_GEAR_SPARKS
+		_gear_spark_mm.visible_instance_count = 0
+		_gear_spark_mmi = MultiMeshInstance3D.new()
+		_gear_spark_mmi.name = "GearSparkMultiMesh"
+		_gear_spark_mmi.multimesh = _gear_spark_mm
+		_gear_spark_mmi.material_override = _mat_cache["gear_spark_shader"] as Material
+		_gear_spark_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_gear_spark_mmi.custom_aabb = AABB(Vector3(-25.0, -5.0, -5.0), Vector3(50.0, 25.0, 65.0))
+		_fx_root.add_child(_gear_spark_mmi)
+	return true
+
+
+func _spawn_gear_sparks(pos: Vector3, dir: Vector3, count: int, speed_min: float, speed_max: float, boost: float = 1.1) -> void:
+	if not _ensure_gear_spark_system():
+		return
+	var n_dir: Vector3 = dir.normalized() if dir.length_squared() > 0.001 else Vector3(0.0, 0.5, 0.85).normalized()
+	for _i in range(count):
+		if _gear_sparks.size() >= MAX_GEAR_SPARKS:
+			break
+		var jitter := Vector3(randf_range(-0.65, 0.65), randf_range(-0.15, 0.72), randf_range(-0.65, 0.65))
+		var v: Vector3 = (n_dir + jitter).normalized() * randf_range(speed_min, speed_max)
+		_gear_sparks.append({
+			"pos": pos + Vector3(randf_range(-0.14, 0.14), randf_range(0.0, 0.12), randf_range(-0.14, 0.14)),
+			"vel": v,
+			"life": 0.0,
+			"max_life": randf_range(0.18, 0.42),
+			"width": randf_range(0.045, 0.082),
+			"seed": randf(),
+			"boost": boost,
+		})
+
+
+func _step_gear_sparks(delta: float) -> void:
+	var drag_k: float = exp(-delta * 2.4)
+	for i in range(_gear_sparks.size() - 1, -1, -1):
+		var sp: Dictionary = _gear_sparks[i]
+		var l_new: float = float(sp["life"]) + delta
+		if l_new >= float(sp["max_life"]):
+			var last_i: int = _gear_sparks.size() - 1
+			if i != last_i:
+				_gear_sparks[i] = _gear_sparks[last_i]
+			_gear_sparks.pop_back()
+			continue
+		sp["life"] = l_new
+		var vel: Vector3 = sp["vel"] as Vector3
+		vel.y -= 16.5 * delta
+		vel *= drag_k
+		var pos: Vector3 = (sp["pos"] as Vector3) + vel * delta
+		if pos.y <= 0.03 and vel.y < 0.0:
+			pos.y = 0.03
+			vel.y = -vel.y * randf_range(0.28, 0.48)
+			vel.x = vel.x * 0.78 + randf_range(-1.1, 1.1)
+			vel.z = vel.z * 0.78 + randf_range(-1.1, 1.1)
+		sp["pos"] = pos
+		sp["vel"] = vel
+
+	if is_instance_valid(_gear_spark_mm):
+		var cnt: int = mini(_gear_sparks.size(), MAX_GEAR_SPARKS)
+		_gear_spark_mm.visible_instance_count = cnt
+		for idx in range(cnt):
+			var sp: Dictionary = _gear_sparks[idx]
+			var vel: Vector3 = sp["vel"] as Vector3
+			var spd: float = vel.length()
+			var dir: Vector3 = (vel / spd) if spd > 0.001 else Vector3.UP
+			var ref_v: Vector3 = Vector3.UP if absf(dir.y) < 0.92 else Vector3.RIGHT
+			var right_v: Vector3 = dir.cross(ref_v).normalized()
+			var fwd_v: Vector3 = right_v.cross(dir).normalized()
+			var len_s: float = clampf(spd * 0.032, 0.06, 0.72)
+			var wid_s: float = float(sp["width"])
+			var b := Basis(right_v * wid_s, dir * len_s, fwd_v * wid_s)
+			_gear_spark_mm.set_instance_transform(idx, Transform3D(b, (sp["pos"] as Vector3) - dir * (len_s * 0.35)))
+			var age_n: float = clampf(float(sp["life"]) / maxf(float(sp["max_life"]), 0.001), 0.0, 1.0)
+			_gear_spark_mm.set_instance_custom_data(idx, Color(age_n, float(sp["seed"]), float(sp["boost"]), 1.0))
+
+
+func _build_big_gear_visual(parent: Node3D, bloody: bool) -> Node3D:
+	# 机械狂欢工业巨型立式大齿轮：外圈厚重齿环 + 官方圆锯纹理内腹 + 12 枚重钢轮齿 + 中心轴承法兰
+	var wheel := Node3D.new()
+	wheel.name = "SpinWheel"
+	parent.add_child(wheel)
+
+	var mat_key: String = "big_gear_saw_bloody" if bloody else "big_gear_saw"
+	if not _mat_cache.has(mat_key):
+		var saw_path: String = MP_TEX_CIRCULAR_SAW_BLOODY if bloody else MP_TEX_CIRCULAR_SAW
+		var saw_col: Color = Color(0.86, 0.76, 0.74) if bloody else Color(0.82, 0.78, 0.70)
+		_mat_cache[mat_key] = _mp_tex_mat(saw_path, saw_col, 0.38, 0.86, Vector3(0.65, 0.65, 0.65))
+	if not _mat_cache.has("big_gear_rim"):
+		_mat_cache["big_gear_rim"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.46, 0.34, 0.24), 0.52, 0.82, Vector3(0.55, 0.55, 0.55))
+	if not _mat_cache.has("big_gear_dark"):
+		_mat_cache["big_gear_dark"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.40, 0.90, Vector3(0.5, 0.5, 0.5))
+	if not _mat_cache.has("big_gear_brass"):
+		_mat_cache["big_gear_brass"] = _pbr_mat(Color(0.76, 0.56, 0.24), 0.34, 0.86)
+	if not _mat_cache.has("big_gear_core_glow"):
+		_mat_cache["big_gear_core_glow"] = _pbr_mat(Color(1.0, 0.34, 0.10), 0.22, 0.10, 0, 0.1, 1.0, Color(1.0, 0.28, 0.06), 2.4)
+
+	var saw_mat: Material = _mat_cache[mat_key]
+	var rim_mat: Material = _mat_cache["big_gear_rim"]
+	var dark_mat: Material = _mat_cache["big_gear_dark"]
+	var brass_mat: Material = _mat_cache["big_gear_brass"]
+	var glow_mat: Material = _mat_cache["big_gear_core_glow"]
+
+	# 1. 主钢盘内腹（官方圆锯贴图，竖直立于 YZ 平面）
+	var disc := _cyl(wheel, GEAR_RADIUS * 0.82, GEAR_RADIUS * 0.82, GEAR_THICKNESS * 0.52, Vector3.ZERO, saw_mat, "GearDisc", 24)
+	disc.rotation_degrees.z = 90.0
+
+	# 2. 外圈厚重钢铁轮缘（Torus 竖立于 YZ 平面）
+	var rim_mi := MeshInstance3D.new()
+	var rim_tm := TorusMesh.new()
+	rim_tm.inner_radius = GEAR_RADIUS * 0.66
+	rim_tm.outer_radius = GEAR_RADIUS * 0.88
+	rim_tm.rings = 24
+	rim_tm.ring_segments = 10
+	rim_mi.mesh = rim_tm
+	rim_mi.material_override = rim_mat
+	rim_mi.rotation_degrees.z = 90.0
+	wheel.add_child(rim_mi)
+
+	# 3. 12 枚厚重梯形外轮齿（均匀分布在 YZ 平面外圆周）
+	var tooth_cnt: int = 12
+	for ti in range(tooth_cnt):
+		var ang: float = float(ti) * TAU / float(tooth_cnt)
+		var ty: float = cos(ang) * (GEAR_RADIUS * 0.90)
+		var tz: float = sin(ang) * (GEAR_RADIUS * 0.90)
+		var tooth := _box(wheel, Vector3(GEAR_THICKNESS * 0.86, 0.24, 0.21), Vector3(0.0, ty, tz), rim_mat if ti % 2 == 0 else dark_mat)
+		tooth.rotation.x = ang
+
+	# 4. 两侧加固十字辐条
+	for si in range(2):
+		var spoke := _box(wheel, Vector3(GEAR_THICKNESS * 0.72, GEAR_RADIUS * 1.42, 0.13), Vector3.ZERO, dark_mat)
+		spoke.rotation_degrees.x = float(si) * 90.0 + 45.0
+
+	# 5. 中心重型轴承 + 黄铜法兰盘 + 暗红高温核心轴
+	var hub := _cyl(wheel, 0.26, 0.26, GEAR_THICKNESS * 1.12, Vector3.ZERO, dark_mat, "GearHub", 16)
+	hub.rotation_degrees.z = 90.0
+	var flange := _cyl(wheel, 0.18, 0.18, GEAR_THICKNESS * 1.24, Vector3.ZERO, brass_mat, "GearFlange", 14)
+	flange.rotation_degrees.z = 90.0
+	var core_axle := _cyl(wheel, 0.085, 0.085, GEAR_THICKNESS * 1.34, Vector3.ZERO, glow_mat, "GearCore", 12)
+	core_axle.rotation_degrees.z = 90.0
+
+	return wheel
 
 
 func _advance_obstacles(delta: float) -> void:
 	for i in range(_obstacles.size() - 1, -1, -1):
 		var obs: Dictionary = _obstacles[i]
-		var spd := float(obs["speed"])
-		var nz := float(obs["z"]) - spd * delta
-		obs["z"] = nz
-		var node := obs["node"] as Node3D
-		if is_instance_valid(node):
-			node.position.z = nz
-		if nz < OBS_DESPAWN_Z:
+		var node := obs.get("node", null) as Node3D
+		var wheel := obs.get("wheel", null) as Node3D
+		var warn_node := obs.get("warn_node", null) as Node3D
+		var phase: String = str(obs.get("phase", "roll"))
+		var pt: float = float(obs.get("phase_t", 0.0)) + delta
+		obs["phase_t"] = pt
+		var gx: float = float(obs["x"])
+		var gz: float = float(obs["z"])
+		var spd: float = float(obs["speed"])
+
+		var strip_mat := obs.get("strip_mat", null) as ShaderMaterial
+		var ring_mat := obs.get("ring_mat", null) as ShaderMaterial
+		var warn_light := obs.get("warn_light", null) as OmniLight3D
+		var g_shadow := obs.get("shadow", null) as MeshInstance3D
+
+		if phase == "drop":
+			var frac: float = clampf(pt / GEAR_DROP_DUR, 0.0, 1.0)
+			var gy: float = lerpf(GEAR_DROP_START_Y, GEAR_RADIUS, frac * frac)
+			obs["y"] = gy
 			if is_instance_valid(node):
-				node.queue_free()
-			_obstacles.remove_at(i)
-
-
-func _pick_next_obstacle_type() -> String:
-	var types: Array[String] = ["red_crouch", "cyan_jump"]
-	var pick: String = types[randi() % types.size()]
-	if pick == _last_obs_type and randf() < 0.72:
-		pick = "cyan_jump" if pick == "red_crouch" else "red_crouch"
-	_last_obs_type = pick
-	return pick
-
-
-func _clear_laser_warning() -> void:
-	_obs_warn_active = false
-	_obs_warn_type = ""
-	_obs_warn_time = 0.0
-	if is_instance_valid(_obs_warn_node):
-		_obs_warn_node.queue_free()
-	_obs_warn_node = null
-	_obs_warn_beam = null
-	_obs_warn_beacons.clear()
-
-
-func _start_laser_warning(pick: String, warn_dur: float) -> void:
-	_clear_laser_warning()
-	_obs_warn_active = true
-	_obs_warn_type = pick
-	_obs_warn_time = maxf(0.15, warn_dur)
-	if _fx_root == null:
-		return
-	var laser_half_w: float = _coaster_x_abs() - 0.72
-	var is_jump := (pick == "cyan_jump")
-	var beam_ys: Array = [0.22, 0.54] if is_jump else [1.24, 1.62]
-	var col := Color(0.05, 0.92, 1.0) if is_jump else Color(1.0, 0.10, 0.12)
-
-	var wroot := Node3D.new()
-	wroot.name = "LaserWarningGate"
-	wroot.position = Vector3(0.0, 0.0, OBS_SPAWN_Z)
-	_fx_root.add_child(wroot)
-
-	var beam_mat := _pbr_mat(col, 0.12, 0.0, 0, 0.1, 1.0, col, 3.0, 0.55)
-	var beam: MeshInstance3D = null
-	for by_raw in beam_ys:
-		var by: float = float(by_raw)
-		var b_cyl := _cyl(wroot, 0.036, 0.036, laser_half_w * 2.0, Vector3(0.0, by, 0.0), beam_mat, "", 12)
-		b_cyl.rotation_degrees.z = 90.0
-		if beam == null:
-			beam = b_cyl
+				node.position = Vector3(gx, gy, gz)
+			if is_instance_valid(wheel):
+				wheel.rotate_x(-delta * 3.5)
+			if is_instance_valid(g_shadow):
+				g_shadow.position = Vector3(gx, 0.024, gz)
+				var sc_d: float = lerpf(1.75, 0.92, frac)
+				g_shadow.scale = Vector3(sc_d * 0.72, 1.0, sc_d * 1.15)
+				var dsm := g_shadow.material_override as ShaderMaterial
+				if dsm != null:
+					dsm.set_shader_parameter("u_alpha", lerpf(0.16, 0.68, frac))
+			if strip_mat != null:
+				strip_mat.set_shader_parameter("u_alpha", lerpf(0.28, 0.72, frac))
+			if ring_mat != null:
+				ring_mat.set_shader_parameter("u_progress", frac * 0.45)
+				ring_mat.set_shader_parameter("u_alpha", lerpf(0.45, 0.90, frac))
+			if is_instance_valid(warn_light):
+				warn_light.light_energy = lerpf(0.8, 2.2, frac)
+			if pt >= GEAR_DROP_DUR:
+				obs["phase"] = "rev"
+				obs["phase_t"] = 0.0
+				obs["y"] = GEAR_RADIUS
+				if is_instance_valid(node):
+					node.position = Vector3(gx, GEAR_RADIUS, gz)
+				_spawn_gear_sparks(Vector3(gx, 0.08, gz), Vector3(0.0, 0.55, 0.65), 18, 4.5, 10.5, 1.25)
+				for _di in range(3):
+					_spawn_soft_puff(Vector3(gx, 0.12, gz), Vector3(randf_range(-1.8, 1.8), randf_range(0.5, 1.4), randf_range(-1.8, 1.8)), 0.30, 0.95, Color(0.38, 0.35, 0.32, 0.46), 0.38)
+				_play_gear_sfx()
+				_shake_trauma = maxf(_shake_trauma, 0.14)
+		elif phase == "rev":
+			var rfrac: float = clampf(pt / GEAR_REV_DUR, 0.0, 1.0)
+			var bounce_y: float = absf(sin(minf(rfrac * 2.8, 1.0) * PI)) * 0.24 * (1.0 - rfrac)
+			var jitter_x: float = sin(_elapsed * 65.0 + float(obs["id"])) * 0.035 * rfrac
+			obs["y"] = GEAR_RADIUS + bounce_y
+			if is_instance_valid(node):
+				node.position = Vector3(gx + jitter_x, GEAR_RADIUS + bounce_y, gz)
+			if is_instance_valid(wheel):
+				var spin_w: float = lerpf(4.0, (spd / GEAR_RADIUS) * 1.45, rfrac)
+				wheel.rotate_x(-spin_w * delta)
+			var breath: float = 0.72 + 0.28 * sin(_elapsed * 16.0)
+			if strip_mat != null:
+				strip_mat.set_shader_parameter("u_alpha", lerpf(0.68, 0.95, rfrac) * breath)
+			if ring_mat != null:
+				ring_mat.set_shader_parameter("u_progress", 0.45 + rfrac * 0.55)
+				ring_mat.set_shader_parameter("u_alpha", 0.92 * breath)
+			if is_instance_valid(warn_light):
+				warn_light.light_energy = (2.0 + rfrac * 1.8) * (0.75 + 0.25 * sin(_elapsed * 28.0))
+			var sp_acc: float = float(obs.get("spark_acc", 0.0)) + delta * (14.0 + rfrac * 20.0)
+			if sp_acc >= 1.0:
+				sp_acc = 0.0
+				_spawn_gear_sparks(Vector3(gx, 0.06, gz + 0.22), Vector3(0.0, 0.35, 1.0), 3, 5.5, 12.0, 1.15)
+			obs["spark_acc"] = sp_acc
+			if pt >= GEAR_REV_DUR:
+				obs["phase"] = "roll"
+				obs["phase_t"] = 0.0
+				obs["y"] = GEAR_RADIUS
+				if is_instance_valid(warn_node):
+					_fading_warns.append({
+						"node": warn_node,
+						"strip_mat": strip_mat,
+						"ring_mat": ring_mat,
+						"light": warn_light,
+						"life": 0.28,
+						"max_life": 0.28,
+					})
+				obs["warn_node"] = null
+				obs["strip_mat"] = null
+				obs["ring_mat"] = null
+				obs["warn_light"] = null
+				_spawn_gear_sparks(Vector3(gx, 0.08, gz + 0.3), Vector3(0.0, 0.42, 1.0), 14, 6.0, 13.5, 1.3)
 		else:
-			_obs_warn_beacons.append(b_cyl)
-
-	var beacon_mat := _pbr_mat(col, 0.12, 0.0, 0, 0.1, 1.0, col, 3.8, 0.95)
-	var mid_by: float = (float(beam_ys[0]) + float(beam_ys[1])) * 0.5
-	for sx in [-laser_half_w, laser_half_w]:
-		var bnode := _box(wroot, Vector3(0.34, 0.56, 0.38), Vector3(float(sx), mid_by, 0.0), beacon_mat)
-		_obs_warn_beacons.append(bnode)
-
-	_obs_warn_node = wroot
-	_obs_warn_beam = beam
-
-
-func _update_laser_warning_visuals(delta: float) -> void:
-	if not _obs_warn_active:
-		return
-	_obs_warn_time = maxf(0.0, _obs_warn_time - delta)
-	var blink_on: bool = sin(_elapsed * 26.0) > -0.15
-	if is_instance_valid(_obs_warn_beam):
-		_obs_warn_beam.visible = blink_on
-	for bn in _obs_warn_beacons:
-		if is_instance_valid(bn):
-			(bn as Node3D).visible = blink_on
+			gz -= spd * delta
+			obs["z"] = gz
+			obs["y"] = GEAR_RADIUS
+			if is_instance_valid(node):
+				node.position = Vector3(gx, GEAR_RADIUS, gz)
+			if is_instance_valid(wheel):
+				wheel.rotate_x(-(spd / GEAR_RADIUS) * delta)
+			if is_instance_valid(g_shadow):
+				g_shadow.position = Vector3(gx, 0.024, gz)
+				g_shadow.scale = Vector3(0.72, 1.0, 1.18)
+			var r_acc: float = float(obs.get("spark_acc", 0.0)) + delta * 12.0
+			if r_acc >= 1.0:
+				r_acc = 0.0
+				_spawn_gear_sparks(Vector3(gx, 0.05, gz + 0.32), Vector3(0.0, 0.32, 1.0), 2, 4.0, 8.5, 1.0)
+			obs["spark_acc"] = r_acc
+			if gz < OBS_DESPAWN_Z:
+				_spawn_gear_sparks(Vector3(gx, 0.35, OBS_DESPAWN_Z), Vector3(0.0, 0.65, 0.4), 12, 4.0, 9.0, 1.1)
+				if is_instance_valid(node):
+					node.queue_free()
+				if is_instance_valid(warn_node):
+					warn_node.queue_free()
+				if is_instance_valid(g_shadow):
+					g_shadow.queue_free()
+				_obstacles.remove_at(i)
 
 
 func _step_obstacles(delta: float) -> void:
 	var t := clampf(_elapsed / ROUND_TIME, 0.0, 1.0)
-	var cur_interval := lerpf(OBS_INTERVAL_START, OBS_INTERVAL_END, t)
-	var cur_speed := lerpf(OBS_SPEED_START, OBS_SPEED_END, t)
+	var min_iv := lerpf(GEAR_INTERVAL_MIN_START, GEAR_INTERVAL_MIN_END, t)
+	var max_iv := lerpf(GEAR_INTERVAL_MAX_START, GEAR_INTERVAL_MAX_END, t)
+	var cur_speed := lerpf(GEAR_SPEED_START, GEAR_SPEED_END, t)
 
 	_obs_spawn_timer -= delta
-	if not _obs_warn_active and _obs_spawn_timer <= OBS_WARN_LEAD and _obs_spawn_timer > 0.0:
-		var next_pick: String = _pick_next_obstacle_type()
-		_start_laser_warning(next_pick, _obs_spawn_timer)
-		if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
-			_rpc_warn_obstacle.rpc(next_pick, _obs_spawn_timer)
-
-	_update_laser_warning_visuals(delta)
-
 	if _obs_spawn_timer <= 0.0:
-		var spawn_pick: String = _obs_warn_type if _obs_warn_active and not _obs_warn_type.is_empty() else _pick_next_obstacle_type()
-		_clear_laser_warning()
-		_obs_spawn_timer = cur_interval
-		_spawn_obstacle(cur_speed, spawn_pick)
+		_obs_spawn_timer = randf_range(min_iv, max_iv)
+		_spawn_gear_obstacle(cur_speed)
 
 	_advance_obstacles(delta)
 
 
-func _spawn_obstacle(base_speed: float, forced_pick: String = "") -> void:
+func _spawn_gear_obstacle(base_speed: float) -> void:
 	if _fx_root == null:
 		return
-	var pick: String = forced_pick if not forced_pick.is_empty() else _pick_next_obstacle_type()
+	var lanes: Array[float] = _gear_lane_xs()
+	var lane_idx: int = _pick_next_gear_lane()
+	var lane_x: float = lanes[lane_idx]
+	var bloody: bool = (randf() < 0.45)
 	_obs_seq += 1
-	_create_obstacle_visual(_obs_seq, pick, base_speed)
+	_create_gear_obstacle_visual(_obs_seq, lane_x, base_speed, bloody)
 	if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
-		_rpc_spawn_obstacle.rpc(_obs_seq, pick, base_speed)
+		_rpc_spawn_gear.rpc(_obs_seq, lane_x, base_speed, bloody)
 
 
-func _create_obstacle_visual(obs_id: int, pick: String, base_speed: float) -> void:
+func _create_gear_obstacle_visual(obs_id: int, lane_x: float, base_speed: float, bloody: bool) -> void:
 	if _fx_root == null:
 		return
-	var laser_half_w: float = _runway_half_w()
-	# 视觉光束直贯两侧悬崖峭壁岩面（碰撞判定仍严格限定在中央跑道范围内）
-	var vis_half_w: float = _coaster_x_abs() - 0.72
 	var root := Node3D.new()
-	root.position = Vector3(0.0, 0.0, OBS_SPAWN_Z)
+	root.name = "BigGear_%d" % obs_id
+	root.position = Vector3(lane_x, GEAR_DROP_START_Y, OBS_SPAWN_Z)
 	_fx_root.add_child(root)
 
-	if not _mat_cache.has("laser_red_core"):
-		_mat_cache["laser_red_core"] = _pbr_mat(Color(1.0, 0.92, 0.92), 0.05, 0.0, 0, 0.1, 1.0, Color(1.0, 0.82, 0.82), 5.5)
-		var r_halo := _pbr_mat(Color(1.0, 0.08, 0.10), 0.08, 0.0, 0, 0.1, 1.0, Color(1.0, 0.06, 0.08), 3.8, 0.36)
-		r_halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_mat_cache["laser_red_halo"] = r_halo
-		_mat_cache["laser_cyan_core"] = _pbr_mat(Color(0.90, 1.0, 1.0), 0.05, 0.0, 0, 0.1, 1.0, Color(0.82, 1.0, 1.0), 5.5)
-		var c_halo := _pbr_mat(Color(0.06, 0.95, 1.0), 0.08, 0.0, 0, 0.1, 1.0, Color(0.04, 0.90, 1.0), 3.8, 0.36)
-		c_halo.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
-		_mat_cache["laser_cyan_halo"] = c_halo
-		_mat_cache["laser_emitter"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.16, 0.16, 0.17), 0.42, 0.88, Vector3(0.4, 0.4, 0.4))
+	var wheel: Node3D = _build_big_gear_visual(root, bloody)
 
-	var emit_mat: Material = _mat_cache["laser_emitter"]
-	var is_cyan := (pick == "cyan_jump")
-	var min_y: float = 0.0 if is_cyan else 1.12
-	var max_y: float = 0.66 if is_cyan else 1.88
-	# 清晰双线区分：跳跃激光 = 底部双蓝线（0.22m & 0.54m），下蹲激光 = 头部高度双红线（1.24m & 1.62m）
-	var beam_ys: Array = [0.22, 0.54] if is_cyan else [1.24, 1.62]
-	var mid_by: float = (float(beam_ys[0]) + float(beam_ys[1])) * 0.5
-	var core_mat: Material = _mat_cache["laser_cyan_core"] if is_cyan else _mat_cache["laser_red_core"]
-	var halo_mat: Material = _mat_cache["laser_cyan_halo"] if is_cyan else _mat_cache["laser_red_halo"]
-	var glow_col: Color = Color(0.06, 0.92, 1.0) if is_cyan else Color(1.0, 0.10, 0.12)
+	# 工业激光投影警戒轨道（流动斜纹箭头 + 柔边羽化）+ 双层空心旋转准星 + 动态高度落影 + 局部暖红补光
+	var warn_root := Node3D.new()
+	warn_root.name = "GearWarnLane_%d" % obs_id
+	_fx_root.add_child(warn_root)
 
-	for by_raw in beam_ys:
-		var by: float = float(by_raw)
-		var core_beam := _cyl(root, 0.032, 0.032, vis_half_w * 2.0, Vector3(0.0, by, 0.0), core_mat, "", 12)
-		core_beam.rotation_degrees.z = 90.0
-		var halo_beam := _cyl(root, 0.115, 0.115, vis_half_w * 2.0, Vector3(0.0, by, 0.0), halo_mat, "", 14)
-		halo_beam.rotation_degrees.z = 90.0
-		for sx in [-vis_half_w, vis_half_w]:
-			var port := _cyl(root, 0.18, 0.22, 0.22, Vector3(float(sx), by, 0.0), emit_mat, "", 12)
-			port.rotation_degrees.z = 90.0
-			var flare := _cyl(root, 0.20, 0.20, 0.07, Vector3(float(sx) - signf(float(sx)) * 0.09, by, 0.0), halo_mat, "", 12)
-			flare.rotation_degrees.z = 90.0
+	var strip_len: float = OBS_SPAWN_Z - OBS_DESPAWN_Z
+	var strip_mid_z: float = (OBS_SPAWN_Z + OBS_DESPAWN_Z) * 0.5
+	var strip_mi := MeshInstance3D.new()
+	var strip_pm := PlaneMesh.new()
+	strip_pm.size = Vector2(1.55, strip_len)
+	strip_mi.mesh = strip_pm
+	var strip_mat: ShaderMaterial = _create_gear_warn_strip_shader()
+	strip_mi.material_override = strip_mat
+	strip_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	strip_mi.position = Vector3(lane_x, 0.026, strip_mid_z)
+	warn_root.add_child(strip_mi)
 
-	# 随激光推进的红/青动态光源，实时照亮跑道铁板与两侧峡谷墙体
-	var llight := OmniLight3D.new()
-	llight.position = Vector3(0.0, mid_by + 0.12, 0.0)
-	llight.light_color = glow_col
-	llight.light_energy = 3.8
-	llight.omni_range = 9.0
-	llight.shadow_enabled = false
-	root.add_child(llight)
+	var ring_mi := MeshInstance3D.new()
+	var ring_pm := PlaneMesh.new()
+	ring_pm.size = Vector2(2.30, 2.30)
+	ring_mi.mesh = ring_pm
+	var ring_mat: ShaderMaterial = _create_gear_warn_ring_shader()
+	ring_mi.material_override = ring_mat
+	ring_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	ring_mi.position = Vector3(lane_x, 0.032, OBS_SPAWN_Z)
+	warn_root.add_child(ring_mi)
+
+	var warn_light := OmniLight3D.new()
+	warn_light.position = Vector3(lane_x, 0.95, OBS_SPAWN_Z)
+	warn_light.light_color = Color(1.0, 0.34, 0.14)
+	warn_light.light_energy = 1.0
+	warn_light.omni_range = 5.5
+	warn_light.shadow_enabled = false
+	warn_root.add_child(warn_light)
+
+	var g_shadow := _make_soft_shadow_quad(1.95)
+	g_shadow.position = Vector3(lane_x, 0.024, OBS_SPAWN_Z)
+	_fx_root.add_child(g_shadow)
 
 	_obstacles.append({
 		"id": obs_id,
 		"node": root,
-		"type": pick,
+		"wheel": wheel,
+		"warn_node": warn_root,
+		"strip_mat": strip_mat,
+		"ring_mat": ring_mat,
+		"warn_light": warn_light,
+		"shadow": g_shadow,
+		"phase": "drop",
+		"phase_t": 0.0,
+		"spark_acc": 0.0,
+		"x": lane_x,
+		"y": GEAR_DROP_START_Y,
 		"z": OBS_SPAWN_Z,
 		"speed": base_speed,
-		"min_y": min_y,
-		"max_y": max_y,
-		"half_z": 0.26,
-		"half_w": laser_half_w,
+		"half_x": 0.62,
+		"half_z": GEAR_RADIUS,
 	})
 
 
-func _trigger_laser_death(pid: int, m: Dictionary) -> void:
+func _destroy_gear_obstacle(obs_id: int, burst_sparks: bool, burst_pos: Vector3 = Vector3.ZERO) -> void:
+	for i in range(_obstacles.size() - 1, -1, -1):
+		var obs: Dictionary = _obstacles[i]
+		if int(obs["id"]) == obs_id:
+			var gx: float = float(obs["x"])
+			var gz: float = float(obs["z"])
+			var node := obs.get("node", null) as Node3D
+			var warn_node := obs.get("warn_node", null) as Node3D
+			var g_shadow := obs.get("shadow", null) as Node3D
+			if is_instance_valid(node):
+				node.queue_free()
+			if is_instance_valid(warn_node):
+				warn_node.queue_free()
+			if is_instance_valid(g_shadow):
+				g_shadow.queue_free()
+			_obstacles.remove_at(i)
+			if burst_sparks:
+				var bp: Vector3 = burst_pos if burst_pos != Vector3.ZERO else Vector3(gx, GEAR_RADIUS, gz)
+				_spawn_gear_sparks(bp, Vector3(0.0, 0.65, 0.25), 34, 5.5, 14.5, 1.45)
+				_play_gear_sfx()
+			break
+
+
+func _trigger_gear_death(pid: int, m: Dictionary) -> void:
 	if bool(m.get("dying", false)):
 		return
 	var px: float = float(m["x"])
@@ -3111,8 +3917,8 @@ func _trigger_laser_death(pid: int, m: Dictionary) -> void:
 			_rpc_blood_stain.rpc(px, pz)
 
 	if bool(m["is_local"]):
-		_shake_trauma = maxf(_shake_trauma, 0.45)
-		_show_banner("被激光击中倒地！即将返回起点复活...", Color("#ff5555"), 1.6)
+		_shake_trauma = maxf(_shake_trauma, 0.52)
+		_show_banner("被失控大齿轮撞飞！即将返回起点复活...", Color("#ff5555"), 1.6)
 
 
 func _check_obstacle_hits() -> void:
@@ -3150,6 +3956,7 @@ func _check_obstacle_hits() -> void:
 							m["grounded"] = false
 							m["pendulum_cd"] = 0.55
 							m["shoved_anim_t"] = 0.45
+							_spawn_gear_sparks(Vector3(px, p_min_y + 0.85, pz), Vector3(swing_dir, 0.35, 0.0).normalized(), 14, 4.5, 11.5, 1.35)
 							if bool(m.get("has_item", false)):
 								_drop_player_item(m)
 							if bool(m["is_local"]):
@@ -3163,19 +3970,25 @@ func _check_obstacle_hits() -> void:
 							pz = float(m["z"])
 						break
 
-		# 2. 红/蓝单线激光（取消持装无敌，持装被扫中将原地掉落装备）
+		# 2. 失控工业大齿轮（触碰首名玩家即将其送回出生点，持装原地掉落，且大齿轮当场碎裂消失）
 		if float(m["invuln"]) > 0.0:
 			continue
-		for obs in _obstacles:
-			var oz: float = float(obs["z"])
-			if absf(pz - oz) > float(obs["half_z"]) + player_r:
+		for gi in range(_obstacles.size() - 1, -1, -1):
+			var obs: Dictionary = _obstacles[gi]
+			if str(obs.get("phase", "roll")) == "drop" and float(obs.get("y", 9.0)) > p_max_y + GEAR_RADIUS * 0.65:
 				continue
-			if p_max_y <= float(obs["min_y"]) or p_min_y >= float(obs["max_y"]):
+			var gx: float = float(obs["x"])
+			var gz: float = float(obs["z"])
+			if absf(px - gx) > float(obs.get("half_x", 0.62)) + player_r:
 				continue
-			var obs_hw: float = float(obs.get("half_w", 3.3))
-			if px + player_r > -obs_hw and px - player_r < obs_hw:
-				_trigger_laser_death(pid, m)
-				break
+			if absf(pz - gz) > float(obs.get("half_z", GEAR_RADIUS)) + player_r:
+				continue
+			var hit_obs_id: int = int(obs["id"])
+			_trigger_gear_death(pid, m)
+			_destroy_gear_obstacle(hit_obs_id, true, Vector3(gx, GEAR_RADIUS, gz))
+			if _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+				_rpc_destroy_gear.rpc(hit_obs_id, gx, gz)
+			break
 
 
 # ---------------------------------------------------------------------------
@@ -3259,7 +4072,10 @@ func _step_players(delta: float) -> void:
 		if want_gadget and not str(m.get("gadget", "")).is_empty():
 			_use_gadget(pid, m)
 
-		var is_crouching_pre: bool = want_crouch and bool(m["grounded"])
+		want_jump = false
+		want_crouch = false
+		m["crouching"] = false
+		var is_crouching_pre: bool = false
 		var carrying := bool(m.get("has_item", false))
 		var cur_spd: float = (CARRY_CROUCH_SPEED if carrying else CROUCH_RUN_SPEED) if is_crouching_pre else (CARRY_RUN_SPEED if carrying else BASE_RUN_SPEED)
 		if float(m.get("boost_timer", 0.0)) > 0.0:
@@ -3486,20 +4302,12 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 			if absf(x - target_x) > 0.35:
 				dir.x = clampf((target_x - x) * 0.95, -0.85, 0.85)
 			if z >= 25.0 and z <= ZONE_C_END + 0.5:
-				# 在 3 条横向传送带上：主动反向微调抵消侧推，并在条带缝隙边缘起跳
+				# 在 3 条无缝横向传送带上：主动反向微调抵消侧推（无需跳跃）
 				for blk in _bridge_blocks:
 					if absf(z - float(blk["z"])) <= float(blk["half_l"]) + 0.15:
 						var pdir_b: float = float(blk.get("push_dir", 0.0))
 						dir.x = clampf(dir.x - pdir_b * (0.68 + skill * 0.26), -1.0, 1.0)
 						break
-				if bool(m["grounded"]) and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
-					var jump_edges := [25.70, 29.22, 33.18, 37.12]
-					for edge_z in jump_edges:
-						var dist_e: float = float(edge_z) - z
-						if dist_e >= -0.22 and dist_e <= 0.45 + jitter * 0.4:
-							want_jump = true
-							m["bot_jump_cd"] = 0.52
-							break
 		else:
 			# 抵达远端祭坛区：有装备冲祭坛，无装备则追击持盔者并贴身正前方推搡抢夺
 			if _pedestal_available:
@@ -3535,30 +4343,18 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 			elif x < -rw_half + 0.90:
 				dir.x = maxf(dir.x, 0.75)
 
-	# 躲避红(蹲)/蓝(跳)激光（带拟人化反应提前量与少量失误率）
+	# 躲避同列空投/滚来的工业大齿轮（提前向相邻安全列横向变道，保留拟人化反应距离）
+	var gear_react_z: float = 13.0 + skill * 9.0
 	for obs in _obstacles:
-		var dz: float = float(obs["z"]) - z
-		var is_cyan := (str(obs.get("type", "")) == "cyan_jump")
-		if is_cyan:
-			var jump_win_max: float = 2.15 + jitter
-			if dz >= 0.25 and dz <= jump_win_max and bool(m["grounded"]) and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
-				if randf() < clampf(skill + 0.14, 0.55, 0.96):
-					want_jump = true
-					m["bot_jump_cd"] = 0.45
-				break
-		else:
-			var crouch_win_max: float = 2.75 + jitter
-			if dz >= -0.45 and dz <= crouch_win_max and bool(m["grounded"]):
-				want_crouch = true
-				break
-
-	# 靠近尽头时根据闪烁预警提前准备蹲/跳
-	if _obs_warn_active and _obs_warn_time <= 0.35 and z >= OBS_SPAWN_Z - 3.0 and z <= OBS_SPAWN_Z + 0.6 and bool(m["grounded"]):
-		if _obs_warn_type == "cyan_jump" and float(m.get("bot_jump_cd", 0.0)) <= 0.0:
-			want_jump = true
-			m["bot_jump_cd"] = 0.45
-		elif _obs_warn_type == "red_crouch":
-			want_crouch = true
+		var gx: float = float(obs["x"])
+		var gz: float = float(obs["z"])
+		var dz: float = gz - z
+		if dz < -1.1 or dz > gear_react_z:
+			continue
+		if absf(x - gx) < 1.38:
+			var evade_dir: float = 1.0 if (x >= gx and gx < rw_half - 1.45) or (gx <= -rw_half + 1.45) else -1.0
+			dir.x = clampf(evade_dir * 0.98, -1.0, 1.0)
+			break
 
 	# 躲避大摆锤侧面撞击：预判摆锤扫过位置，必要时短暂停步或侧移绕开
 	for p in _pendulums:
@@ -4051,7 +4847,403 @@ func _spawn_tracer(from_p: Vector3, to_p: Vector3, col: Color) -> void:
 	_tracers.append({"node": line, "life": 0.18})
 
 
+func _create_gear_warn_strip_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform float u_alpha = 0.65;
+
+void fragment() {
+	float ex = abs(UV.x - 0.5) * 2.0;
+	// 边缘柔和羽化 + 两侧微弱激光导轨线
+	float edge_fade = 1.0 - smoothstep(0.68, 1.0, ex);
+	float rail_line = exp(-pow((ex - 0.78) * 14.0, 2.0)) * 0.85;
+	// 沿滚行方向 (-Z) 流动的工业斜纹箭头 (Chevrons)
+	float chev = fract(UV.y * 18.0 + ex * 0.45 + TIME * 2.6);
+	float stripe = smoothstep(0.18, 0.28, chev) * (1.0 - smoothstep(0.46, 0.58, chev));
+	float center_mask = 1.0 - smoothstep(0.42, 0.78, ex);
+	// 首尾长度淡出
+	float end_fade = smoothstep(0.0, 0.05, UV.y) * (1.0 - smoothstep(0.95, 1.0, UV.y));
+
+	float pattern = (stripe * center_mask * 0.65 + rail_line + edge_fade * 0.14) * end_fade;
+	vec3 col = mix(vec3(0.95, 0.22, 0.06), vec3(1.0, 0.52, 0.16), rail_line * 0.7 + stripe * 0.35);
+	ALBEDO = col * 1.9;
+	ALPHA = clamp(pattern * u_alpha, 0.0, 0.92);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _create_gear_warn_ring_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform float u_progress = 0.0;
+uniform float u_alpha = 0.85;
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+
+	// 外圈缓慢旋转工业虚线环
+	float outer_ring = exp(-pow((r - 0.84) * 26.0, 2.0));
+	float dashes = smoothstep(-0.15, 0.25, sin(ang * 12.0 - TIME * 4.5));
+	// 内圈随坠落/蓄力向圆心收缩的倒计时环
+	float target_r = mix(0.76, 0.24, clamp(u_progress, 0.0, 1.0));
+	float inner_ring = exp(-pow((r - target_r) * 22.0, 2.0));
+	// 十字细刻度线
+	float cross_h = exp(-pow(p.y * 36.0, 2.0)) * smoothstep(0.28, 0.36, r) * (1.0 - smoothstep(0.68, 0.76, r));
+	float cross_v = exp(-pow(p.x * 36.0, 2.0)) * smoothstep(0.28, 0.36, r) * (1.0 - smoothstep(0.68, 0.76, r));
+
+	float mask = outer_ring * (0.28 + 0.72 * dashes) + inner_ring * 1.1 + (cross_h + cross_v) * 0.45;
+	vec3 col = mix(vec3(1.0, 0.24, 0.08), vec3(1.0, 0.68, 0.24), inner_ring);
+	ALBEDO = col * 2.1;
+	ALPHA = clamp(mask * u_alpha, 0.0, 0.95);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _create_soft_shadow_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+
+uniform float u_alpha = 0.48;
+
+void fragment() {
+	float r = length((UV - 0.5) * 2.0);
+	float a = exp(-r * r * 3.4) * (1.0 - smoothstep(0.78, 1.0, r));
+	ALBEDO = vec3(0.02, 0.02, 0.025);
+	ALPHA = clamp(a * u_alpha, 0.0, 0.85);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _make_soft_shadow_quad(size_xz: float) -> MeshInstance3D:
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	pm.size = Vector2(size_xz, size_xz)
+	mi.mesh = pm
+	mi.material_override = _create_soft_shadow_shader()
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	return mi
+
+
+func _create_soft_smoke_shader(col: Color) -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+
+uniform vec4 u_color : source_color = vec4(0.22, 0.20, 0.19, 0.55);
+uniform float u_alpha = 1.0;
+uniform float u_seed = 0.0;
+
+void vertex() {
+	MODELVIEW_MATRIX = VIEW_MATRIX * mat4(
+		vec4(normalize(INV_VIEW_MATRIX[0].xyz) * length(MODEL_MATRIX[0].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[1].xyz) * length(MODEL_MATRIX[1].xyz), 0.0),
+		vec4(normalize(INV_VIEW_MATRIX[2].xyz) * length(MODEL_MATRIX[2].xyz), 0.0),
+		MODEL_MATRIX[3]
+	);
+}
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float wob = 0.12 * sin(ang * 3.0 + u_seed) + 0.08 * cos(ang * 5.0 - u_seed * 1.7);
+	float soft = 1.0 - smoothstep(0.18, 0.92 + wob, r);
+	float puff = soft * soft;
+	ALBEDO = u_color.rgb;
+	ALPHA = clamp(puff * u_color.a * u_alpha, 0.0, 0.88);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("u_color", col)
+	sm.set_shader_parameter("u_seed", randf() * 31.4)
+	return sm
+
+
+func _create_blast_wave_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+uniform float u_alpha = 0.9;
+
+void fragment() {
+	float fres = pow(1.0 - abs(dot(NORMAL, VIEW)), 2.2);
+	vec3 col = mix(vec3(1.0, 0.45, 0.10), vec3(1.0, 0.90, 0.65), fres);
+	ALBEDO = col * 2.8;
+	ALPHA = clamp((0.18 + fres * 0.92) * u_alpha, 0.0, 0.95);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _create_scorch_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
+
+uniform float u_alpha = 0.72;
+uniform float u_seed = 0.0;
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float a = atan(p.y, p.x);
+	float jagged = 0.16 * sin(a * 6.0 + u_seed) + 0.10 * sin(a * 11.0 - u_seed * 2.1);
+	float core = 1.0 - smoothstep(0.15, 0.85 + jagged, r);
+	ALBEDO = vec3(0.03, 0.025, 0.022);
+	ALPHA = clamp(core * core * u_alpha, 0.0, 0.82);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	sm.set_shader_parameter("u_seed", randf() * 50.0)
+	return sm
+
+
+func _create_pickup_ring_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float ang = atan(p.y, p.x);
+	float ring1 = exp(-pow((r - 0.78) * 22.0, 2.0));
+	float dash = 0.45 + 0.55 * smoothstep(-0.2, 0.3, sin(ang * 8.0 + TIME * 3.2));
+	float glow = exp(-pow((r - 0.78) * 6.5, 2.0)) * 0.32;
+	float breath = 0.78 + 0.22 * sin(TIME * 4.5);
+	ALBEDO = vec3(1.0, 0.62, 0.18) * 2.0;
+	ALPHA = clamp((ring1 * dash + glow) * breath, 0.0, 0.90);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _create_blood_splat_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode blend_mix, cull_disabled, depth_draw_never;
+
+uniform float u_seed = 0.0;
+
+void fragment() {
+	vec2 p = (UV - 0.5) * 2.0;
+	float r = length(p);
+	float a = atan(p.y, p.x);
+	float lobes = 0.22 * sin(a * 4.0 + u_seed) + 0.14 * cos(a * 7.0 - u_seed * 1.4) + 0.08 * sin(a * 13.0 + u_seed * 2.3);
+	float edge = 0.56 + lobes;
+	float body = 1.0 - smoothstep(edge - 0.10, edge + 0.04, r);
+	float drop1 = 1.0 - smoothstep(0.08, 0.14, length(p - vec2(cos(u_seed) * 0.62, sin(u_seed) * 0.58)));
+	float drop2 = 1.0 - smoothstep(0.06, 0.11, length(p - vec2(-sin(u_seed * 1.3) * 0.55, cos(u_seed * 1.3) * 0.64)));
+	float m = clamp(body + drop1 + drop2, 0.0, 1.0);
+	ALBEDO = mix(vec3(0.11, 0.022, 0.025), vec3(0.22, 0.035, 0.038), body);
+	ROUGHNESS = 0.24;
+	METALLIC = 0.04;
+	ALPHA = m * 0.80;
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _spawn_soft_puff(pos: Vector3, vel: Vector3, start_sc: float, end_sc: float, col: Color, max_life: float) -> void:
+	if _fx_root == null or _soft_puffs.size() >= 48:
+		return
+	var mi := MeshInstance3D.new()
+	var qm := QuadMesh.new()
+	qm.size = Vector2(1.0, 1.0)
+	mi.mesh = qm
+	var smat: ShaderMaterial = _create_soft_smoke_shader(col)
+	mi.material_override = smat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos
+	mi.scale = Vector3(start_sc, start_sc, start_sc)
+	_fx_root.add_child(mi)
+	_soft_puffs.append({
+		"node": mi,
+		"mat": smat,
+		"vel": vel,
+		"start_sc": start_sc,
+		"end_sc": end_sc,
+		"life": 0.0,
+		"max_life": max_life,
+	})
+
+
+func _spawn_blast_wave(pos: Vector3, start_sc: float, end_sc: float, max_life: float) -> void:
+	if _fx_root == null or _blast_waves.size() >= 8:
+		return
+	var mi := MeshInstance3D.new()
+	var sm := SphereMesh.new()
+	sm.radius = 0.5
+	sm.height = 1.0
+	sm.radial_segments = 16
+	sm.rings = 10
+	mi.mesh = sm
+	var smat: ShaderMaterial = _create_blast_wave_shader()
+	mi.material_override = smat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = pos
+	mi.scale = Vector3(start_sc, start_sc, start_sc)
+	_fx_root.add_child(mi)
+	_blast_waves.append({
+		"node": mi,
+		"mat": smat,
+		"start_sc": start_sc,
+		"end_sc": end_sc,
+		"life": 0.0,
+		"max_life": max_life,
+	})
+
+
+func _spawn_flash_light(pos: Vector3, col: Color, energy: float, rng: float, max_life: float) -> void:
+	if _fx_root == null or _flash_lights.size() >= 6:
+		return
+	var ol := OmniLight3D.new()
+	ol.position = pos
+	ol.light_color = col
+	ol.light_energy = energy
+	ol.omni_range = rng
+	ol.shadow_enabled = false
+	_fx_root.add_child(ol)
+	_flash_lights.append({"light": ol, "energy": energy, "life": 0.0, "max_life": max_life})
+
+
+func _spawn_scorch_mark(sx: float, sz: float) -> void:
+	if _fx_root == null:
+		return
+	while _scorch_marks.size() >= 14:
+		var old: Dictionary = _scorch_marks[0]
+		if is_instance_valid(old["node"]):
+			(old["node"] as Node).queue_free()
+		_scorch_marks.remove_at(0)
+	var mi := MeshInstance3D.new()
+	var pm := PlaneMesh.new()
+	var d: float = randf_range(1.45, 1.95)
+	pm.size = Vector2(d, d)
+	mi.mesh = pm
+	var smat: ShaderMaterial = _create_scorch_shader()
+	mi.material_override = smat
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	mi.position = Vector3(sx, 0.021, sz)
+	mi.rotation.y = randf() * TAU
+	_fx_root.add_child(mi)
+	_scorch_marks.append({"node": mi, "mat": smat, "life": 12.0, "max_life": 12.0})
+
+
 func _step_fx(delta: float) -> void:
+	for i in range(_fading_warns.size() - 1, -1, -1):
+		var fw: Dictionary = _fading_warns[i]
+		fw["life"] = float(fw["life"]) - delta
+		var fn := fw.get("node", null) as Node3D
+		if float(fw["life"]) <= 0.0 or not is_instance_valid(fn):
+			if is_instance_valid(fn):
+				fn.queue_free()
+			_fading_warns.remove_at(i)
+		else:
+			var frac: float = clampf(float(fw["life"]) / maxf(float(fw["max_life"]), 0.001), 0.0, 1.0)
+			var sm := fw.get("strip_mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("u_alpha", frac * 0.72)
+			var rm := fw.get("ring_mat", null) as ShaderMaterial
+			if rm != null:
+				rm.set_shader_parameter("u_alpha", frac * 0.85)
+			var fl := fw.get("light", null) as OmniLight3D
+			if is_instance_valid(fl):
+				fl.light_energy = frac * 2.4
+
+	for i in range(_soft_puffs.size() - 1, -1, -1):
+		var pf: Dictionary = _soft_puffs[i]
+		pf["life"] = float(pf["life"]) + delta
+		var pn := pf.get("node", null) as Node3D
+		if float(pf["life"]) >= float(pf["max_life"]) or not is_instance_valid(pn):
+			if is_instance_valid(pn):
+				pn.queue_free()
+			_soft_puffs.remove_at(i)
+		else:
+			var f: float = clampf(float(pf["life"]) / maxf(float(pf["max_life"]), 0.001), 0.0, 1.0)
+			var v: Vector3 = pf["vel"] as Vector3
+			v *= exp(-delta * 2.6)
+			pf["vel"] = v
+			pn.position += v * delta
+			var sc: float = lerpf(float(pf["start_sc"]), float(pf["end_sc"]), sqrt(f))
+			pn.scale = Vector3(sc, sc, sc)
+			var pm := pf.get("mat", null) as ShaderMaterial
+			if pm != null:
+				pm.set_shader_parameter("u_alpha", 1.0 - f * f)
+
+	for i in range(_blast_waves.size() - 1, -1, -1):
+		var bw: Dictionary = _blast_waves[i]
+		bw["life"] = float(bw["life"]) + delta
+		var bn := bw.get("node", null) as Node3D
+		if float(bw["life"]) >= float(bw["max_life"]) or not is_instance_valid(bn):
+			if is_instance_valid(bn):
+				bn.queue_free()
+			_blast_waves.remove_at(i)
+		else:
+			var f: float = clampf(float(bw["life"]) / maxf(float(bw["max_life"]), 0.001), 0.0, 1.0)
+			var sc: float = lerpf(float(bw["start_sc"]), float(bw["end_sc"]), 1.0 - pow(1.0 - f, 2.5))
+			bn.scale = Vector3(sc, sc, sc)
+			var bm := bw.get("mat", null) as ShaderMaterial
+			if bm != null:
+				bm.set_shader_parameter("u_alpha", (1.0 - f) * (1.0 - f))
+
+	for i in range(_flash_lights.size() - 1, -1, -1):
+		var fl: Dictionary = _flash_lights[i]
+		fl["life"] = float(fl["life"]) + delta
+		var ol := fl.get("light", null) as OmniLight3D
+		if float(fl["life"]) >= float(fl["max_life"]) or not is_instance_valid(ol):
+			if is_instance_valid(ol):
+				ol.queue_free()
+			_flash_lights.remove_at(i)
+		else:
+			var f: float = clampf(float(fl["life"]) / maxf(float(fl["max_life"]), 0.001), 0.0, 1.0)
+			ol.light_energy = float(fl["energy"]) * (1.0 - f) * (1.0 - f)
+
+	for i in range(_scorch_marks.size() - 1, -1, -1):
+		var sc: Dictionary = _scorch_marks[i]
+		sc["life"] = float(sc["life"]) - delta
+		var sn := sc.get("node", null) as Node3D
+		if float(sc["life"]) <= 0.0 or not is_instance_valid(sn):
+			if is_instance_valid(sn):
+				sn.queue_free()
+			_scorch_marks.remove_at(i)
+		else:
+			var sm := sc.get("mat", null) as ShaderMaterial
+			if sm != null:
+				sm.set_shader_parameter("u_alpha", clampf(float(sc["life"]) / 3.0, 0.0, 1.0) * 0.72)
+
 	if is_instance_valid(_pedestal_core):
 		_pedestal_core.rotation.y += delta * 1.4
 		_pedestal_core.position.y = 0.08

@@ -66,7 +66,7 @@ func _collect_particles_recursive(node: Node, out: Array[Node], trim_smoke: bool
 		var gp: GPUParticles3D = node
 		gp.emitting = false
 		if trim_smoke and (gp.name == "Upsmoke" or gp.name == "CircleSmoke"):
-			gp.amount = maxi(4, int(gp.amount / 2))
+			gp.amount_ratio = minf(float(gp.amount_ratio), 0.5)
 		out.append(gp)
 	elif node is CPUParticles3D:
 		var cp: CPUParticles3D = node

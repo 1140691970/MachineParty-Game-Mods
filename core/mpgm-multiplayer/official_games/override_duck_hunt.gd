@@ -265,7 +265,10 @@ func spawn_players():
 
 	if GameManager.local_game:
 		local_handler.clear_views()
-	await get_tree().create_timer(1.0, false).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0, false).timeout
 	if not is_inside_tree():
 		return
 

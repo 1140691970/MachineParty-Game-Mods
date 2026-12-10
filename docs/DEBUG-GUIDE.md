@@ -58,8 +58,8 @@ npm run debug:game
 
 # 2. 指定 Mod 小游戏、模拟人数（1~12）与分辨率
 npm run debug:game '--' rail-eist --players=12 --resolution=1280x720
-npm run debug:game '--' template-arena --players=8
-npm run debug:game '--' template-sprint --players=12
+npm run debug:game '--' cut-off-chaos --players=8
+npm run debug:game '--' furnace-tug --players=12
 
 # 3. 显式传入 Godot 与 PCK 路径
 npm run debug:game '--' rail-eist --players=8 --godot="C:\Tools\Godot\Godot_v4.5.2-stable_win64_console.exe" --pck="C:\Program Files (x86)\Steam\steamapps\common\party project\Machine Party_Windows\Machine Party.pck"

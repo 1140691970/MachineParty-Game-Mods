@@ -248,9 +248,20 @@ var _first_finish_time: float = -1.0
 var _finish_counter: int = 0
 var _net_sync_acc: float = 0.0
 var _input_send_accum: float = 0.0
+const MAX_SPARKS := 360
+const MAX_SLAG := 96
+const MAX_IMPACT_LIGHTS := 3
+
 var _mesh_exhaust_smoke: SphereMesh = null
 var _mesh_water_spray: SphereMesh = null
-var _mesh_hit_flash: SphereMesh = null
+var _spark_mmi: MultiMeshInstance3D = null
+var _spark_mm: MultiMesh = null
+var _sparks: Array = []
+var _slag_mmi: MultiMeshInstance3D = null
+var _slag_mm: MultiMesh = null
+var _slags: Array = []
+var _impact_lights: Array = []
+var _scrape_fx_cd: Dictionary = {}
 var _shake_trauma: float = 0.0
 
 var _riders: Dictionary = {}
@@ -269,7 +280,6 @@ var _wrench_projectiles: Array = []
 var _wrench_seq: int = 0
 var _emp_waves: Array = []
 var _smoke_puffs: Array = []
-var _hit_flashes: Array = []
 var _local_punch_queued: int = 0
 var _local_banana_queued: bool = false
 
@@ -1856,7 +1866,14 @@ func _clear_dynamic_nodes() -> void:
 	_scores.clear()
 	_remote_inputs.clear()
 	_smoke_puffs.clear()
-	_hit_flashes.clear()
+	_sparks.clear()
+	_slags.clear()
+	_impact_lights.clear()
+	_scrape_fx_cd.clear()
+	_spark_mmi = null
+	_spark_mm = null
+	_slag_mmi = null
+	_slag_mm = null
 	_wrench_projectiles.clear()
 	_wrench_seq = 0
 	_emp_waves.clear()
@@ -2155,7 +2172,10 @@ func _rpc_consume_wrench(wrench_id: int, victim_pid: int) -> void:
 		if int(wp["id"]) == wrench_id:
 			var n := wp.get("node", null) as Node3D
 			if is_instance_valid(n):
-				_spawn_hit_flash(n.global_position)
+				var v_base := Vector3.ZERO
+				if _riders.has(victim_pid):
+					v_base = Vector3(0.0, 0.0, -float(_riders[victim_pid]["forward_speed"]) * 0.45)
+				_spawn_impact_sparks(n.global_position + Vector3(0.0, 0.15, 0.0), Vector3(0.0, 0.55, 0.85), v_base, 1.25, 32, true, true)
 				n.queue_free()
 			_wrench_projectiles.remove_at(i)
 			break
@@ -2251,6 +2271,11 @@ func _rpc_sync_state(race_t: float, cd_left: float, states: Dictionary) -> void:
 			r["draft_active"] = bool(st[15])
 
 
+@rpc("authority", "call_local", "unreliable")
+func _rpc_spawn_spark_burst(pos: Vector3, dir: Vector3, base_vel: Vector3, intensity: float, count: int, with_smoke: bool) -> void:
+	_spawn_impact_sparks(pos, dir, base_vel, intensity, count, intensity >= 0.85, with_smoke)
+
+
 @rpc("authority", "call_local", "reliable")
 func _rpc_on_punch_hit(attacker_pid: int, victim_pid: int, side: int) -> void:
 	if not _riders.has(victim_pid):
@@ -2258,7 +2283,19 @@ func _rpc_on_punch_hit(attacker_pid: int, victim_pid: int, side: int) -> void:
 	var vr: Dictionary = _riders[victim_pid]
 	var vbody := vr["body"] as Node3D
 	if is_instance_valid(vbody):
-		_spawn_hit_flash(vbody.global_position + Vector3(0.0, 1.15, 0.0))
+		var hit_pos: Vector3 = vbody.global_position + Vector3(0.0, 0.88, 0.0)
+		var spray_dir: Vector3 = Vector3(float(side) if side != 0 else 0.7, 0.35, 0.45)
+		if _riders.has(attacker_pid):
+			var abody := _riders[attacker_pid]["body"] as Node3D
+			if is_instance_valid(abody):
+				hit_pos = (abody.global_position + vbody.global_position) * 0.5 + Vector3(0.0, 0.78, 0.0)
+				var diff_x: float = vbody.global_position.x - abody.global_position.x
+				if absf(diff_x) > 0.05:
+					spray_dir.x = signf(diff_x) * 0.85
+		var base_vel := Vector3(0.0, 0.0, -float(vr["forward_speed"]) * 0.42)
+		var cnt: int = 28 if side == 0 else 22
+		var inten: float = 1.15 if side == 0 else 1.0
+		_spawn_impact_sparks(hit_pos, spray_dir, base_vel, inten, cnt, true, side == 0)
 	if victim_pid == _local_pid or attacker_pid == _local_pid:
 		_shake_trauma = maxf(_shake_trauma, 0.42 if victim_pid == _local_pid else 0.22)
 		if _sfx_punch != null:
@@ -2635,6 +2672,9 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 					hit_obs_front = true
 					if fwd > 4.0 and float(r["crash_cd"]) <= 0.0:
 						r["crash_cd"] = 0.35
+						var crash_inten: float = clampf(fwd / 26.0, 0.65, 1.55)
+						var crash_pos: Vector3 = body.global_position + Vector3(0.0, 0.58, -0.95)
+						_emit_spark_burst_synced(crash_pos, Vector3(0.0, 0.48, 0.92), Vector3(lat_vel * 0.3, 0.0, -fwd * 0.18), crash_inten, int(22 + crash_inten * 14.0), true)
 						if bool(r["is_local"]):
 							_shake_trauma = maxf(_shake_trauma, 0.42)
 							if _sfx_punch != null:
@@ -2652,6 +2692,12 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 					break
 				elif absf(nrm.x) > 0.5:
 					hit_obs_side = true
+					if fwd > 5.5:
+						var skey: String = "obs_%d" % int(r["pid"])
+						if float(_scrape_fx_cd.get(skey, 0.0)) <= 0.0:
+							_scrape_fx_cd[skey] = 0.045
+							var side_x: float = -signf(nrm.x) * 0.58
+							_spawn_scrape_sparks(body.global_position + Vector3(side_x, 0.42, 0.15), Vector3(signf(nrm.x) * 0.55, 0.32, 0.95), Vector3(0.0, 0.0, -fwd * 0.35), clampf(fwd / 30.0, 0.45, 1.0))
 
 		# 动态横穿叉车碰撞判定
 		if not hit_obs_front and float(r["crash_cd"]) <= 0.0 and not bool(r["finished"]):
@@ -2663,6 +2709,7 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 					fwd = 0.0
 					body.position.z = float(hz["z"]) + float(hz["half_d"]) + 1.15
 					r["hit_stun_timer"] = maxf(float(r["hit_stun_timer"]), 0.45)
+					_emit_spark_burst_synced(body.global_position + Vector3(0.0, 0.62, -0.95), Vector3(0.0, 0.52, 0.88), Vector3(0.0, 0.0, -fwd * 0.15), 1.45, 36, true)
 					if bool(r["is_local"]):
 						_shake_trauma = maxf(_shake_trauma, 0.48)
 						if _sfx_punch != null:
@@ -2909,6 +2956,13 @@ func _apply_rider_separation(delta: float) -> void:
 				var step: float = minf(overlap, 5.8 * delta)
 				bi.position.x = clampf(bi.position.x + push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
 				bj.position.x = clampf(bj.position.x - push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
+				var max_spd_pair: float = maxf(float(ri["forward_speed"]), float(rj["forward_speed"]))
+				if absf(dx) < 1.42 and max_spd_pair > 8.0:
+					var pkey: String = "pair_%d_%d" % [mini(int(ri["pid"]), int(rj["pid"])), maxi(int(ri["pid"]), int(rj["pid"]))]
+					if float(_scrape_fx_cd.get(pkey, 0.0)) <= 0.0:
+						_scrape_fx_cd[pkey] = 0.055
+						var mid_p: Vector3 = (bi.global_position + bj.global_position) * 0.5 + Vector3(0.0, 0.52, 0.15)
+						_spawn_scrape_sparks(mid_p, Vector3(randf_range(-0.45, 0.45), 0.38, 1.0), Vector3(0.0, 0.0, -max_spd_pair * 0.4), clampf(max_spd_pair / 34.0, 0.45, 0.95))
 
 
 # ===========================================================================
@@ -3131,12 +3185,21 @@ func _update_rider_visuals(r: Dictionary, delta: float) -> void:
 			r["smoke_acc"] = 0.0
 			var body := r["body"] as Node3D
 			if is_instance_valid(body):
+				var v_fwd := Vector3(0.0, 0.0, -fwd * 0.35)
 				if float(r["nitro_timer"]) > 0.0 or float(r["boost_timer"]) > 0.0:
-					_spawn_hit_flash(body.global_position + Vector3(randf_range(-0.24, 0.24), 0.42, 1.18))
+					_spawn_nitro_exhaust_fx(body.global_position + Vector3(randf_range(-0.26, 0.26), 0.42, 1.16), v_fwd, float(r["nitro_timer"]) > 0.0)
 				elif float(r["slip_timer"]) > 0.0:
 					_spawn_water_spray(body.global_position + Vector3(randf_range(-0.45, 0.45), 0.22, 0.95))
 				else:
 					_spawn_exhaust_smoke(body.global_position + Vector3(randf_range(-0.34, 0.34), 0.42, 1.05))
+	if fwd > 8.0 and not bool(r["disconnected"]):
+		var rbody := r["body"] as Node3D
+		if is_instance_valid(rbody) and absf(rbody.position.x) >= TRACK_HALF_W - 0.90:
+			var wkey: String = "wall_%d" % int(r["pid"])
+			if float(_scrape_fx_cd.get(wkey, 0.0)) <= 0.0:
+				_scrape_fx_cd[wkey] = 0.042
+				var wall_side: float = signf(rbody.position.x)
+				_spawn_scrape_sparks(rbody.global_position + Vector3(wall_side * 0.56, 0.42, 0.22), Vector3(-wall_side * 0.58, 0.35, 0.96), Vector3(0.0, 0.0, -fwd * 0.38), clampf(fwd / 32.0, 0.5, 1.05))
 
 
 static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
@@ -3189,24 +3252,255 @@ func _spawn_water_spray(pos: Vector3) -> void:
 	_smoke_puffs.append({"node": mi, "life": 0.36, "max_life": 0.36})
 
 
-func _spawn_hit_flash(pos: Vector3) -> void:
-	if _fx_root == null or _hit_flashes.size() >= 24:
+func _emit_spark_burst_synced(pos: Vector3, dir: Vector3, base_vel: Vector3, intensity: float, count: int, with_smoke: bool) -> void:
+	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
+	if has_peer and _is_server_sim:
+		_rpc_spawn_spark_burst.rpc(pos, dir, base_vel, intensity, count, with_smoke)
+	else:
+		_spawn_impact_sparks(pos, dir, base_vel, intensity, count, intensity >= 0.85, with_smoke)
+
+
+func _build_spark_streak_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var hw: float = 0.5
+	# Crossed-quad along Y axis (y=+0.5 is leading head UV.y=0, y=-0.5 is trailing tail UV.y=1)
+	# Quad 1 (XY plane)
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(-hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(Vector3(hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(hw, -0.5, 0.0))
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(-hw, 0.5, 0.0))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(hw, -0.5, 0.0))
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(Vector3(-hw, -0.5, 0.0))
+	# Quad 2 (ZY plane)
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, -hw))
+	st.set_uv(Vector2(1.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, hw))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, hw))
+	st.set_uv(Vector2(0.0, 0.0)); st.add_vertex(Vector3(0.0, 0.5, -hw))
+	st.set_uv(Vector2(1.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, hw))
+	st.set_uv(Vector2(0.0, 1.0)); st.add_vertex(Vector3(0.0, -0.5, -hw))
+	return st.commit()
+
+
+func _create_spark_shader_mat() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
+
+varying vec4 v_custom;
+
+void vertex() {
+	v_custom = INSTANCE_CUSTOM;
+}
+
+void fragment() {
+	float rx = abs(UV.x - 0.5) * 2.0;
+	// Sharp incandescent filament core + soft optical scatter halo (works without post-process glow)
+	float core = exp(-rx * rx * 18.0);
+	float halo = exp(-rx * rx * 2.6) * 0.42;
+	float radial = core + halo;
+
+	// UV.y = 0.0 at leading head, 1.0 at trailing tail
+	float head = smoothstep(0.0, 0.11, UV.y);
+	float tail = pow(clamp(1.0 - UV.y, 0.0, 1.0), 1.7);
+	float shape = radial * head * tail;
+
+	float age = clamp(v_custom.r, 0.0, 1.0);
+	float mode = v_custom.g;
+	float seed = v_custom.b;
+	float boost = v_custom.a;
+
+	// Blackbody cooling curve for steel/titanium friction sparks:
+	// incandescent white-blue -> molten amber-orange -> cherry-red ember -> dark fadeout
+	vec3 c_white = vec3(1.0, 0.97, 0.93);
+	vec3 c_amber = vec3(1.0, 0.46, 0.10);
+	vec3 c_red   = vec3(0.84, 0.14, 0.02);
+
+	vec3 col = mix(c_white, c_amber, smoothstep(0.04, 0.34, age));
+	col = mix(col, c_red, smoothstep(0.38, 0.84, age));
+
+	// Nitro afterburner mode (mode > 0.5)
+	vec3 n_core = vec3(0.76, 0.94, 1.0);
+	vec3 n_tail = vec3(0.22, 0.54, 1.0);
+	vec3 n_col = mix(n_core, n_tail, smoothstep(0.06, 0.72, age));
+	col = mix(col, n_col, step(0.5, mode));
+
+	// Leading tip stays hotter than cooling tail
+	float tip_heat = (1.0 - UV.y) * (1.0 - age);
+	col = mix(col, vec3(1.0, 0.99, 0.97), tip_heat * 0.55 * (1.0 - step(0.5, mode)));
+
+	// High-frequency thermal scintillation as sparks oxidize
+	float flicker = 0.76 + 0.24 * sin(TIME * 54.0 + seed * 47.0 + age * 14.0);
+	float life_alpha = 1.0 - smoothstep(0.58, 1.0, age);
+	float energy = mix(4.6, 1.2, age) * boost * flicker;
+
+	ALBEDO = col * energy;
+	ALPHA = clamp(shape * life_alpha * 1.12, 0.0, 1.0);
+}
+"""
+	var sm := ShaderMaterial.new()
+	sm.shader = sh
+	return sm
+
+
+func _ensure_spark_system() -> bool:
+	if _fx_root == null:
+		return false
+	if not is_instance_valid(_spark_mmi):
+		if not _mesh_cache.has("spark_streak"):
+			_mesh_cache["spark_streak"] = _build_spark_streak_mesh()
+		if not _mat_cache.has("spark_shader"):
+			_mat_cache["spark_shader"] = _create_spark_shader_mat()
+		_spark_mm = MultiMesh.new()
+		_spark_mm.transform_format = MultiMesh.TRANSFORM_3D
+		_spark_mm.use_custom_data = true
+		_spark_mm.mesh = _mesh_cache["spark_streak"] as ArrayMesh
+		_spark_mm.instance_count = MAX_SPARKS
+		_spark_mm.visible_instance_count = 0
+		_spark_mmi = MultiMeshInstance3D.new()
+		_spark_mmi.name = "SparkMultiMesh"
+		_spark_mmi.multimesh = _spark_mm
+		_spark_mmi.material_override = _mat_cache["spark_shader"] as Material
+		_spark_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_spark_mmi.custom_aabb = AABB(Vector3(-80.0, -20.0, -3600.0), Vector3(160.0, 100.0, 3800.0))
+		_fx_root.add_child(_spark_mmi)
+
+	if not is_instance_valid(_slag_mmi):
+		if not _mesh_cache.has("slag_chip"):
+			var bm := BoxMesh.new()
+			bm.size = Vector3(0.06, 0.025, 0.09)
+			_mesh_cache["slag_chip"] = bm
+		if not _mat_cache.has("slag_mat"):
+			_mat_cache["slag_mat"] = _pbr_mat(Color("#2a2623"), 0.55, 0.78, 0, 0.0, 0.0, Color("#d94b16"), 0.75, 1.0)
+		_slag_mm = MultiMesh.new()
+		_slag_mm.transform_format = MultiMesh.TRANSFORM_3D
+		_slag_mm.mesh = _mesh_cache["slag_chip"] as BoxMesh
+		_slag_mm.instance_count = MAX_SLAG
+		_slag_mm.visible_instance_count = 0
+		_slag_mmi = MultiMeshInstance3D.new()
+		_slag_mmi.name = "SlagMultiMesh"
+		_slag_mmi.multimesh = _slag_mm
+		_slag_mmi.material_override = _mat_cache["slag_mat"] as Material
+		_slag_mmi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		_slag_mmi.custom_aabb = AABB(Vector3(-80.0, -20.0, -3600.0), Vector3(160.0, 100.0, 3800.0))
+		_fx_root.add_child(_slag_mmi)
+
+	if _impact_lights.is_empty():
+		for _li in range(MAX_IMPACT_LIGHTS):
+			var ol := OmniLight3D.new()
+			ol.light_color = Color(1.0, 0.68, 0.34)
+			ol.light_energy = 0.0
+			ol.omni_range = 5.2
+			ol.omni_attenuation = 1.85
+			ol.shadow_enabled = false
+			ol.visible = false
+			_fx_root.add_child(ol)
+			_impact_lights.append({"light": ol, "life": 0.0, "max_life": 0.09})
+	return true
+
+
+func _trigger_impact_light(pos: Vector3, intensity: float) -> void:
+	if _impact_lights.is_empty():
 		return
-	if not _mat_cache.has("punch_flash"):
-		_mat_cache["punch_flash"] = _pbr_mat(Color("#ffaa33"), 0.1, 0.0, 0, 0.0, 0.0, Color("#ff6611"), 4.2, 0.85)
-	if _mesh_hit_flash == null:
-		_mesh_hit_flash = SphereMesh.new()
-		_mesh_hit_flash.radius = 0.34
-		_mesh_hit_flash.height = 0.68
-		_mesh_hit_flash.radial_segments = 10
-		_mesh_hit_flash.rings = 6
-	var mi := MeshInstance3D.new()
-	mi.mesh = _mesh_hit_flash
-	mi.material_override = _mat_cache["punch_flash"]
-	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.position = pos
-	_fx_root.add_child(mi)
-	_hit_flashes.append({"node": mi, "life": 0.18})
+	var best_idx: int = 0
+	var min_life: float = 999.0
+	for i in range(_impact_lights.size()):
+		var il: Dictionary = _impact_lights[i]
+		if float(il["life"]) < min_life:
+			min_life = float(il["life"])
+			best_idx = i
+	var slot: Dictionary = _impact_lights[best_idx]
+	var ol := slot["light"] as OmniLight3D
+	if is_instance_valid(ol):
+		ol.position = pos + Vector3(0.0, 0.25, 0.0)
+		ol.light_energy = clampf(3.6 * intensity, 1.8, 6.2)
+		ol.visible = true
+		slot["life"] = 0.085
+		slot["max_life"] = 0.085
+
+
+func _push_spark(pos: Vector3, vel: Vector3, max_life: float, width: float, len_mult: float, mode: float = 0.0, boost: float = 1.0, bounces: int = 0) -> void:
+	if _sparks.size() >= MAX_SPARKS:
+		return
+	_sparks.append({
+		"pos": pos,
+		"vel": vel,
+		"life": 0.0,
+		"max_life": max_life,
+		"width": width,
+		"len_mult": len_mult,
+		"mode": mode,
+		"seed": randf(),
+		"boost": boost,
+		"bounces": bounces,
+	})
+
+
+func _spawn_impact_sparks(pos: Vector3, dir: Vector3, base_vel: Vector3, intensity: float = 1.0, count: int = 24, with_light: bool = true, with_smoke: bool = false) -> void:
+	if not _ensure_spark_system():
+		return
+	var n_dir: Vector3 = dir.normalized() if dir.length_squared() > 0.001 else Vector3(0.0, 0.5, 0.85).normalized()
+	var ref_up: Vector3 = Vector3.UP if absf(n_dir.y) < 0.9 else Vector3.RIGHT
+	var tan_u: Vector3 = n_dir.cross(ref_up).normalized()
+	var tan_v: Vector3 = tan_u.cross(n_dir).normalized()
+
+	for i in range(count):
+		if _sparks.size() >= MAX_SPARKS:
+			break
+		var spread: float = randf_range(0.12, 1.05)
+		var phi: float = randf() * TAU
+		var cone_dir: Vector3 = (n_dir + (tan_u * cos(phi) + tan_v * sin(phi)) * spread).normalized()
+		var spd: float = randf_range(9.5, 25.5) * clampf(0.75 + intensity * 0.35, 0.7, 1.45)
+		var vel: Vector3 = base_vel + cone_dir * spd + Vector3(0.0, randf_range(1.2, 4.5), 0.0)
+		var ml: float = randf_range(0.18, 0.44) * clampf(0.85 + intensity * 0.2, 0.8, 1.35)
+		var w: float = randf_range(0.055, 0.095)
+		_push_spark(pos + Vector3(randf_range(-0.14, 0.14), randf_range(-0.08, 0.14), randf_range(-0.14, 0.14)), vel, ml, w, randf_range(0.85, 1.35), 0.0, randf_range(0.9, 1.35) * clampf(intensity, 0.75, 1.35), 0)
+
+	if with_light:
+		_trigger_impact_light(pos, intensity)
+
+	if with_smoke:
+		var slag_cnt: int = mini(int(4 + intensity * 4.0), MAX_SLAG - _slags.size())
+		for _si in range(slag_cnt):
+			var sv: Vector3 = base_vel + n_dir * randf_range(4.5, 11.5) + Vector3(randf_range(-4.0, 4.0), randf_range(2.5, 6.8), randf_range(-3.0, 3.0))
+			_slags.append({
+				"pos": pos,
+				"vel": sv,
+				"rot": Vector3(randf() * TAU, randf() * TAU, randf() * TAU),
+				"rot_vel": Vector3(randf_range(-16.0, 16.0), randf_range(-16.0, 16.0), randf_range(-16.0, 16.0)),
+				"life": 0.0,
+				"max_life": randf_range(0.32, 0.58),
+				"scale": randf_range(0.7, 1.35),
+			})
+		for _fi in range(2):
+			_spawn_exhaust_smoke(pos + Vector3(randf_range(-0.28, 0.28), randf_range(0.0, 0.25), randf_range(-0.25, 0.25)))
+
+
+func _spawn_scrape_sparks(pos: Vector3, tangent_dir: Vector3, base_vel: Vector3, intensity: float = 0.7) -> void:
+	if not _ensure_spark_system():
+		return
+	var n_dir: Vector3 = tangent_dir.normalized() if tangent_dir.length_squared() > 0.001 else Vector3(0.0, 0.35, 1.0).normalized()
+	var cnt: int = int(clampf(4.0 + intensity * 5.0, 4.0, 10.0))
+	for _i in range(cnt):
+		if _sparks.size() >= MAX_SPARKS:
+			break
+		var jitter := Vector3(randf_range(-0.42, 0.42), randf_range(-0.12, 0.45), randf_range(-0.25, 0.25))
+		var spd: float = randf_range(7.0, 17.5) * clampf(0.75 + intensity * 0.3, 0.7, 1.25)
+		var vel: Vector3 = base_vel + (n_dir + jitter).normalized() * spd
+		_push_spark(pos + Vector3(randf_range(-0.08, 0.08), randf_range(-0.05, 0.1), randf_range(-0.12, 0.12)), vel, randf_range(0.14, 0.32), randf_range(0.048, 0.078), randf_range(0.8, 1.2), 0.0, randf_range(0.85, 1.25), 0)
+
+
+func _spawn_nitro_exhaust_fx(pos: Vector3, base_vel: Vector3, is_nitro: bool) -> void:
+	if not _ensure_spark_system():
+		return
+	var cnt: int = 4 if is_nitro else 2
+	for _i in range(cnt):
+		if _sparks.size() >= MAX_SPARKS:
+			break
+		var vel: Vector3 = base_vel + Vector3(randf_range(-1.4, 1.4), randf_range(-0.3, 1.1), randf_range(9.0, 16.0))
+		var mode_val: float = 1.0 if is_nitro else 0.0
+		_push_spark(pos, vel, randf_range(0.09, 0.17), randf_range(0.06, 0.10), 1.1, mode_val, 1.15 if is_nitro else 0.9, 1)
 
 
 func _step_fx(delta: float) -> void:
@@ -3235,17 +3529,104 @@ func _step_fx(delta: float) -> void:
 			var s: float = 1.0 + (1.0 - float(sp["life"]) / float(sp["max_life"])) * 1.6
 			n.scale = Vector3(s, s, s)
 
-	for i in range(_hit_flashes.size() - 1, -1, -1):
-		var hf: Dictionary = _hit_flashes[i]
-		hf["life"] = float(hf["life"]) - delta
-		var n := hf["node"] as Node3D
-		if float(hf["life"]) <= 0.0 or not is_instance_valid(n):
-			if is_instance_valid(n):
-				n.queue_free()
-			_hit_flashes.remove_at(i)
+	for sk_k in _scrape_fx_cd.keys():
+		var nxt_cd: float = float(_scrape_fx_cd[sk_k]) - delta
+		if nxt_cd <= 0.0:
+			_scrape_fx_cd.erase(sk_k)
 		else:
-			var sc: float = 1.0 + (0.18 - float(hf["life"])) * 4.5
-			n.scale = Vector3(sc, sc, sc)
+			_scrape_fx_cd[sk_k] = nxt_cd
+
+	for il_raw in _impact_lights:
+		var il: Dictionary = il_raw
+		var l_rem: float = float(il["life"]) - delta
+		var ol := il["light"] as OmniLight3D
+		if l_rem <= 0.0:
+			il["life"] = 0.0
+			if is_instance_valid(ol):
+				ol.visible = false
+		else:
+			il["life"] = l_rem
+			if is_instance_valid(ol):
+				var frac: float = l_rem / maxf(float(il["max_life"]), 0.001)
+				ol.light_energy = ol.light_energy * clampf(frac * 0.35 + 0.65, 0.0, 1.0)
+
+	var drag_k: float = exp(-delta * 2.35)
+	for i in range(_sparks.size() - 1, -1, -1):
+		var spk: Dictionary = _sparks[i]
+		var life_new: float = float(spk["life"]) + delta
+		var max_l: float = float(spk["max_life"])
+		if life_new >= max_l:
+			var last_idx: int = _sparks.size() - 1
+			if i != last_idx:
+				_sparks[i] = _sparks[last_idx]
+			_sparks.pop_back()
+			continue
+		spk["life"] = life_new
+		var vel: Vector3 = spk["vel"] as Vector3
+		vel.y -= 16.5 * delta
+		vel *= drag_k
+		var pos: Vector3 = (spk["pos"] as Vector3) + vel * delta
+		if pos.y <= 0.025 and vel.y < 0.0:
+			pos.y = 0.025
+			vel.y = -vel.y * randf_range(0.28, 0.50)
+			vel.x = vel.x * 0.80 + randf_range(-1.3, 1.3)
+			vel.z = vel.z * 0.80 + randf_range(-1.3, 1.3)
+			var b_cnt: int = int(spk["bounces"])
+			if b_cnt == 0 and float(spk["mode"]) < 0.5 and randf() < 0.22 and _sparks.size() < MAX_SPARKS - 2:
+				_push_spark(pos, Vector3(vel.x + randf_range(-3.2, 3.2), randf_range(1.5, 4.2), vel.z + randf_range(-3.2, 3.2)), randf_range(0.08, 0.16), 0.042, 0.75, 0.0, 0.9, 1)
+			spk["bounces"] = b_cnt + 1
+		spk["pos"] = pos
+		spk["vel"] = vel
+
+	if is_instance_valid(_spark_mm):
+		var active_cnt: int = mini(_sparks.size(), MAX_SPARKS)
+		_spark_mm.visible_instance_count = active_cnt
+		for idx in range(active_cnt):
+			var spk: Dictionary = _sparks[idx]
+			var vel: Vector3 = spk["vel"] as Vector3
+			var spd: float = vel.length()
+			var dir: Vector3 = (vel / spd) if spd > 0.001 else Vector3.UP
+			var ref_v: Vector3 = Vector3.UP if absf(dir.y) < 0.92 else Vector3.RIGHT
+			var right_v: Vector3 = dir.cross(ref_v).normalized()
+			var fwd_v: Vector3 = right_v.cross(dir).normalized()
+			var len_s: float = clampf(spd * 0.032 * float(spk["len_mult"]), 0.065, 0.95)
+			var wid_s: float = float(spk["width"])
+			var b := Basis(right_v * wid_s, dir * len_s, fwd_v * wid_s)
+			var center_p: Vector3 = (spk["pos"] as Vector3) - dir * (len_s * 0.35)
+			_spark_mm.set_instance_transform(idx, Transform3D(b, center_p))
+			var age_n: float = clampf(float(spk["life"]) / maxf(float(spk["max_life"]), 0.001), 0.0, 1.0)
+			_spark_mm.set_instance_custom_data(idx, Color(age_n, float(spk["mode"]), float(spk["seed"]), float(spk["boost"])))
+
+	for i in range(_slags.size() - 1, -1, -1):
+		var sl: Dictionary = _slags[i]
+		var l_new: float = float(sl["life"]) + delta
+		if l_new >= float(sl["max_life"]):
+			var last_s: int = _slags.size() - 1
+			if i != last_s:
+				_slags[i] = _slags[last_s]
+			_slags.pop_back()
+			continue
+		sl["life"] = l_new
+		var svel: Vector3 = sl["vel"] as Vector3
+		svel.y -= 18.0 * delta
+		var spos: Vector3 = (sl["pos"] as Vector3) + svel * delta
+		if spos.y <= 0.02 and svel.y < 0.0:
+			spos.y = 0.02
+			svel.y = -svel.y * 0.35
+			svel.x *= 0.72
+			svel.z *= 0.72
+		sl["pos"] = spos
+		sl["vel"] = svel
+		sl["rot"] = (sl["rot"] as Vector3) + (sl["rot_vel"] as Vector3) * delta
+
+	if is_instance_valid(_slag_mm):
+		var slag_cnt: int = mini(_slags.size(), MAX_SLAG)
+		_slag_mm.visible_instance_count = slag_cnt
+		for idx in range(slag_cnt):
+			var sl: Dictionary = _slags[idx]
+			var fade_sc: float = float(sl["scale"]) * (1.0 - clampf(float(sl["life"]) / float(sl["max_life"]), 0.0, 1.0) * 0.65)
+			var b := Basis.from_euler(sl["rot"] as Vector3).scaled(Vector3(fade_sc, fade_sc, fade_sc))
+			_slag_mm.set_instance_transform(idx, Transform3D(b, sl["pos"] as Vector3))
 
 	for i in range(_emp_waves.size() - 1, -1, -1):
 		var ew: Dictionary = _emp_waves[i]

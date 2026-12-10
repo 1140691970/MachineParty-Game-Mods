@@ -1,7 +1,7 @@
 {
   "id": "rail-eist",
   "name": "Rail Heist (铁轨夺宝)",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "authors": ["MachineParty Game Mods Team"],
   "license": "GPL-3.0-only",
   "entry": "main.gd",

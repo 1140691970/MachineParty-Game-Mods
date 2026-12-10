@@ -10,7 +10,7 @@ extends Node
 ##   render cleanly on both the loading/briefing screen and the 3D scoreboard!
 
 const MOD_ID := "mpgm-multiplayer"
-const MOD_VERSION := "0.0.3"
+const MOD_VERSION := "0.0.4"
 const META_KEY := &"mpgm_multiplayer"
 const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 
@@ -223,6 +223,8 @@ func _recheck_minigame_load_gate(mg: Node, force_timeout: bool = false) -> void:
 				loaded.append(raw_id)
 			continue
 		if not active_peers.has(nid):
+			if not loaded.has(raw_id) and not loaded.has(nid):
+				loaded.append(raw_id)
 			continue
 		if not loaded.has(raw_id) and not loaded.has(nid):
 			missing_humans += 1
@@ -499,7 +501,7 @@ func _process(delta: float) -> void:
 			if _load_gate_accum >= 0.5:
 				_load_gate_accum = 0.0
 				var elapsed_ms: int = Time.get_ticks_msec() - _minigame_load_started_msec
-				_recheck_minigame_load_gate(_active_minigame, elapsed_ms >= 20000)
+				_recheck_minigame_load_gate(_active_minigame, elapsed_ms >= 12000)
 	elif _active_minigame != null:
 		_active_minigame = null
 		_load_gate_accum = 0.0

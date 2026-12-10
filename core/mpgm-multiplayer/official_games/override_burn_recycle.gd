@@ -499,7 +499,10 @@ func eliminate_players():
 	if seat_to_focus_index >= 0:
 		start_camera_movement_rpc.rpc(seat_to_focus_index)
 
-	await get_tree().create_timer(1.0).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.0).timeout
 	if not is_instance_valid(self) or not is_inside_tree():
 		return
 
@@ -513,20 +516,23 @@ func eliminate_players():
 			active_players[nid].set_eliminated_rpc.rpc()
 		remove_active_player_rpc.rpc(nid)
 
-	await get_tree().create_timer(2.0).timeout
+	tree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(2.0).timeout
 	if not is_instance_valid(self) or not is_inside_tree():
 		return
 	check_game_end()
 
 
 func start_new_round():
-	if multiplayer.is_server() and mpgm_seats > _ORIG_SEATS:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server() and mpgm_seats > _ORIG_SEATS:
 		zz_mpgm_score_board_rpc.rpc(PackedInt32Array(), PackedInt32Array())
 	super()
 
 
 func _mpgm_score_broadcast() -> void:
-	if not multiplayer.is_server() or mpgm_seats <= _ORIG_SEATS:
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server() or mpgm_seats <= _ORIG_SEATS:
 		return
 	var ids := PackedInt32Array()
 	var counts := PackedInt32Array()

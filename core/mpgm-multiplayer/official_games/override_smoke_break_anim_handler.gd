@@ -44,7 +44,10 @@ func pan_trolley_animation_fov():
 			if is_local and mgr.get("camera") != null:
 				if tween_camera_fov != null:
 					tween_camera_fov.kill()
-				tween_camera_fov = get_tree().create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC).set_parallel(true)
+				var tw_tree: SceneTree = get_tree()
+				if tw_tree == null or not is_inside_tree():
+					return
+				tween_camera_fov = tw_tree.create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC).set_parallel(true)
 				var target_fov: float = float(mgr.get("mpgm_trolley_fov")) if mgr.get("mpgm_trolley_fov") != null else 32.0
 				tween_camera_fov.tween_property(mgr.camera, "fov", target_fov, 1.0)
 			return
@@ -64,7 +67,10 @@ func cigarette_finished(on_seat_index: int):
 				anim_player.play(fin_anim)
 			elif anim_player.has_animation("finish_look_left"):
 				anim_player.play("finish_look_left")
-		await get_tree().create_timer(2.8, false).timeout
+		var fin_tree: SceneTree = get_tree()
+		if fin_tree == null or not is_inside_tree():
+			return
+		await fin_tree.create_timer(2.8, false).timeout
 		if is_inside_tree() and anim_player != null and anim_player.has_animation("finish_idle"):
 			anim_player.play("finish_idle", 0.5)
 		return
