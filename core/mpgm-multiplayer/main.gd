@@ -86,6 +86,8 @@ var _loader = null
 var _mod_dir: String = ""
 var _spawn_topup: GDScript = null
 var _net_perf: GDScript = null
+var _remote_smoother_script: GDScript = null
+var _remote_smoother = null
 var _score_balancer: GDScript = null
 var max_players: int = DEFAULT_MAX_PLAYERS
 var allowed_presets: Array = [12]
@@ -131,6 +133,7 @@ func _mod_init(loader) -> void:
 	_load_config()
 	_load_spawn_topup()
 	_load_net_perf()
+	_load_remote_smoother()
 	_load_score_balancer()
 	_publish_meta(loader)
 	_install_ui_overrides(loader)
@@ -311,6 +314,22 @@ func _load_net_perf() -> void:
 		_net_perf = script
 
 
+func _load_remote_smoother() -> void:
+	if _mod_dir.is_empty():
+		return
+	var p: String = _mod_dir.path_join("remote_sync_smoother.gd")
+	if not FileAccess.file_exists(p):
+		return
+	var src: String = FileAccess.get_file_as_string(p)
+	if src.is_empty():
+		return
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() == OK:
+		_remote_smoother_script = script
+		_remote_smoother = _remote_smoother_script.new()
+
+
 func _load_score_balancer() -> void:
 	if _mod_dir.is_empty():
 		return
@@ -346,6 +365,7 @@ func _publish_meta(loader = null) -> void:
 		"max_players": max_players,
 		"spawn_topup": _spawn_topup,
 		"net_perf": _net_perf,
+		"remote_smoother": _remote_smoother,
 		"score_balancer": _score_balancer,
 		"get_max_players": Callable(self, "get_max_players"),
 		"set_max_players": Callable(self, "set_max_players"),
@@ -469,6 +489,8 @@ func _desired_visual_seats(requested_min: int = 0) -> int:
 
 
 func _process(delta: float) -> void:
+	if _remote_smoother != null:
+		_remote_smoother.call("step", delta)
 	if _active_minigame != null and is_instance_valid(_active_minigame) and _active_minigame.is_inside_tree():
 		if _net_perf != null and _net_perf.has_method("sample_fps_and_adapt"):
 			_net_perf.call("sample_fps_and_adapt", _active_minigame, delta)
@@ -481,6 +503,8 @@ func _process(delta: float) -> void:
 	elif _active_minigame != null:
 		_active_minigame = null
 		_load_gate_accum = 0.0
+		if _remote_smoother != null:
+			_remote_smoother.call("prune_invalid")
 
 	if _lobby == null or not is_instance_valid(_lobby):
 		return
@@ -521,6 +545,8 @@ func _on_node_added(node: Node) -> void:
 	if node is MultiplayerSynchronizer:
 		if _net_perf != null:
 			_net_perf.call("tune_synchronizer", node)
+		if _remote_smoother != null:
+			_remote_smoother.call("register_synchronizer", node)
 		return
 	var sc: Script = node.get_script()
 	if sc == null:
@@ -607,6 +633,8 @@ func _attach_score_balancer(minigame_node: Node) -> void:
 
 func _on_lobby_entered(lobby: Node) -> void:
 	_lobby = lobby
+	if _remote_smoother != null:
+		_remote_smoother.call("clear")
 	_seats_synced_target = 0
 	_syncing_seats = false
 	_extra_players.clear()

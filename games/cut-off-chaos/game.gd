@@ -3,12 +3,11 @@ extends Node3D
 ## 《别车大乱斗 / Cut-Off Chaos》（暴力摩托主题 · 暗黑写实工业风多人小游戏）
 ## 支持最多 12 人联机 + 拟人化 AI Bot 补位，严格基于 Godot 4.5 强类型 GDScript。
 ## 核心玩法：
-##   - 400m 长 × 20m 宽工业高架直道（沿 -Z 方向），两侧重型生锈钢护栏、工业厂房、油罐、烟囱、管廊与终点工业龙门架
+##   - 1200m 长 × 20m 宽三段式工业高架直道（沿 -Z 方向）：起步抢道段 / 危险施工段（动态叉车+跳台）/ 终局冲刺段
 ##   - 强制加载《机械狂欢》官方角色模型（main character2.glb + 官方服装/帽子/眼镜）骑乘废土重机车
-##   - CharacterBody3D 街机底盘 + 水平 CapsuleShape3D + 独立 VisualPivot 压弯表现（无 VehicleBody3D）
-##   - W 平滑加速、S 快速刹车（最低 0.0 不倒车）、A/D 随速度自适应横移（高速压弯 / 低速贴边微调）
-##   - 主机同步 round_seed 随机分段路障（每排 1~3 个，恒保证 >= 2 条空道），正面撞停需侧移绕开
-##   - 鼠标左键/右键向左/右贴身挥拳（局部坐标 |x|<=1.6m 且 |z|<=1.4m），命中大幅降速 + 0.65s 加速硬直 + 侧推 0.8m
+##   - CharacterBody3D 街机底盘 + 水平 CapsuleShape3D + 独立 VisualPivot 压弯与飞跃表现（无 VehicleBody3D）
+##   - 以战养速：尾流吸气 + 主动侧撞别车（可把对手别进路障触发地形杀）+ 挥拳命中返加速 + 拼拳弹开
+##   - 工业补给箱（按排名动态权重）：香蕉皮 / 重型扳手 / 过载氮气 / 电磁脉冲 + 地面加速带 + Bot 性格分化
 
 signal round_finished(scores: Dictionary)
 
@@ -54,25 +53,78 @@ const WATER_SPEED_DRAG := 0.45
 const WATER_SPEED_CAP_RATIO := 0.80
 const WATER_DRIFT_SPEED := 3.2
 
-# --- 单次道具：香蕉 / 香蕉皮参数 ---
-const BANANA_START_DIST := 80.0
-const BANANA_ROW_MIN_GAP := 95.0
-const BANANA_ROW_MAX_GAP := 155.0
-const BANANA_PICKUP_RADIUS := 1.60
-const BANANA_PEEL_RADIUS := 1.40
+# --- 三段式赛段阈值 ---
+const STAGE_2_DIST := 400.0
+const STAGE_3_DIST := 850.0
+
+# --- 尾流吸气（Drafting）参数 ---
+const DRAFT_DIST_MIN := 3.2
+const DRAFT_DIST_MAX := 13.5
+const DRAFT_MAX_X := 1.65
+const DRAFT_CHARGE_TIME := 0.90
+const DRAFT_SPEED_BONUS := 0.16
+const DRAFT_FINAL_BONUS := 0.22
+
+# --- 工业补给箱与 4 种道具参数 ---
+const ITEM_NONE := 0
+const ITEM_BANANA := 1
+const ITEM_WRENCH := 2
+const ITEM_NITRO := 3
+const ITEM_EMP := 4
+
+const BANANA_START_DIST := 70.0
+const BANANA_ROW_MIN_GAP := 82.0
+const BANANA_ROW_MAX_GAP := 128.0
+const BANANA_PICKUP_RADIUS := 1.75
+const BANANA_PEEL_RADIUS := 1.45
 const BANANA_SLIP_DURATION := 1.05
 const BANANA_SPEED_MULT := 0.30
 const BANANA_SPEED_CAP_RATIO := 0.28
 
-# --- 贴身挥拳互殴参数（严格基于攻击者局部坐标系） ---
+const WRENCH_SPEED := 58.0
+const WRENCH_MAX_LIFE := 1.80
+const WRENCH_HIT_RADIUS := 1.55
+const WRENCH_HIT_STUN := 0.85
+const WRENCH_SPEED_MULT := 0.32
+
+const NITRO_DURATION := 2.20
+const NITRO_SPEED_MULT := 1.38
+
+const EMP_RADIUS := 4.40
+const EMP_PUSH_DIST := 2.20
+const EMP_STUN_TIME := 0.55
+
+# --- 加速带（Boost Pad）与飞跃跳台（Jump Ramp）参数 ---
+const BOOST_PAD_DURATION := 1.35
+const BOOST_PAD_MULT := 1.28
+const RAMP_LAUNCH_VY := 9.2
+const RAMP_GRAVITY := 21.0
+const RAMP_BOOST_DURATION := 1.00
+const RAMP_BOOST_MULT := 1.18
+
+# --- 贴身挥拳互殴 & 主动侧撞别车（Side-Slam）参数 ---
 const PUNCH_COOLDOWN := 0.45
 const PUNCH_ANIM_TIME := 0.30
-const PUNCH_MAX_X := 1.60
-const PUNCH_MAX_Z := 1.40
+const PUNCH_MAX_X := 1.65
+const PUNCH_MAX_Z := 1.45
 const PUNCH_SPEED_MULT := 0.35
 const PUNCH_SPEED_CAP_RATIO := 0.30
 const PUNCH_HIT_STUN := 0.65
-const PUNCH_PUSH_DIST := 0.80
+const PUNCH_PUSH_DIST := 1.15
+const PUNCH_BOOST_DURATION := 1.25
+const PUNCH_BOOST_MULT := 1.24
+
+const SLAM_REL_LAT_THRESH := 4.2
+const SLAM_COOLDOWN := 0.70
+const SLAM_PUSH_DIST := 1.35
+const SLAM_STUN_TIME := 0.35
+const SLAM_BOOST_DURATION := 0.90
+const SLAM_BOOST_MULT := 1.18
+
+# --- Bot 性格类型 ---
+const BOT_AGGRESSIVE := 0
+const BOT_TRICKSTER := 1
+const BOT_RACER := 2
 
 # --- 联机状态同步频率 ---
 const NET_SYNC_INTERVAL := 0.05
@@ -177,6 +229,8 @@ var _cam: Camera3D = null
 
 var _mat_cache: Dictionary = {}
 var _res_cache: Dictionary = {}
+var _noise_cache: Dictionary = {}
+var _mesh_cache: Dictionary = {}
 var _mp_pck_ready: int = -1
 var _mp_char_scene_cache: PackedScene = null
 var _sfx_punch: AudioStreamPlayer = null
@@ -193,6 +247,10 @@ var _race_elapsed: float = 0.0
 var _first_finish_time: float = -1.0
 var _finish_counter: int = 0
 var _net_sync_acc: float = 0.0
+var _input_send_accum: float = 0.0
+var _mesh_exhaust_smoke: SphereMesh = null
+var _mesh_water_spray: SphereMesh = null
+var _mesh_hit_flash: SphereMesh = null
 var _shake_trauma: float = 0.0
 
 var _riders: Dictionary = {}
@@ -204,6 +262,12 @@ var _water_puddles: Array = []
 var _banana_pickups: Array = []
 var _banana_peels: Array = []
 var _banana_peel_seq: int = 0
+var _boost_pads: Array = []
+var _jump_ramps: Array = []
+var _moving_hazards: Array = []
+var _wrench_projectiles: Array = []
+var _wrench_seq: int = 0
+var _emp_waves: Array = []
 var _smoke_puffs: Array = []
 var _hit_flashes: Array = []
 var _local_punch_queued: int = 0
@@ -213,11 +277,14 @@ var _hud_layer: CanvasLayer = null
 var _center_label: Label = null
 var _speed_label: Label = null
 var _item_label: Label = null
+var _status_label: Label = null
 var _timer_label: Label = null
 var _rank_label: Label = null
 var _dist_label: Label = null
 var _melee_left_lbl: Label = null
 var _melee_right_lbl: Label = null
+var _feed_entries: Array = []
+var _feed_labels: Array = []
 var _vignette: ColorRect = null
 
 
@@ -318,32 +385,40 @@ func _mp_opt(path: String):
 
 
 func _make_noise_tex(seed_val: int, freq: float, as_normal: bool = false, bump: float = 4.0) -> NoiseTexture2D:
+	var key: String = "n_%d_%.3f_%d_%.2f" % [seed_val, freq, 1 if as_normal else 0, bump]
+	if _noise_cache.has(key):
+		return _noise_cache[key] as NoiseTexture2D
 	var fn := FastNoiseLite.new()
 	fn.seed = seed_val
 	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	fn.frequency = freq
-	fn.fractal_octaves = 4
+	fn.fractal_octaves = 2
 	var nt := NoiseTexture2D.new()
-	nt.width = 256
-	nt.height = 256
+	nt.width = 128
+	nt.height = 128
 	nt.seamless = true
 	nt.as_normal_map = as_normal
 	nt.bump_strength = bump
 	nt.noise = fn
+	_noise_cache[key] = nt
 	return nt
 
 
 func _make_rough_tex(seed_val: int, freq: float) -> NoiseTexture2D:
+	var key: String = "r_%d_%.3f" % [seed_val, freq]
+	if _noise_cache.has(key):
+		return _noise_cache[key] as NoiseTexture2D
 	var fn := FastNoiseLite.new()
 	fn.seed = seed_val
 	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
 	fn.frequency = freq
-	fn.fractal_octaves = 4
+	fn.fractal_octaves = 2
 	var nt := NoiseTexture2D.new()
-	nt.width = 256
-	nt.height = 256
+	nt.width = 128
+	nt.height = 128
 	nt.seamless = true
 	nt.noise = fn
+	_noise_cache[key] = nt
 	return nt
 
 
@@ -459,13 +534,21 @@ func _pbr_mat(col: Color, rough: float = 0.84, metal: float = 0.12, noise_seed: 
 	return m
 
 
+func _get_cached_box_mesh(sz: Vector3) -> BoxMesh:
+	var key: String = "b_%.3f_%.3f_%.3f" % [sz.x, sz.y, sz.z]
+	if _mesh_cache.has(key):
+		return _mesh_cache[key] as BoxMesh
+	var bm := BoxMesh.new()
+	bm.size = sz
+	_mesh_cache[key] = bm
+	return bm
+
+
 func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, node_name: String = "") -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
 	if not node_name.is_empty():
 		mi.name = node_name
-	var bm := BoxMesh.new()
-	bm.size = sz
-	mi.mesh = bm
+	mi.mesh = _get_cached_box_mesh(sz)
 	mi.material_override = mat
 	mi.position = pos
 	parent.add_child(mi)
@@ -474,16 +557,38 @@ func _add_box(parent: Node3D, sz: Vector3, pos: Vector3, mat: Material, node_nam
 
 func _add_cyl(parent: Node3D, top_r: float, bot_r: float, h: float, pos: Vector3, mat: Material, segs: int = 14) -> MeshInstance3D:
 	var mi := MeshInstance3D.new()
-	var cm := CylinderMesh.new()
-	cm.top_radius = top_r
-	cm.bottom_radius = bot_r
-	cm.height = h
-	cm.radial_segments = segs
+	var key: String = "c_%.3f_%.3f_%.3f_%d" % [top_r, bot_r, h, segs]
+	var cm: CylinderMesh
+	if _mesh_cache.has(key):
+		cm = _mesh_cache[key] as CylinderMesh
+	else:
+		cm = CylinderMesh.new()
+		cm.top_radius = top_r
+		cm.bottom_radius = bot_r
+		cm.height = h
+		cm.radial_segments = segs
+		_mesh_cache[key] = cm
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = pos
 	parent.add_child(mi)
 	return mi
+
+
+func _add_multimesh_boxes(parent: Node3D, sz: Vector3, mat: Material, positions: Array[Vector3], node_name: String) -> void:
+	if positions.is_empty():
+		return
+	var mm := MultiMesh.new()
+	mm.transform_format = MultiMesh.TRANSFORM_3D
+	mm.mesh = _get_cached_box_mesh(sz)
+	mm.instance_count = positions.size()
+	for i in range(positions.size()):
+		mm.set_instance_transform(i, Transform3D(Basis.IDENTITY, positions[i]))
+	var mmi := MultiMeshInstance3D.new()
+	mmi.name = node_name
+	mmi.multimesh = mm
+	mmi.material_override = mat
+	parent.add_child(mmi)
 
 
 func _build_static_highway() -> void:
@@ -570,29 +675,29 @@ func _build_static_highway() -> void:
 		_add_box(_arena_root, Vector3(0.24, 0.34, total_len), Vector3(s * (TRACK_HALF_W + 0.14), 0.56, mid_z), rust_steel_mat)
 		_add_box(_arena_root, Vector3(0.22, 0.24, total_len), Vector3(s * (TRACK_HALF_W + 0.14), 1.04, mid_z), dark_girder_mat)
 
-	# 沿线高架桥墩、护栏立柱、工业钠灯、高空桁架与跨路工业管廊
+	# 沿线高架桥墩、护栏立柱、工业钠灯、高空桁架与跨路工业管廊（高频重复件使用 MultiMeshInstance3D 合批）
+	var post_positions: Array[Vector3] = []
+	var refl_positions: Array[Vector3] = []
+	var pier_positions: Array[Vector3] = []
+	var lamp_pole_positions: Array[Vector3] = []
+	var lamp_arm_positions: Array[Vector3] = []
+	var lamp_glow_positions: Array[Vector3] = []
 	var z_post: float = 12.0
 	var post_idx: int = 0
 	while z_post >= FINISH_Z - 24.0:
 		for side_i in range(2):
 			var s: float = -1.0 if side_i == 0 else 1.0
-			_add_box(_arena_root, Vector3(0.26, 1.38, 0.26), Vector3(s * (TRACK_HALF_W + 0.26), 0.68, z_post), dark_girder_mat)
+			post_positions.append(Vector3(s * (TRACK_HALF_W + 0.26), 0.68, z_post))
 			if post_idx % 2 == 0:
-				_add_box(_arena_root, Vector3(0.08, 0.20, 0.14), Vector3(s * (TRACK_HALF_W + 0.02), 0.62, z_post), hazard_mat)
+				refl_positions.append(Vector3(s * (TRACK_HALF_W + 0.02), 0.62, z_post))
 
-		# 高架桥混凝土巨型桥墩
 		if post_idx % 4 == 0:
 			for side_i in range(2):
 				var s: float = -1.0 if side_i == 0 else 1.0
-				_add_box(_arena_root, Vector3(1.6, 9.5, 2.2), Vector3(s * 6.8, -6.2, z_post), concrete_mat)
-
-		# 工业钠灯与灯臂
-		if post_idx % 4 == 0:
-			for side_i in range(2):
-				var s: float = -1.0 if side_i == 0 else 1.0
-				_add_box(_arena_root, Vector3(0.32, 7.8, 0.32), Vector3(s * (TRACK_HALF_W + 0.92), 3.9, z_post), dark_girder_mat)
-				_add_box(_arena_root, Vector3(3.1, 0.22, 0.22), Vector3(s * (TRACK_HALF_W - 0.45), 7.65, z_post), rust_steel_mat)
-				_add_box(_arena_root, Vector3(1.15, 0.16, 0.38), Vector3(s * (TRACK_HALF_W - 1.55), 7.48, z_post), lamp_glow_mat)
+				pier_positions.append(Vector3(s * 6.8, -6.2, z_post))
+				lamp_pole_positions.append(Vector3(s * (TRACK_HALF_W + 0.92), 3.9, z_post))
+				lamp_arm_positions.append(Vector3(s * (TRACK_HALF_W - 0.45), 7.65, z_post))
+				lamp_glow_positions.append(Vector3(s * (TRACK_HALF_W - 1.55), 7.48, z_post))
 
 		# 跨路钢结构桁架龙门 + 高空生锈工业管道
 		if post_idx % 6 == 0:
@@ -601,25 +706,31 @@ func _build_static_highway() -> void:
 				_add_box(_arena_root, Vector3(0.75, 9.6, 0.75), Vector3(s * (TRACK_HALF_W + 1.75), 4.6, z_post), dark_girder_mat)
 			_add_box(_arena_root, Vector3(TRACK_WIDTH + 4.2, 0.56, 0.68), Vector3(0.0, 8.9, z_post), dark_girder_mat)
 			_add_box(_arena_root, Vector3(TRACK_WIDTH + 3.6, 0.18, 0.74), Vector3(0.0, 8.52, z_post), hazard_mat)
-			# 桁架上方架设两条跨路粗管道
 			_add_cyl(_arena_root, 0.34, 0.34, TRACK_WIDTH + 10.0, Vector3(0.0, 9.55, z_post - 0.25), pipe_mat, 12).rotation_degrees.z = 90.0
 			_add_cyl(_arena_root, 0.24, 0.24, TRACK_WIDTH + 10.0, Vector3(0.0, 9.48, z_post + 0.35), rust_steel_mat, 12).rotation_degrees.z = 90.0
-
 
 		z_post -= 10.0
 		post_idx += 1
 
+	_add_multimesh_boxes(_arena_root, Vector3(0.26, 1.38, 0.26), dark_girder_mat, post_positions, "GuardrailPostsMM")
+	_add_multimesh_boxes(_arena_root, Vector3(0.08, 0.20, 0.14), hazard_mat, refl_positions, "GuardrailReflectorsMM")
+	_add_multimesh_boxes(_arena_root, Vector3(1.6, 9.5, 2.2), concrete_mat, pier_positions, "BridgePiersMM")
+	_add_multimesh_boxes(_arena_root, Vector3(0.32, 7.8, 0.32), dark_girder_mat, lamp_pole_positions, "LampPolesMM")
+	_add_multimesh_boxes(_arena_root, Vector3(3.1, 0.22, 0.22), rust_steel_mat, lamp_arm_positions, "LampArmsMM")
+	_add_multimesh_boxes(_arena_root, Vector3(1.15, 0.16, 0.38), lamp_glow_mat, lamp_glow_positions, "LampGlowsMM")
+
 	# 周边细腻重工业群落（砖墙厂房、巨型锈蚀油罐、烟囱、集装箱堆场）
 	_build_industrial_surroundings(brick_mat, wall_mat, rust_steel_mat, dark_girder_mat, pipe_mat, window_glow_mat, beacon_red_mat, container_mats)
 
-	# 车道虚线 + 距离标记（300m / 200m / 100m）
+	# 车道虚线（600 段合并为 1 个 MultiMeshInstance3D）+ 距离标记
 	var lane_dividers: Array[float] = [-5.7, -1.9, 1.9, 5.7]
+	var dash_positions: Array[Vector3] = []
 	var z_dash: float = 6.0
 	while z_dash >= FINISH_Z + 4.0:
 		for d_idx in range(lane_dividers.size()):
-			var dx: float = lane_dividers[d_idx]
-			_add_box(_arena_root, Vector3(0.16, 0.02, 3.6), Vector3(dx, 0.015, z_dash), lane_paint_mat)
+			dash_positions.append(Vector3(lane_dividers[d_idx], 0.015, z_dash))
 		z_dash -= 8.0
+	_add_multimesh_boxes(_arena_root, Vector3(0.16, 0.02, 3.6), lane_paint_mat, dash_positions, "LaneDashesMM")
 
 	var font_res = _mp_opt(MP_FONT)
 	for dist_m in [200, 400, 600, 800, 1000]:
@@ -880,6 +991,42 @@ func _build_hud() -> void:
 	_melee_right_lbl.visible = false
 	root_ctrl.add_child(_melee_right_lbl)
 
+	_status_label = Label.new()
+	_status_label.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	_status_label.offset_left = -220
+	_status_label.offset_right = 220
+	_status_label.offset_top = -104
+	_status_label.offset_bottom = -64
+	_status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_status_label.add_theme_font_size_override("font_size", 24)
+	_status_label.add_theme_color_override("font_color", Color("#ffbe4f"))
+	_status_label.add_theme_color_override("font_outline_color", Color.BLACK)
+	_status_label.add_theme_constant_override("outline_size", 6)
+	_status_label.text = ""
+	_status_label.visible = false
+	root_ctrl.add_child(_status_label)
+
+	var feed_box := VBoxContainer.new()
+	feed_box.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	feed_box.offset_left = -430
+	feed_box.offset_right = -20
+	feed_box.offset_top = 64
+	feed_box.offset_bottom = 190
+	feed_box.add_theme_constant_override("separation", 6)
+	root_ctrl.add_child(feed_box)
+	_feed_labels.clear()
+	for _fi in range(3):
+		var fl := Label.new()
+		fl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		fl.add_theme_font_size_override("font_size", 20)
+		fl.add_theme_color_override("font_color", Color("#ffe0a3"))
+		fl.add_theme_color_override("font_outline_color", Color.BLACK)
+		fl.add_theme_constant_override("outline_size", 5)
+		fl.text = ""
+		fl.visible = false
+		feed_box.add_child(fl)
+		_feed_labels.append(fl)
+
 
 # ===========================================================================
 # 3. 每局随机工业障碍物生成（round_seed 同步，恒保 >= 2 条空道）
@@ -893,6 +1040,9 @@ func _clear_obstacles() -> void:
 	_banana_pickups.clear()
 	_banana_peels.clear()
 	_banana_peel_seq = 0
+	_boost_pads.clear()
+	_jump_ramps.clear()
+	_moving_hazards.clear()
 
 
 func _build_obstacles_from_seed(seed_val: int) -> void:
@@ -968,15 +1118,61 @@ func _build_obstacles_from_seed(seed_val: int) -> void:
 		_water_puddles.append({"x": wx, "z": wz_cur, "rx": rx, "rz": rz})
 		wz_cur -= rng.randf_range(WATER_ROW_MIN_GAP, WATER_ROW_MAX_GAP)
 
-	# 在赛道中途随机生成可拾取的 3D 香蕉道具（同 seed 同步）
-	var bz_cur: float = -BANANA_START_DIST - rng.randf_range(10.0, 28.0)
+	# 在赛道三段随机生成工业补给箱（冲刺段更密集，同 seed 同步）
+	var bz_cur: float = -BANANA_START_DIST - rng.randf_range(8.0, 22.0)
 	var b_id: int = 0
-	while bz_cur >= -(TRACK_LENGTH - 60.0):
+	while bz_cur >= -(TRACK_LENGTH - 55.0):
 		var bx: float = LANE_CENTERS[rng.randi_range(0, LANE_CENTERS.size() - 1)]
-		var bnode: Node3D = _spawn_banana_pickup_visual(Vector3(bx, 0.0, bz_cur))
+		var bnode: Node3D = _spawn_supply_crate_visual(Vector3(bx, 0.0, bz_cur))
 		_banana_pickups.append({"id": b_id, "x": bx, "z": bz_cur, "node": bnode, "taken": false})
 		b_id += 1
-		bz_cur -= rng.randf_range(BANANA_ROW_MIN_GAP, BANANA_ROW_MAX_GAP)
+		var dist_now: float = -bz_cur
+		var gap_scale: float = 0.72 if dist_now >= STAGE_3_DIST else 1.0
+		bz_cur -= rng.randf_range(BANANA_ROW_MIN_GAP * gap_scale, BANANA_ROW_MAX_GAP * gap_scale)
+
+	# 生成地面红色工业加速带（优先放在风险更高的中间车道，鼓励抢道别车）
+	var mat_pad_base := _pbr_mat(Color("#2a2422"), 0.78, 0.25)
+	var mat_pad_glow := _pbr_mat(Color("#ff5b24"), 0.25, 0.08, 0, 0.0, 0.0, Color("#ff4714"), 2.4)
+	var pz_cur: float = -95.0 - rng.randf_range(5.0, 25.0)
+	while pz_cur >= -(TRACK_LENGTH - 75.0):
+		var pad_lane: int = rng.randi_range(1, 3) if rng.randf() < 0.75 else (0 if rng.randf() < 0.5 else 4)
+		var px: float = LANE_CENTERS[pad_lane]
+		_spawn_boost_pad_visual(Vector3(px, 0.025, pz_cur), mat_pad_base, mat_pad_glow)
+		_boost_pads.append({"x": px, "z": pz_cur, "half_w": 1.65, "half_d": 3.4})
+		var pad_gap_min: float = 72.0 if (-pz_cur) >= STAGE_3_DIST else 98.0
+		var pad_gap_max: float = 105.0 if (-pz_cur) >= STAGE_3_DIST else 142.0
+		pz_cur -= rng.randf_range(pad_gap_min, pad_gap_max)
+
+	# 中段施工区（400m~850m）生成短斜坡飞跃跳台（可直接飞跃前方路障）
+	var mat_ramp := _mp_tex_mat(MP_TEX_METAL_PLATE, Color("#857b6c"), 0.76, 0.34, Vector3(0.5, 0.5, 0.5), 411, 0.38)
+	var rz_cur: float = -(STAGE_2_DIST + 42.0)
+	while rz_cur >= -(STAGE_3_DIST + 120.0):
+		var rx_lane: float = LANE_CENTERS[rng.randi_range(1, 3)]
+		_spawn_jump_ramp_visual(Vector3(rx_lane, 0.0, rz_cur), mat_ramp, mat_hazard)
+		_jump_ramps.append({"x": rx_lane, "z": rz_cur, "half_w": 1.75, "half_d": 3.0})
+		rz_cur -= rng.randf_range(108.0, 148.0)
+
+	# 中段施工区（400m~850m）生成动态横穿叉车（按 _race_elapsed 确定性巡逻，联机天然同步）
+	var mz_cur: float = -(STAGE_2_DIST + 75.0)
+	var m_idx: int = 0
+	while mz_cur >= -(STAGE_3_DIST - 35.0):
+		var phase: float = rng.randf_range(0.0, TAU)
+		var speed_hz: float = rng.randf_range(0.42, 0.62)
+		var amp_x: float = rng.randf_range(5.6, 7.2)
+		var mnode: Node3D = _spawn_moving_forklift_visual(Vector3(0.0, 0.0, mz_cur), mat_fork_y, mat_dark, mat_rust, mat_beacon)
+		_moving_hazards.append({
+			"id": m_idx,
+			"z": mz_cur,
+			"x": 0.0,
+			"amp": amp_x,
+			"speed": speed_hz,
+			"phase": phase,
+			"half_w": 1.45,
+			"half_d": 1.15,
+			"node": mnode,
+		})
+		m_idx += 1
+		mz_cur -= rng.randf_range(95.0, 125.0)
 
 
 func _make_obstacle_body(pos: Vector3, col_size: Vector3) -> StaticBody3D:
@@ -1016,9 +1212,10 @@ func _spawn_obstacle_barrels(pos: Vector3, mat_r: Material, mat_g: Material, mat
 		_add_cyl(body, 0.40, 0.40, 1.12, bp, bmat, 16)
 		_add_cyl(body, 0.42, 0.42, 0.08, bp + Vector3(0.0, 0.22, 0.0), mat_dark, 16)
 		_add_cyl(body, 0.42, 0.42, 0.08, bp + Vector3(0.0, -0.22, 0.0), mat_dark, 16)
-	# 油桶堆顶部加一枚警示反光环与亮橙安全条，远距离一目了然
-	var warn_ring := _pbr_mat(Color("#c49d4b"), 0.82, 0.05, 407, 0.28, 0.14)
-	_add_cyl(body, 0.43, 0.43, 0.12, Vector3(-0.08, 1.56, 0.05), warn_ring, 16)
+	# 油桶堆顶部加一枚警示反光环与亮橙安全条（共享缓存材质，避免重复烘焙噪声图）
+	if not _mat_cache.has("barrel_warn_ring"):
+		_mat_cache["barrel_warn_ring"] = _pbr_mat(Color("#c49d4b"), 0.82, 0.05, 407, 0.28, 0.14)
+	_add_cyl(body, 0.43, 0.43, 0.12, Vector3(-0.08, 1.56, 0.05), _mat_cache["barrel_warn_ring"] as Material, 16)
 
 
 func _spawn_water_puddle(pos: Vector3, rx: float, rz: float, water_mat: Material, rim_mat: Material) -> void:
@@ -1102,6 +1299,111 @@ func _spawn_banana_peel_visual(pos: Vector3) -> Node3D:
 	return root
 
 
+func _spawn_supply_crate_visual(pos: Vector3) -> Node3D:
+	var mats: Dictionary = _get_banana_mats()
+	if not _mat_cache.has("crate_body"):
+		_mat_cache["crate_body"] = _pbr_mat(Color("#d98b26"), 0.55, 0.25, 622, 0.22, 0.14, Color("#995210"), 0.55)
+		_mat_cache["crate_band"] = _pbr_mat(Color("#1f1c1a"), 0.80, 0.35)
+		_mat_cache["crate_glow"] = _pbr_mat(Color("#ffcf4a"), 0.25, 0.05, 0, 0.0, 0.0, Color("#ffb82e"), 1.8)
+	var root := Node3D.new()
+	root.name = "SupplyCrate"
+	root.position = pos
+	_obstacles_root.add_child(root)
+
+	_add_cyl(root, 0.85, 0.85, 0.018, Vector3(0.0, 0.016, 0.0), mats["ring"], 20)
+
+	var spin := Node3D.new()
+	spin.name = "SpinNode"
+	spin.position = Vector3(0.0, 0.96, 0.0)
+	spin.rotation_degrees = Vector3(14.0, 0.0, 14.0)
+	root.add_child(spin)
+
+	_add_box(spin, Vector3(0.76, 0.76, 0.76), Vector3.ZERO, _mat_cache["crate_body"])
+	_add_box(spin, Vector3(0.80, 0.14, 0.80), Vector3.ZERO, _mat_cache["crate_band"])
+	_add_box(spin, Vector3(0.14, 0.80, 0.80), Vector3.ZERO, _mat_cache["crate_band"])
+	_add_box(spin, Vector3(0.80, 0.80, 0.14), Vector3.ZERO, _mat_cache["crate_band"])
+	_add_box(spin, Vector3(0.32, 0.32, 0.82), Vector3.ZERO, _mat_cache["crate_glow"])
+	_add_box(spin, Vector3(0.82, 0.32, 0.32), Vector3.ZERO, _mat_cache["crate_glow"])
+	return root
+
+
+func _spawn_boost_pad_visual(pos: Vector3, mat_base: Material, mat_glow: Material) -> void:
+	var holder := Node3D.new()
+	holder.name = "BoostPad"
+	holder.position = pos
+	_obstacles_root.add_child(holder)
+
+	_add_box(holder, Vector3(3.1, 0.03, 6.4), Vector3.ZERO, mat_base)
+	for ci in range(3):
+		var cz: float = -1.9 + float(ci) * 1.9
+		var leg_l := _add_box(holder, Vector3(1.15, 0.04, 0.34), Vector3(-0.46, 0.02, cz), mat_glow)
+		leg_l.rotation_degrees.y = -32.0
+		var leg_r := _add_box(holder, Vector3(1.15, 0.04, 0.34), Vector3(0.46, 0.02, cz), mat_glow)
+		leg_r.rotation_degrees.y = 32.0
+
+
+func _spawn_jump_ramp_visual(pos: Vector3, mat_ramp: Material, mat_hazard: Material) -> void:
+	var holder := Node3D.new()
+	holder.name = "JumpRamp"
+	holder.position = pos
+	_obstacles_root.add_child(holder)
+
+	var deck := _add_box(holder, Vector3(3.3, 0.18, 5.6), Vector3(0.0, 0.56, 0.0), mat_ramp)
+	deck.rotation_degrees.x = 12.5
+	_add_box(holder, Vector3(3.36, 0.22, 0.28), Vector3(0.0, 1.12, -2.65), mat_hazard)
+	for sx in [-1.45, 1.45]:
+		_add_box(holder, Vector3(0.24, 1.10, 0.30), Vector3(float(sx), 0.55, -2.55), mat_ramp)
+
+
+func _spawn_moving_forklift_visual(pos: Vector3, mat_y: Material, mat_dark: Material, mat_rust: Material, mat_beacon: Material) -> Node3D:
+	var root := Node3D.new()
+	root.name = "MovingForklift"
+	root.position = pos
+	_obstacles_root.add_child(root)
+
+	var inner := Node3D.new()
+	inner.name = "Model"
+	inner.rotation_degrees.y = 90.0
+	root.add_child(inner)
+
+	_add_box(inner, Vector3(1.85, 0.92, 2.05), Vector3(0.0, 0.70, 0.15), mat_y)
+	_add_box(inner, Vector3(1.65, 0.52, 0.52), Vector3(0.0, 0.72, 1.05), mat_rust)
+	for sx in [-0.74, 0.74]:
+		_add_box(inner, Vector3(0.10, 1.18, 0.10), Vector3(float(sx), 1.56, -0.32), mat_dark)
+		_add_box(inner, Vector3(0.10, 1.18, 0.10), Vector3(float(sx), 1.56, 0.78), mat_dark)
+	_add_box(inner, Vector3(1.65, 0.12, 1.28), Vector3(0.0, 2.16, 0.20), mat_dark)
+	_add_cyl(inner, 0.18, 0.20, 0.28, Vector3(0.0, 2.34, 0.20), mat_beacon, 12)
+	for sx in [-0.48, 0.48]:
+		_add_box(inner, Vector3(0.16, 0.08, 0.90), Vector3(float(sx), 0.18, -1.25), mat_rust)
+	for wx in [-0.90, 0.90]:
+		for wz in [-0.50, 0.80]:
+			var wh := _add_cyl(inner, 0.40, 0.40, 0.28, Vector3(float(wx), 0.40, float(wz)), mat_dark, 12)
+			wh.rotation_degrees.z = 90.0
+	return root
+
+
+func _spawn_wrench_visual(pos: Vector3) -> Node3D:
+	if not _mat_cache.has("wrench_steel"):
+		_mat_cache["wrench_steel"] = _pbr_mat(Color("#d8dde3"), 0.35, 0.82, 0, 0.0, 0.0, Color("#ff8833"), 0.85)
+	var root := Node3D.new()
+	root.name = "WrenchProj"
+	root.position = pos
+	_fx_root.add_child(root)
+	_add_box(root, Vector3(0.22, 0.12, 1.05), Vector3.ZERO, _mat_cache["wrench_steel"])
+	_add_box(root, Vector3(0.56, 0.14, 0.26), Vector3(0.0, 0.0, -0.48), _mat_cache["wrench_steel"])
+	_add_box(root, Vector3(0.46, 0.14, 0.24), Vector3(0.0, 0.0, 0.48), _mat_cache["wrench_steel"])
+	return root
+
+
+func _spawn_emp_wave_visual(pos: Vector3) -> void:
+	if _fx_root == null:
+		return
+	if not _mat_cache.has("emp_ring"):
+		_mat_cache["emp_ring"] = _pbr_mat(Color("#4ad8ff"), 0.15, 0.0, 0, 0.0, 0.0, Color("#24b8ff"), 4.0, 0.62)
+	var mi := _add_cyl(_fx_root, 1.0, 1.0, 0.22, pos + Vector3(0.0, 0.55, 0.0), _mat_cache["emp_ring"], 24)
+	_emp_waves.append({"node": mi, "life": 0.34, "max_life": 0.34})
+
+
 func _spawn_obstacle_forklift(pos: Vector3, mat_y: Material, mat_dark: Material, mat_rust: Material) -> void:
 	var body := _make_obstacle_body(pos, Vector3(2.16, 2.25, 2.90))
 	_add_box(body, Vector3(1.95, 0.95, 2.15), Vector3(0.0, 0.72, 0.25), mat_y)
@@ -1117,7 +1419,9 @@ func _spawn_obstacle_forklift(pos: Vector3, mat_y: Material, mat_dark: Material,
 		for wz in [-0.55, 0.85]:
 			var wh := _add_cyl(body, 0.42, 0.42, 0.30, Vector3(float(wx), 0.42, float(wz)), mat_dark, 14)
 			wh.rotation_degrees.z = 90.0
-	var fork_warn := _pbr_mat(Color("#c49a47"), 0.78, 0.08, 408, 0.25, 0.14)
+	if not _mat_cache.has("forklift_warn"):
+		_mat_cache["forklift_warn"] = _pbr_mat(Color("#c49a47"), 0.78, 0.08, 408, 0.25, 0.14)
+	var fork_warn := _mat_cache["forklift_warn"] as Material
 	_add_box(body, Vector3(1.82, 0.22, 0.08), Vector3(0.0, 0.85, 1.44), fork_warn)
 	_add_cyl(body, 0.14, 0.16, 0.22, Vector3(0.0, 2.38, 0.25), fork_warn, 12)
 
@@ -1289,14 +1593,25 @@ func _build_rider_actor(slot_idx: int, pid: int, nick: String, cust: Array, spaw
 	visual_pivot.name = "VisualPivot"
 	body.add_child(visual_pivot)
 
-	var tint: Color = RIDER_TINTS[slot_idx % RIDER_TINTS.size()]
-	var frame_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color("#5e4334"), 0.58, 0.78, Vector3(0.8, 0.8, 0.8), 501, 0.36)
-	var engine_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color("#3a3a3d"), 0.42, 0.88, Vector3(0.9, 0.9, 0.9), 502, 0.28)
-	var tank_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, tint.darkened(0.15), 0.42, 0.62, Vector3(0.8, 0.8, 0.8), 503, 0.22)
-	var tire_mat := _pbr_mat(Color("#151517"), 0.90, 0.05)
-	var chrome_mat := _pbr_mat(Color("#8c8882"), 0.26, 0.92)
-	var head_glow := _pbr_mat(Color("#ffe5ad"), 0.12, 0.0, 0, 0.0, 0.0, Color("#ffd17a"), 4.2)
-	var tail_glow := _pbr_mat(Color("#ff2211"), 0.18, 0.0, 0, 0.0, 0.0, Color("#ff1808"), 3.2)
+	var tint_idx: int = slot_idx % RIDER_TINTS.size()
+	var tint: Color = RIDER_TINTS[tint_idx]
+	if not _mat_cache.has("bike_frame"):
+		_mat_cache["bike_frame"] = _mp_tex_mat(MP_TEX_HEAVY_RUST, Color("#5e4334"), 0.58, 0.78, Vector3(0.8, 0.8, 0.8), 501, 0.36)
+		_mat_cache["bike_engine"] = _mp_tex_mat(MP_TEX_DARK_METAL, Color("#3a3a3d"), 0.42, 0.88, Vector3(0.9, 0.9, 0.9), 502, 0.28)
+		_mat_cache["bike_tire"] = _pbr_mat(Color("#151517"), 0.90, 0.05)
+		_mat_cache["bike_chrome"] = _pbr_mat(Color("#8c8882"), 0.26, 0.92)
+		_mat_cache["bike_head_glow"] = _pbr_mat(Color("#ffe5ad"), 0.12, 0.0, 0, 0.0, 0.0, Color("#ffd17a"), 4.2)
+		_mat_cache["bike_tail_glow"] = _pbr_mat(Color("#ff2211"), 0.18, 0.0, 0, 0.0, 0.0, Color("#ff1808"), 3.2)
+	var tank_key: String = "bike_tank_%d" % tint_idx
+	if not _mat_cache.has(tank_key):
+		_mat_cache[tank_key] = _mp_tex_mat(MP_TEX_METAL_PLATE, tint.darkened(0.15), 0.42, 0.62, Vector3(0.8, 0.8, 0.8), 503, 0.22)
+	var frame_mat := _mat_cache["bike_frame"] as Material
+	var engine_mat := _mat_cache["bike_engine"] as Material
+	var tank_mat := _mat_cache[tank_key] as Material
+	var tire_mat := _mat_cache["bike_tire"] as Material
+	var chrome_mat := _mat_cache["bike_chrome"] as Material
+	var head_glow := _mat_cache["bike_head_glow"] as Material
+	var tail_glow := _mat_cache["bike_tail_glow"] as Material
 
 	# 精细废土重机车：主车架、V 型双缸发动机块、油箱、挡泥板、皮革坐垫、双镀铬排气管
 	_add_box(visual_pivot, Vector3(0.46, 0.38, 1.42), Vector3(0.0, 0.54, 0.04), frame_mat)
@@ -1353,9 +1668,9 @@ func _build_rider_actor(slot_idx: int, pid: int, nick: String, cust: Array, spaw
 			rig.position = Vector3(0.0, 0.30, 0.28) # 骨盆准确落坐在摩托车坐垫上
 			visual_pivot.add_child(rig)
 			_mp_customize(rig, slot_idx, cust)
-			anim = _mp_setup_anim(rig)
+			anim = rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
 			if anim != null:
-				anim.stop() # 停止站立待机动画，由骨骼姿态精准控制骑坐与官方手臂挥拳
+				anim.stop() # 直接停止自带动画，跳过无用的动画资源加载与复制
 			skel = rig.get_node_or_null("Armature/Skeleton3D") as Skeleton3D
 			if skel != null:
 				bone_map = _cache_rider_bones(skel)
@@ -1542,6 +1857,13 @@ func _clear_dynamic_nodes() -> void:
 	_remote_inputs.clear()
 	_smoke_puffs.clear()
 	_hit_flashes.clear()
+	_wrench_projectiles.clear()
+	_wrench_seq = 0
+	_emp_waves.clear()
+	_feed_entries.clear()
+	for fl in _feed_labels:
+		if is_instance_valid(fl):
+			(fl as Label).visible = false
 
 
 func _mpgm_bot_ids() -> Dictionary:
@@ -1639,7 +1961,20 @@ func start_round(roster: Array) -> void:
 			"slip_timer": 0.0,
 			"slip_dir": 1.0,
 			"has_banana": false,
+			"item_type": ITEM_NONE,
 			"banana_slip_timer": 0.0,
+			"boost_timer": 0.0,
+			"boost_mult": 1.0,
+			"nitro_timer": 0.0,
+			"draft_charge": 0.0,
+			"draft_active": false,
+			"slam_cd": 0.0,
+			"vel_y": 0.0,
+			"airborne": false,
+			"ramp_cd": 0.0,
+			"pad_cd": 0.0,
+			"last_attacker_pid": -1,
+			"last_attacked_timer": 0.0,
 			"smoke_acc": 0.0,
 			"finished": false,
 			"finish_order": 0,
@@ -1647,7 +1982,8 @@ func start_round(roster: Array) -> void:
 			"net_pos": Vector3(sx, 0.05, sz),
 			"bot_target_x": sx,
 			"bot_think_timer": randf_range(0.10, 0.28),
-			"bot_skill": randf_range(0.84, 0.98),
+			"bot_skill": randf_range(0.85, 0.98),
+			"bot_persona": i % 3,
 		}
 
 
@@ -1704,8 +2040,85 @@ func _rpc_client_input(throttle: bool, brake: bool, steer: float, punch_side: in
 	}
 
 
+func _push_event_feed(msg: String) -> void:
+	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
+	if _is_server_sim and has_peer:
+		_rpc_event_feed.rpc(msg)
+	else:
+		_rpc_event_feed(msg)
+
+
 @rpc("authority", "call_local", "reliable")
-func _rpc_pickup_banana(pickup_id: int, picker_pid: int) -> void:
+func _rpc_event_feed(msg: String) -> void:
+	_feed_entries.push_front({"text": msg, "life": 4.2})
+	while _feed_entries.size() > 3:
+		_feed_entries.pop_back()
+
+
+func _item_display_text(item_t: int) -> String:
+	match item_t:
+		ITEM_BANANA:
+			return "道具：香蕉皮  [空格 后抛阴人]"
+		ITEM_WRENCH:
+			return "道具：重型扳手  [空格 前抛砸人]"
+		ITEM_NITRO:
+			return "道具：过载氮气  [空格 霸体冲刺]"
+		ITEM_EMP:
+			return "道具：电磁脉冲  [空格 震开近身]"
+		_:
+			return ""
+
+
+func _get_rider_rank_ratio(pid: int) -> float:
+	if not _riders.has(pid) or _riders.size() <= 1:
+		return 0.5
+	var me: Dictionary = _riders[pid]
+	var mb := me["body"] as CharacterBody3D
+	if not is_instance_valid(mb):
+		return 0.5
+	var ahead_cnt: int = 0
+	for opid in _riders.keys():
+		if opid == pid:
+			continue
+		var orider: Dictionary = _riders[opid]
+		var ob := orider["body"] as CharacterBody3D
+		if is_instance_valid(ob) and ob.position.z < mb.position.z:
+			ahead_cnt += 1
+	return float(ahead_cnt) / float(maxi(1, _riders.size() - 1))
+
+
+func _roll_item_for_rider(pid: int) -> int:
+	# 按排名动态加权：前排偏陷阱/反制，后排偏氮气/前抛扳手
+	var rank_ratio: float = _get_rider_rank_ratio(pid)
+	var roll: float = randf()
+	if rank_ratio <= 0.25:
+		if roll < 0.46:
+			return ITEM_BANANA
+		elif roll < 0.78:
+			return ITEM_EMP
+		elif roll < 0.92:
+			return ITEM_WRENCH
+		return ITEM_NITRO
+	elif rank_ratio >= 0.60:
+		if roll < 0.44:
+			return ITEM_NITRO
+		elif roll < 0.80:
+			return ITEM_WRENCH
+		elif roll < 0.92:
+			return ITEM_EMP
+		return ITEM_BANANA
+	else:
+		if roll < 0.26:
+			return ITEM_BANANA
+		elif roll < 0.54:
+			return ITEM_WRENCH
+		elif roll < 0.78:
+			return ITEM_NITRO
+		return ITEM_EMP
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_pickup_banana(pickup_id: int, picker_pid: int, rolled_item: int = ITEM_BANANA) -> void:
 	for i in range(_banana_pickups.size()):
 		var bp: Dictionary = _banana_pickups[i]
 		if int(bp["id"]) == pickup_id:
@@ -1715,13 +2128,72 @@ func _rpc_pickup_banana(pickup_id: int, picker_pid: int) -> void:
 				n.visible = false
 			break
 	if _riders.has(picker_pid):
-		_riders[picker_pid]["has_banana"] = true
+		_riders[picker_pid]["item_type"] = rolled_item
+		_riders[picker_pid]["has_banana"] = (rolled_item != ITEM_NONE)
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_spawn_wrench(wrench_id: int, pos: Vector3, owner_pid: int) -> void:
+	if _riders.has(owner_pid):
+		_riders[owner_pid]["item_type"] = ITEM_NONE
+		_riders[owner_pid]["has_banana"] = false
+	var wnode: Node3D = _spawn_wrench_visual(pos)
+	_wrench_projectiles.append({
+		"id": wrench_id,
+		"x": pos.x,
+		"z": pos.z,
+		"owner": owner_pid,
+		"life": WRENCH_MAX_LIFE,
+		"node": wnode,
+	})
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_consume_wrench(wrench_id: int, victim_pid: int) -> void:
+	for i in range(_wrench_projectiles.size() - 1, -1, -1):
+		var wp: Dictionary = _wrench_projectiles[i]
+		if int(wp["id"]) == wrench_id:
+			var n := wp.get("node", null) as Node3D
+			if is_instance_valid(n):
+				_spawn_hit_flash(n.global_position)
+				n.queue_free()
+			_wrench_projectiles.remove_at(i)
+			break
+	if victim_pid == _local_pid:
+		_shake_trauma = maxf(_shake_trauma, 0.45)
+		if _sfx_punch != null:
+			_sfx_punch.play()
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_trigger_emp(caster_pid: int, pos: Vector3) -> void:
+	if _riders.has(caster_pid):
+		_riders[caster_pid]["item_type"] = ITEM_NONE
+		_riders[caster_pid]["has_banana"] = false
+	_spawn_emp_wave_visual(pos)
+	if caster_pid == _local_pid:
+		_shake_trauma = maxf(_shake_trauma, 0.25)
+		if _sfx_punch != null:
+			_sfx_punch.play()
+
+
+@rpc("authority", "call_local", "reliable")
+func _rpc_trigger_nitro(caster_pid: int) -> void:
+	if _riders.has(caster_pid):
+		_riders[caster_pid]["item_type"] = ITEM_NONE
+		_riders[caster_pid]["has_banana"] = false
+		_riders[caster_pid]["nitro_timer"] = NITRO_DURATION
+		_riders[caster_pid]["boost_timer"] = maxf(float(_riders[caster_pid]["boost_timer"]), NITRO_DURATION)
+		_riders[caster_pid]["boost_mult"] = maxf(float(_riders[caster_pid]["boost_mult"]), NITRO_SPEED_MULT)
+	if caster_pid == _local_pid:
+		_shake_trauma = maxf(_shake_trauma, 0.22)
 
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_spawn_banana_peel(peel_id: int, pos: Vector3, owner_pid: int) -> void:
 	if _riders.has(owner_pid):
 		_riders[owner_pid]["has_banana"] = false
+		_riders[owner_pid]["item_type"] = ITEM_NONE
 	var pnode: Node3D = _spawn_banana_peel_visual(pos)
 	_banana_peels.append({
 		"id": peel_id,
@@ -1772,6 +2244,11 @@ func _rpc_sync_state(race_t: float, cd_left: float, states: Dictionary) -> void:
 		if st.size() >= 12:
 			r["has_banana"] = bool(st[10])
 			r["banana_slip_timer"] = float(st[11])
+		if st.size() >= 16:
+			r["item_type"] = int(st[12])
+			r["boost_timer"] = float(st[13])
+			r["nitro_timer"] = float(st[14])
+			r["draft_active"] = bool(st[15])
 
 
 @rpc("authority", "call_local", "reliable")
@@ -1780,8 +2257,10 @@ func _rpc_on_punch_hit(attacker_pid: int, victim_pid: int, side: int) -> void:
 		return
 	var vr: Dictionary = _riders[victim_pid]
 	var vbody := vr["body"] as Node3D
+	if is_instance_valid(vbody):
+		_spawn_hit_flash(vbody.global_position + Vector3(0.0, 1.15, 0.0))
 	if victim_pid == _local_pid or attacker_pid == _local_pid:
-		_shake_trauma = maxf(_shake_trauma, 0.36 if victim_pid == _local_pid else 0.16)
+		_shake_trauma = maxf(_shake_trauma, 0.42 if victim_pid == _local_pid else 0.22)
 		if _sfx_punch != null:
 			_sfx_punch.play()
 	if side != 0 and _riders.has(attacker_pid):
@@ -1811,14 +2290,24 @@ func _physics_process(delta: float) -> void:
 	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
 		loc_steer += 1.0
 	var loc_punch: int = _local_punch_queued
-	_local_punch_queued = 0
 	var loc_banana: bool = _local_banana_queued
-	_local_banana_queued = false
 
 	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
 	if not _is_server_sim:
 		if has_peer:
-			_rpc_client_input.rpc_id(1, loc_throttle, loc_brake, loc_steer, loc_punch, loc_banana)
+			_input_send_accum += delta
+			var base_inp: float = 0.033 if _riders.size() <= 8 else 0.045
+			var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
+			var has_action: bool = loc_punch != 0 or loc_banana
+			if has_action or _input_send_accum >= inp_iv:
+				_input_send_accum = 0.0
+				_rpc_client_input.rpc_id(1, loc_throttle, loc_brake, loc_steer, loc_punch, loc_banana)
+				_local_punch_queued = 0
+				_local_banana_queued = false
+		else:
+			_local_punch_queued = 0
+			_local_banana_queued = false
+		_step_moving_hazards()
 		for pid in _riders.keys():
 			var r: Dictionary = _riders[pid]
 			var body := r["body"] as CharacterBody3D
@@ -1829,7 +2318,11 @@ func _physics_process(delta: float) -> void:
 		_update_hud(delta)
 		return
 
+	_local_punch_queued = 0
+	_local_banana_queued = false
 	_race_elapsed += delta
+	_step_moving_hazards()
+	_step_wrench_projectiles(delta)
 	var all_finished: bool = true
 
 	for pid in _riders.keys():
@@ -1882,7 +2375,9 @@ func _physics_process(delta: float) -> void:
 
 	if has_peer:
 		_net_sync_acc += delta
-		if _net_sync_acc >= NET_SYNC_INTERVAL:
+		var base_snap: float = NET_SYNC_INTERVAL if _riders.size() <= 8 else 0.066
+		var snap_iv: float = _get_mpgm_interval("get_snapshot_interval", base_snap)
+		if _net_sync_acc >= snap_iv:
 			_net_sync_acc = 0.0
 			var pack: Dictionary = {}
 			for pid in _riders.keys():
@@ -1900,6 +2395,10 @@ func _physics_process(delta: float) -> void:
 					int(r["finish_order"]),
 					bool(r["has_banana"]),
 					float(r["banana_slip_timer"]),
+					int(r["item_type"]),
+					float(r["boost_timer"]),
+					float(r["nitro_timer"]),
+					bool(r["draft_active"]),
 				]
 			_rpc_sync_state.rpc(_race_elapsed, _countdown_left, pack)
 
@@ -1914,6 +2413,67 @@ func _physics_process(delta: float) -> void:
 # ===========================================================================
 # 8. 单辆摩托街机物理、撞停惩罚与严格局部坐标贴身挥拳
 # ===========================================================================
+func _step_moving_hazards() -> void:
+	for hi in range(_moving_hazards.size()):
+		var hz: Dictionary = _moving_hazards[hi]
+		var nx: float = sin(_race_elapsed * float(hz["speed"]) + float(hz["phase"])) * float(hz["amp"])
+		var prev_x: float = float(hz["x"])
+		hz["x"] = nx
+		var hnode := hz.get("node", null) as Node3D
+		if is_instance_valid(hnode):
+			hnode.position.x = nx
+			var model := hnode.get_node_or_null("Model") as Node3D
+			if model != null and absf(nx - prev_x) > 0.0005:
+				model.rotation_degrees.y = -90.0 if nx > prev_x else 90.0
+
+
+func _step_wrench_projectiles(delta: float) -> void:
+	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
+	for wi in range(_wrench_projectiles.size() - 1, -1, -1):
+		var wp: Dictionary = _wrench_projectiles[wi]
+		wp["life"] = float(wp["life"]) - delta
+		wp["z"] = float(wp["z"]) - WRENCH_SPEED * delta
+		var wnode := wp.get("node", null) as Node3D
+		if is_instance_valid(wnode):
+			wnode.position = Vector3(float(wp["x"]), 0.95, float(wp["z"]))
+			wnode.rotate_y(delta * 16.0)
+		var hit_pid: int = -1
+		var owner_pid: int = int(wp["owner"])
+		for pid in _riders.keys():
+			if pid == owner_pid:
+				continue
+			var vr: Dictionary = _riders[pid]
+			if bool(vr["disconnected"]) or bool(vr["finished"]):
+				continue
+			var vb := vr["body"] as CharacterBody3D
+			if not is_instance_valid(vb) or vb.position.y > 1.35:
+				continue
+			var dx: float = vb.position.x - float(wp["x"])
+			var dz: float = vb.position.z - float(wp["z"])
+			if (dx * dx + dz * dz) <= (WRENCH_HIT_RADIUS * WRENCH_HIT_RADIUS):
+				hit_pid = pid
+				break
+		if hit_pid != -1:
+			var victim: Dictionary = _riders[hit_pid]
+			if float(victim["nitro_timer"]) <= 0.0:
+				victim["forward_speed"] = minf(float(victim["forward_speed"]) * WRENCH_SPEED_MULT, MAX_FORWARD_SPEED * 0.30)
+				victim["hit_stun_timer"] = maxf(float(victim["hit_stun_timer"]), WRENCH_HIT_STUN)
+				victim["last_attacker_pid"] = owner_pid
+				victim["last_attacked_timer"] = 1.6
+			var wid: int = int(wp["id"])
+			var anick: String = str(_riders[owner_pid]["nick"]) if _riders.has(owner_pid) else "车手"
+			var vnick: String = str(victim["nick"])
+			_push_event_feed("%s 甩出扳手砸翻了 %s！" % [anick, vnick])
+			if has_peer:
+				_rpc_consume_wrench.rpc(wid, hit_pid)
+			else:
+				_rpc_consume_wrench(wid, hit_pid)
+		elif float(wp["life"]) <= 0.0 or float(wp["z"]) < FINISH_Z - 10.0:
+			if is_instance_valid(wnode):
+				wnode.queue_free()
+			_wrench_projectiles.remove_at(wi)
+
+
 func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: float, punch_side: int, drop_banana: bool, delta: float) -> void:
 	var body := r["body"] as CharacterBody3D
 	if not is_instance_valid(body):
@@ -1925,6 +2485,14 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 	r["crash_cd"] = maxf(0.0, float(r["crash_cd"]) - delta)
 	r["slip_timer"] = maxf(0.0, float(r["slip_timer"]) - delta)
 	r["banana_slip_timer"] = maxf(0.0, float(r["banana_slip_timer"]) - delta)
+	r["boost_timer"] = maxf(0.0, float(r["boost_timer"]) - delta)
+	r["nitro_timer"] = maxf(0.0, float(r["nitro_timer"]) - delta)
+	r["slam_cd"] = maxf(0.0, float(r["slam_cd"]) - delta)
+	r["ramp_cd"] = maxf(0.0, float(r["ramp_cd"]) - delta)
+	r["pad_cd"] = maxf(0.0, float(r["pad_cd"]) - delta)
+	r["last_attacked_timer"] = maxf(0.0, float(r["last_attacked_timer"]) - delta)
+	if float(r["boost_timer"]) <= 0.0:
+		r["boost_mult"] = 1.0
 
 	# 检测是否驶过积水滩 -> 触发轻微打滑与小幅降速
 	var in_water: bool = false
@@ -1935,24 +2503,84 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 		if (dx_w * dx_w + dz_w * dz_w) <= 1.05:
 			in_water = true
 			break
-	if in_water and float(r["forward_speed"]) > 4.0:
+	var is_airborne: bool = bool(r["airborne"]) or body.position.y > 0.25
+	var nitro_on: bool = float(r["nitro_timer"]) > 0.0
+	if in_water and not is_airborne and not nitro_on and float(r["forward_speed"]) > 4.0:
 		if float(r["slip_timer"]) <= 0.05:
 			r["slip_dir"] = -1.0 if (randf() < 0.5) else 1.0
 		r["slip_timer"] = WATER_SLIP_DURATION
 
-	var fwd: float = float(r["forward_speed"])
-	var banana_slipping: bool = float(r["banana_slip_timer"]) > 0.0
-	var stunned: bool = float(r["hit_stun_timer"]) > 0.0 or banana_slipping
-	var max_spd: float = MAX_FORWARD_SPEED * (float(r["bot_skill"]) if bool(r["is_bot"]) else 1.0)
+	# 尾流吸气（Drafting）检测：紧跟前车正后方自动蓄能提速，把车群吸回贴身肉搏
+	var drafting_now: bool = false
+	var my_pid_d: int = int(r["pid"])
+	if float(r["forward_speed"]) > 13.0 and not bool(r["finished"]):
+		for opid in _riders.keys():
+			if opid == my_pid_d:
+				continue
+			var orider: Dictionary = _riders[opid]
+			if bool(orider["disconnected"]) or bool(orider["finished"]):
+				continue
+			var ob := orider["body"] as CharacterBody3D
+			if not is_instance_valid(ob):
+				continue
+			var dz_ahead: float = body.position.z - ob.position.z
+			if dz_ahead >= DRAFT_DIST_MIN and dz_ahead <= DRAFT_DIST_MAX and absf(body.position.x - ob.position.x) <= DRAFT_MAX_X:
+				drafting_now = true
+				break
+	if drafting_now:
+		r["draft_charge"] = minf(DRAFT_CHARGE_TIME, float(r["draft_charge"]) + delta)
+	else:
+		r["draft_charge"] = maxf(0.0, float(r["draft_charge"]) - delta * 1.4)
+	var draft_active: bool = float(r["draft_charge"]) >= (DRAFT_CHARGE_TIME * 0.65)
+	r["draft_active"] = draft_active
 
+	# 加速带检测
+	if not is_airborne and float(r["pad_cd"]) <= 0.0 and not bool(r["finished"]):
+		for pi in range(_boost_pads.size()):
+			var pad: Dictionary = _boost_pads[pi]
+			if absf(body.position.x - float(pad["x"])) <= float(pad["half_w"]) and absf(body.position.z - float(pad["z"])) <= float(pad["half_d"]):
+				r["pad_cd"] = 0.65
+				r["boost_timer"] = maxf(float(r["boost_timer"]), BOOST_PAD_DURATION)
+				r["boost_mult"] = maxf(float(r["boost_mult"]), BOOST_PAD_MULT)
+				if bool(r["is_local"]):
+					_shake_trauma = maxf(_shake_trauma, 0.16)
+				break
+
+	# 短斜坡飞跃跳台检测
+	if not is_airborne and float(r["ramp_cd"]) <= 0.0 and float(r["forward_speed"]) > 12.0 and not bool(r["finished"]):
+		for ri in range(_jump_ramps.size()):
+			var rmp: Dictionary = _jump_ramps[ri]
+			if absf(body.position.x - float(rmp["x"])) <= float(rmp["half_w"]) and absf(body.position.z - float(rmp["z"])) <= float(rmp["half_d"]):
+				r["ramp_cd"] = 1.25
+				r["vel_y"] = RAMP_LAUNCH_VY
+				r["airborne"] = true
+				r["boost_timer"] = maxf(float(r["boost_timer"]), RAMP_BOOST_DURATION)
+				r["boost_mult"] = maxf(float(r["boost_mult"]), RAMP_BOOST_MULT)
+				if bool(r["is_local"]):
+					_shake_trauma = maxf(_shake_trauma, 0.22)
+				break
+
+	var fwd: float = float(r["forward_speed"])
+	var banana_slipping: bool = float(r["banana_slip_timer"]) > 0.0 and not nitro_on
+	var stunned: bool = (float(r["hit_stun_timer"]) > 0.0 or banana_slipping) and not nitro_on
+	var max_spd: float = MAX_FORWARD_SPEED * (float(r["bot_skill"]) if bool(r["is_bot"]) else 1.0)
+	if float(r["boost_timer"]) > 0.0:
+		max_spd *= maxf(1.0, float(r["boost_mult"]))
+	if draft_active:
+		var d_bonus: float = DRAFT_FINAL_BONUS if (-body.position.z) >= STAGE_3_DIST else DRAFT_SPEED_BONUS
+		max_spd *= (1.0 + d_bonus)
+
+	var eff_accel: float = ACCEL_RATE * (1.45 if (float(r["boost_timer"]) > 0.0 or draft_active) else 1.0)
 	if brake:
 		fwd = maxf(0.0, fwd - BRAKE_DECEL * delta)
 	elif throttle and not stunned:
-		fwd = minf(max_spd, fwd + ACCEL_RATE * delta)
+		fwd = minf(max_spd, fwd + eff_accel * delta)
 	else:
 		fwd = maxf(0.0, fwd - COAST_DECEL * delta)
+	if fwd > max_spd:
+		fwd = lerpf(fwd, max_spd, clampf(delta * 3.2, 0.0, 1.0))
 
-	var is_slipping: bool = float(r["slip_timer"]) > 0.0 or banana_slipping
+	var is_slipping: bool = (float(r["slip_timer"]) > 0.0 or banana_slipping) and not nitro_on and not is_airborne
 	if is_slipping and fwd > 5.0:
 		# 驶过积水滩：速度略微下降一点点（不会骤停），并施加横向水滑漂移感
 		var water_cap: float = max_spd * WATER_SPEED_CAP_RATIO
@@ -1969,8 +2597,25 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 	var lat_resp: float = 5.0 if is_slipping else 12.0
 	var lat_vel: float = lerpf(float(r["lateral_vel"]), target_lat, clampf(delta * lat_resp, 0.0, 1.0))
 
-	body.velocity = Vector3(lat_vel, -9.8 if not body.is_on_floor() else 0.0, -fwd)
-	body.move_and_slide()
+	var vy: float = float(r["vel_y"])
+	if bool(r["airborne"]) or body.position.y > 0.05:
+		vy -= RAMP_GRAVITY * delta
+		body.position.y += vy * delta
+		if body.position.y <= 0.0:
+			body.position.y = 0.0
+			vy = 0.0
+			r["airborne"] = false
+			if bool(r["is_local"]):
+				_shake_trauma = maxf(_shake_trauma, 0.14)
+	r["vel_y"] = vy
+
+	# 空中飞跃时直接越过地面障碍，落地恢复正常碰撞
+	if bool(r["airborne"]) and body.position.y > 0.45:
+		body.position.x += lat_vel * delta
+		body.position.z -= fwd * delta
+	else:
+		body.velocity = Vector3(lat_vel, -9.8 if not body.is_on_floor() else 0.0, -fwd)
+		body.move_and_slide()
 
 	var clamped_x: float = clampf(body.position.x, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
 	if absf(body.position.x - clamped_x) > 0.001:
@@ -1980,25 +2625,50 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 
 	var hit_obs_front: bool = false
 	var hit_obs_side: bool = false
-	for ci in range(body.get_slide_collision_count()):
-		var col: KinematicCollision3D = body.get_slide_collision(ci)
-		var collider := col.get_collider()
-		if collider is Node and (collider as Node).is_in_group("obstacle"):
-			var nrm: Vector3 = col.get_normal()
-			if nrm.z > 0.45:
-				hit_obs_front = true
-				if fwd > 4.0 and float(r["crash_cd"]) <= 0.0:
-					r["crash_cd"] = 0.35
+	if not (bool(r["airborne"]) and body.position.y > 0.45):
+		for ci in range(body.get_slide_collision_count()):
+			var col: KinematicCollision3D = body.get_slide_collision(ci)
+			var collider := col.get_collider()
+			if collider is Node and (collider as Node).is_in_group("obstacle"):
+				var nrm: Vector3 = col.get_normal()
+				if nrm.z > 0.45:
+					hit_obs_front = true
+					if fwd > 4.0 and float(r["crash_cd"]) <= 0.0:
+						r["crash_cd"] = 0.35
+						if bool(r["is_local"]):
+							_shake_trauma = maxf(_shake_trauma, 0.42)
+							if _sfx_punch != null:
+								_sfx_punch.play()
+						# 地形杀判定：刚被对手别车/挥拳命中 1.6s 内撞上路障
+						var killer_pid: int = int(r["last_attacker_pid"])
+						if float(r["last_attacked_timer"]) > 0.0 and killer_pid != -1 and _riders.has(killer_pid):
+							r["last_attacked_timer"] = 0.0
+							var kr: Dictionary = _riders[killer_pid]
+							kr["boost_timer"] = maxf(float(kr["boost_timer"]), 1.15)
+							kr["boost_mult"] = maxf(float(kr["boost_mult"]), PUNCH_BOOST_MULT)
+							_push_event_feed("%s 把 %s 硬生生别进了路障！" % [str(kr["nick"]), str(r["nick"])])
+					fwd = 0.0
+					body.position.z += 0.32
+					break
+				elif absf(nrm.x) > 0.5:
+					hit_obs_side = true
+
+		# 动态横穿叉车碰撞判定
+		if not hit_obs_front and float(r["crash_cd"]) <= 0.0 and not bool(r["finished"]):
+			for hi in range(_moving_hazards.size()):
+				var hz: Dictionary = _moving_hazards[hi]
+				if absf(body.position.z - float(hz["z"])) <= (float(hz["half_d"]) + 0.85) and absf(body.position.x - float(hz["x"])) <= (float(hz["half_w"]) + 0.65):
+					hit_obs_front = true
+					r["crash_cd"] = 0.55
+					fwd = 0.0
+					body.position.z = float(hz["z"]) + float(hz["half_d"]) + 1.15
+					r["hit_stun_timer"] = maxf(float(r["hit_stun_timer"]), 0.45)
 					if bool(r["is_local"]):
-						_shake_trauma = maxf(_shake_trauma, 0.42)
+						_shake_trauma = maxf(_shake_trauma, 0.48)
 						if _sfx_punch != null:
 							_sfx_punch.play()
-				fwd = 0.0
-				# 正面撞停后轻微后退分离 0.32m，保证车头脱离障碍边缘，按 A/D 立刻丝滑横移绕开
-				body.position.z += 0.32
-				break
-			elif absf(nrm.x) > 0.5:
-				hit_obs_side = true
+					_push_event_feed("%s 迎头撞上了施工横穿叉车！" % str(r["nick"]))
+					break
 
 	# 极端贴边兜底：若低速时侧面擦挂障碍且玩家正在按 A/D 试图脱困，自动轻推退离障碍边缘
 	if not hit_obs_front and hit_obs_side and fwd < 2.5 and absf(steer) > 0.05:
@@ -2018,10 +2688,10 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 	if punch_side != 0 and float(r["punch_cd"]) <= 0.0 and not bool(r["finished"]):
 		_execute_punch(r, punch_side)
 
-	# 拾取赛道上的香蕉道具（限持 1 个）
+	# 拾取赛道上的工业补给箱（按当前排名动态抽取 4 种道具之一）
 	var my_pid: int = int(r["pid"])
 	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
-	if not bool(r["has_banana"]) and not bool(r["finished"]):
+	if int(r["item_type"]) == ITEM_NONE and not bool(r["finished"]):
 		for bp_idx in range(_banana_pickups.size()):
 			var bp: Dictionary = _banana_pickups[bp_idx]
 			if bool(bp["taken"]):
@@ -2029,23 +2699,66 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 			var dx_b: float = body.position.x - float(bp["x"])
 			var dz_b: float = body.position.z - float(bp["z"])
 			if (dx_b * dx_b + dz_b * dz_b) <= (BANANA_PICKUP_RADIUS * BANANA_PICKUP_RADIUS):
+				var rolled: int = _roll_item_for_rider(my_pid)
 				if has_peer:
-					_rpc_pickup_banana.rpc(int(bp["id"]), my_pid)
+					_rpc_pickup_banana.rpc(int(bp["id"]), my_pid, rolled)
 				else:
-					_rpc_pickup_banana(int(bp["id"]), my_pid)
+					_rpc_pickup_banana(int(bp["id"]), my_pid, rolled)
 				break
 
-	# 按空格施放：在原地/车尾正后方丢下一枚香蕉皮（单次消耗）
-	if drop_banana and bool(r["has_banana"]) and not bool(r["finished"]):
-		_banana_peel_seq += 1
-		var drop_pos := Vector3(body.position.x, 0.02, body.position.z + 1.85)
-		if has_peer:
-			_rpc_spawn_banana_peel.rpc(_banana_peel_seq, drop_pos, my_pid)
-		else:
-			_rpc_spawn_banana_peel(_banana_peel_seq, drop_pos, my_pid)
+	# 按空格施放当前道具（香蕉皮 / 重型扳手 / 过载氮气 / 电磁脉冲）
+	var cur_item: int = int(r["item_type"])
+	if drop_banana and cur_item != ITEM_NONE and not bool(r["finished"]):
+		if cur_item == ITEM_BANANA:
+			_banana_peel_seq += 1
+			var drop_pos := Vector3(body.position.x, 0.02, body.position.z + 1.85)
+			if has_peer:
+				_rpc_spawn_banana_peel.rpc(_banana_peel_seq, drop_pos, my_pid)
+			else:
+				_rpc_spawn_banana_peel(_banana_peel_seq, drop_pos, my_pid)
+		elif cur_item == ITEM_WRENCH:
+			_wrench_seq += 1
+			var launch_pos := Vector3(body.position.x, 0.95, body.position.z - 2.2)
+			if has_peer:
+				_rpc_spawn_wrench.rpc(_wrench_seq, launch_pos, my_pid)
+			else:
+				_rpc_spawn_wrench(_wrench_seq, launch_pos, my_pid)
+		elif cur_item == ITEM_NITRO:
+			if has_peer:
+				_rpc_trigger_nitro.rpc(my_pid)
+			else:
+				_rpc_trigger_nitro(my_pid)
+			_push_event_feed("%s 开启过载氮气狂飙！" % str(r["nick"]))
+		elif cur_item == ITEM_EMP:
+			if has_peer:
+				_rpc_trigger_emp.rpc(my_pid, body.global_position)
+			else:
+				_rpc_trigger_emp(my_pid, body.global_position)
+			var emp_hits: int = 0
+			for opid in _riders.keys():
+				if opid == my_pid:
+					continue
+				var vr: Dictionary = _riders[opid]
+				if bool(vr["disconnected"]) or bool(vr["finished"]):
+					continue
+				var vb := vr["body"] as CharacterBody3D
+				if not is_instance_valid(vb):
+					continue
+				var dist_e: float = Vector2(vb.position.x - body.position.x, vb.position.z - body.position.z).length()
+				if dist_e <= EMP_RADIUS:
+					emp_hits += 1
+					var pdir: float = 1.0 if vb.position.x >= body.position.x else -1.0
+					vb.position.x = clampf(vb.position.x + pdir * EMP_PUSH_DIST, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+					if float(vr["nitro_timer"]) <= 0.0:
+						vr["forward_speed"] = float(vr["forward_speed"]) * 0.55
+						vr["hit_stun_timer"] = maxf(float(vr["hit_stun_timer"]), EMP_STUN_TIME)
+						vr["last_attacker_pid"] = my_pid
+						vr["last_attacked_timer"] = 1.6
+			if emp_hits > 0:
+				_push_event_feed("%s 释放电磁脉冲震飞了 %d 名对手！" % [str(r["nick"]), emp_hits])
 
-	# 检测是否碾压到其他玩家丢下的香蕉皮 -> 剧烈打滑并大幅降速
-	if not bool(r["finished"]):
+	# 检测是否碾压到香蕉皮（空中飞跃或氮气霸体免疫）
+	if not bool(r["finished"]) and not bool(r["airborne"]) and float(r["nitro_timer"]) <= 0.0:
 		for pi in range(_banana_peels.size() - 1, -1, -1):
 			var pl: Dictionary = _banana_peels[pi]
 			if int(pl["owner"]) == my_pid and float(pl["grace"]) > 0.0:
@@ -2057,6 +2770,9 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 				r["forward_speed"] = minf(cur_s * BANANA_SPEED_MULT, MAX_FORWARD_SPEED * BANANA_SPEED_CAP_RATIO)
 				r["banana_slip_timer"] = BANANA_SLIP_DURATION
 				r["slip_dir"] = -1.0 if (randf() < 0.5) else 1.0
+				var owner_id: int = int(pl["owner"])
+				var onick: String = str(_riders[owner_id]["nick"]) if _riders.has(owner_id) else "神秘车手"
+				_push_event_feed("%s 踩中了 %s 的香蕉皮原地打转！" % [str(r["nick"]), onick])
 				var pid_hit: int = int(pl["id"])
 				if has_peer:
 					_rpc_consume_banana_peel.rpc(pid_hit, my_pid)
@@ -2097,13 +2813,33 @@ func _execute_punch(attacker: Dictionary, side: int) -> void:
 	if best_vpid != -1:
 		var victim: Dictionary = _riders[best_vpid]
 		var vbody := victim["body"] as CharacterBody3D
-		var cur_v: float = float(victim["forward_speed"])
-		victim["forward_speed"] = minf(cur_v * PUNCH_SPEED_MULT, MAX_FORWARD_SPEED * PUNCH_SPEED_CAP_RATIO)
-		victim["hit_stun_timer"] = PUNCH_HIT_STUN
-		if is_instance_valid(vbody):
-			var push_x: float = float(side) * PUNCH_PUSH_DIST
-			vbody.position.x = clampf(vbody.position.x + push_x, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
-		if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+		var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
+		# 对拼判定：双方几乎同时出拳 -> 拼拳弹开
+		if float(victim["punch_anim"]) > 0.12 and float(victim["nitro_timer"]) <= 0.0:
+			if is_instance_valid(vbody):
+				vbody.position.x = clampf(vbody.position.x + float(side) * 0.85, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+				abody.position.x = clampf(abody.position.x - float(side) * 0.85, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+			_push_event_feed("%s 与 %s 硬碰硬拼拳弹开！" % [str(attacker["nick"]), str(victim["nick"])])
+			if has_peer:
+				_rpc_on_punch_hit.rpc(apid, best_vpid, side)
+			else:
+				_rpc_on_punch_hit(apid, best_vpid, side)
+			return
+
+		# 正常挥拳命中：攻击者立刻获得“以战养速”爆发加速！
+		attacker["boost_timer"] = maxf(float(attacker["boost_timer"]), PUNCH_BOOST_DURATION)
+		attacker["boost_mult"] = maxf(float(attacker["boost_mult"]), PUNCH_BOOST_MULT)
+
+		if float(victim["nitro_timer"]) <= 0.0:
+			var cur_v: float = float(victim["forward_speed"])
+			victim["forward_speed"] = minf(cur_v * PUNCH_SPEED_MULT, MAX_FORWARD_SPEED * PUNCH_SPEED_CAP_RATIO)
+			victim["hit_stun_timer"] = PUNCH_HIT_STUN
+			victim["last_attacker_pid"] = apid
+			victim["last_attacked_timer"] = 1.6
+			if is_instance_valid(vbody):
+				var push_x: float = float(side) * PUNCH_PUSH_DIST
+				vbody.position.x = clampf(vbody.position.x + push_x, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+		if has_peer:
 			_rpc_on_punch_hit.rpc(apid, best_vpid, side)
 		else:
 			_rpc_on_punch_hit(apid, best_vpid, side)
@@ -2112,6 +2848,7 @@ func _execute_punch(attacker: Dictionary, side: int) -> void:
 func _apply_rider_separation(delta: float) -> void:
 	var pids: Array = _riders.keys()
 	var n: int = pids.size()
+	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
 	for i in range(n):
 		var ri: Dictionary = _riders[pids[i]]
 		if bool(ri["disconnected"]):
@@ -2126,14 +2863,50 @@ func _apply_rider_separation(delta: float) -> void:
 			var bj := rj["body"] as CharacterBody3D
 			if not is_instance_valid(bj):
 				continue
+			if absf(bi.position.y - bj.position.y) > 0.9:
+				continue
 			var dz: float = absf(bi.position.z - bj.position.z)
 			var dx: float = bi.position.x - bj.position.x
-			if dz < 1.95 and absf(dx) < 1.38:
+			if dz < 2.05 and absf(dx) < 1.48:
 				var push_dir: float = 1.0 if dx >= 0.0 else -1.0
 				if absf(dx) < 0.05:
 					push_dir = 1.0 if ((i + j) % 2 == 0) else -1.0
-				var overlap: float = (1.38 - absf(dx)) * 0.5
-				var step: float = minf(overlap, 5.5 * delta)
+
+				# 主动侧撞别车（Side-Slam）判定：高速横向切入或氮气霸体撞击
+				var lat_i: float = float(ri["lateral_vel"])
+				var lat_j: float = float(rj["lateral_vel"])
+				var i_into_j: bool = (dx < 0.0 and lat_i > 2.5) or (dx > 0.0 and lat_i < -2.5)
+				var j_into_i: bool = (dx > 0.0 and lat_j > 2.5) or (dx < 0.0 and lat_j < -2.5)
+				var i_nitro: bool = float(ri["nitro_timer"]) > 0.0
+				var j_nitro: bool = float(rj["nitro_timer"]) > 0.0
+				var slammer_idx: int = -1
+				if (i_nitro and not j_nitro) or (i_into_j and absf(lat_i - lat_j) >= SLAM_REL_LAT_THRESH and float(ri["slam_cd"]) <= 0.0 and not j_nitro):
+					slammer_idx = 0
+				elif (j_nitro and not i_nitro) or (j_into_i and absf(lat_j - lat_i) >= SLAM_REL_LAT_THRESH and float(rj["slam_cd"]) <= 0.0 and not i_nitro):
+					slammer_idx = 1
+
+				if slammer_idx != -1 and not bool(ri["finished"]) and not bool(rj["finished"]):
+					var slammer: Dictionary = ri if slammer_idx == 0 else rj
+					var victim: Dictionary = rj if slammer_idx == 0 else ri
+					var vbody: CharacterBody3D = bj if slammer_idx == 0 else bi
+					var slam_dir: float = -push_dir if slammer_idx == 0 else push_dir
+					slammer["slam_cd"] = SLAM_COOLDOWN
+					slammer["boost_timer"] = maxf(float(slammer["boost_timer"]), SLAM_BOOST_DURATION)
+					slammer["boost_mult"] = maxf(float(slammer["boost_mult"]), SLAM_BOOST_MULT)
+					victim["hit_stun_timer"] = maxf(float(victim["hit_stun_timer"]), SLAM_STUN_TIME)
+					victim["forward_speed"] = float(victim["forward_speed"]) * 0.72
+					victim["last_attacker_pid"] = int(slammer["pid"])
+					victim["last_attacked_timer"] = 1.6
+					vbody.position.x = clampf(vbody.position.x + slam_dir * SLAM_PUSH_DIST, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
+					_push_event_feed("%s 狠狠别了 %s 一下！" % [str(slammer["nick"]), str(victim["nick"])])
+					if has_peer:
+						_rpc_on_punch_hit.rpc(int(slammer["pid"]), int(victim["pid"]), 0)
+					else:
+						_rpc_on_punch_hit(int(slammer["pid"]), int(victim["pid"]), 0)
+					continue
+
+				var overlap: float = (1.48 - absf(dx)) * 0.5
+				var step: float = minf(overlap, 5.8 * delta)
 				bi.position.x = clampf(bi.position.x + push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
 				bj.position.x = clampf(bj.position.x - push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
 
@@ -2195,11 +2968,56 @@ func _compute_bot_input(r: Dictionary, delta: float) -> Dictionary:
 					found_ahead = true
 				break
 
+		# 躲避动态横穿叉车
+		if not found_ahead:
+			for hi in range(_moving_hazards.size()):
+				var hz: Dictionary = _moving_hazards[hi]
+				var dist_h: float = bz - float(hz["z"])
+				if dist_h > 0.0 and dist_h < 28.0 and absf(bx - float(hz["x"])) < 2.8:
+					target_x = float(hz["x"]) + (4.2 if float(hz["x"]) < 0.0 else -4.2)
+					found_ahead = true
+					break
+
+		# 按 Bot 性格选择路线：激进别车 / 老六抢箱 / 稳健抢加速带与跳台
+		var persona: int = int(r.get("bot_persona", BOT_RACER))
+		if not found_ahead:
+			if persona == BOT_TRICKSTER and int(r["item_type"]) == ITEM_NONE:
+				for bp_idx in range(_banana_pickups.size()):
+					var bp: Dictionary = _banana_pickups[bp_idx]
+					if bool(bp["taken"]):
+						continue
+					var db: float = bz - float(bp["z"])
+					if db > 4.0 and db < 38.0:
+						target_x = float(bp["x"])
+						found_ahead = true
+						break
+			elif persona == BOT_RACER:
+				for pi in range(_boost_pads.size()):
+					var pad: Dictionary = _boost_pads[pi]
+					var dp: float = bz - float(pad["z"])
+					if dp > 3.0 and dp < 36.0:
+						target_x = float(pad["x"])
+						found_ahead = true
+						break
+			elif persona == BOT_AGGRESSIVE:
+				for opid in _riders.keys():
+					if opid == my_pid:
+						continue
+					var orider: Dictionary = _riders[opid]
+					if bool(orider["disconnected"]) or bool(orider["finished"]):
+						continue
+					var ob := orider["body"] as CharacterBody3D
+					if is_instance_valid(ob) and absf(ob.position.z - bz) < 4.5 and absf(ob.position.x - bx) < 4.8:
+						target_x = ob.position.x + (-1.0 if bx < ob.position.x else 1.0)
+						found_ahead = true
+						break
+
 		if not found_ahead:
 			target_x = clampf(target_x + randf_range(-0.3, 0.3), -TRACK_HALF_W + 1.6, TRACK_HALF_W - 1.6)
 		r["bot_target_x"] = clampf(target_x, -TRACK_HALF_W + 1.3, TRACK_HALF_W - 1.3)
 
 		if float(r["punch_cd"]) <= 0.0:
+			var punch_prob: float = 0.68 if persona == BOT_AGGRESSIVE else (0.45 if persona == BOT_TRICKSTER else 0.32)
 			for opid in _riders.keys():
 				if opid == my_pid:
 					continue
@@ -2211,7 +3029,7 @@ func _compute_bot_input(r: Dictionary, delta: float) -> Dictionary:
 					continue
 				var lp: Vector3 = body.to_local(obody.global_position)
 				if absf(lp.x) <= PUNCH_MAX_X and absf(lp.z) <= PUNCH_MAX_Z:
-					if randf() < 0.42:
+					if randf() < punch_prob:
 						punch_cmd = -1 if lp.x < 0.0 else 1
 						break
 
@@ -2221,12 +3039,32 @@ func _compute_bot_input(r: Dictionary, delta: float) -> Dictionary:
 		steer_cmd = clampf(dx_goal * 0.75, -1.0, 1.0)
 
 	var bot_drop: bool = false
-	if bool(r.get("has_banana", false)) and randf() < 0.04:
+	var cur_item: int = int(r.get("item_type", ITEM_NONE))
+	if cur_item == ITEM_NITRO and fwd > 14.0 and randf() < 0.08:
+		bot_drop = true
+	elif cur_item == ITEM_WRENCH and randf() < 0.08:
 		for opid in _riders.keys():
 			if opid == my_pid:
 				continue
-			var orider: Dictionary = _riders[opid]
-			var ob := orider["body"] as CharacterBody3D
+			var ob := (_riders[opid]["body"]) as CharacterBody3D
+			if is_instance_valid(ob):
+				var dz_front: float = bz - ob.position.z
+				if dz_front > 3.0 and dz_front < 34.0 and absf(ob.position.x - bx) < 2.2:
+					bot_drop = true
+					break
+	elif cur_item == ITEM_EMP and randf() < 0.14:
+		for opid in _riders.keys():
+			if opid == my_pid:
+				continue
+			var ob := (_riders[opid]["body"]) as CharacterBody3D
+			if is_instance_valid(ob) and Vector2(ob.position.x - bx, ob.position.z - bz).length() <= EMP_RADIUS:
+				bot_drop = true
+				break
+	elif cur_item == ITEM_BANANA and randf() < 0.05:
+		for opid in _riders.keys():
+			if opid == my_pid:
+				continue
+			var ob := (_riders[opid]["body"]) as CharacterBody3D
 			if is_instance_valid(ob):
 				var dz_behind: float = ob.position.z - bz
 				if dz_behind > 2.5 and dz_behind < 14.0 and absf(ob.position.x - bx) < 3.0:
@@ -2267,6 +3105,8 @@ func _update_rider_visuals(r: Dictionary, delta: float) -> void:
 		pivot.rotation.y = lerpf(pivot.rotation.y, 0.0, clampf(delta * 10.0, 0.0, 1.0))
 	r["lean"] = lerpf(float(r["lean"]), target_lean, clampf(delta * 11.0, 0.0, 1.0))
 	pivot.rotation.z = float(r["lean"])
+	var target_pitch: float = clampf(float(r.get("vel_y", 0.0)) * 0.038, -0.18, 0.30) if bool(r.get("airborne", false)) else 0.0
+	pivot.rotation.x = lerpf(pivot.rotation.x, target_pitch, clampf(delta * 10.0, 0.0, 1.0))
 
 	var wf := r["wheel_f"] as Node3D
 	var wr := r["wheel_r"] as Node3D
@@ -2291,59 +3131,79 @@ func _update_rider_visuals(r: Dictionary, delta: float) -> void:
 			r["smoke_acc"] = 0.0
 			var body := r["body"] as Node3D
 			if is_instance_valid(body):
-				if float(r["slip_timer"]) > 0.0:
+				if float(r["nitro_timer"]) > 0.0 or float(r["boost_timer"]) > 0.0:
+					_spawn_hit_flash(body.global_position + Vector3(randf_range(-0.24, 0.24), 0.42, 1.18))
+				elif float(r["slip_timer"]) > 0.0:
 					_spawn_water_spray(body.global_position + Vector3(randf_range(-0.45, 0.45), 0.22, 0.95))
 				else:
 					_spawn_exhaust_smoke(body.global_position + Vector3(randf_range(-0.34, 0.34), 0.42, 1.05))
 
 
+static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var fn = (mp as Dictionary).get(method_name, null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return float((fn as Callable).call(fallback))
+	return fallback
+
+
 func _spawn_exhaust_smoke(pos: Vector3) -> void:
-	if _fx_root == null or _smoke_puffs.size() > 75:
+	if _fx_root == null or _smoke_puffs.size() >= 40:
 		return
 	if not _mat_cache.has("exhaust_smoke"):
 		_mat_cache["exhaust_smoke"] = _pbr_mat(Color(0.10, 0.09, 0.09), 0.95, 0.0, 0, 0.0, 0.0, Color.BLACK, 0.0, 0.48)
+	if _mesh_exhaust_smoke == null:
+		_mesh_exhaust_smoke = SphereMesh.new()
+		_mesh_exhaust_smoke.radius = 0.14
+		_mesh_exhaust_smoke.height = 0.28
+		_mesh_exhaust_smoke.radial_segments = 8
+		_mesh_exhaust_smoke.rings = 5
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.14
-	sm.height = 0.28
-	sm.radial_segments = 8
-	sm.rings = 5
-	mi.mesh = sm
+	mi.mesh = _mesh_exhaust_smoke
 	mi.material_override = _mat_cache["exhaust_smoke"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
 	_fx_root.add_child(mi)
 	_smoke_puffs.append({"node": mi, "life": 0.45, "max_life": 0.45})
 
 
 func _spawn_water_spray(pos: Vector3) -> void:
-	if _fx_root == null or _smoke_puffs.size() > 80:
+	if _fx_root == null or _smoke_puffs.size() >= 40:
 		return
 	if not _mat_cache.has("water_spray"):
 		_mat_cache["water_spray"] = _pbr_mat(Color("#c4c9cc"), 0.65, 0.02, 0, 0.0, 0.0, Color.BLACK, 0.0, 0.45)
+	if _mesh_water_spray == null:
+		_mesh_water_spray = SphereMesh.new()
+		_mesh_water_spray.radius = 0.11
+		_mesh_water_spray.height = 0.22
+		_mesh_water_spray.radial_segments = 8
+		_mesh_water_spray.rings = 5
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.11
-	sm.height = 0.22
-	sm.radial_segments = 8
-	sm.rings = 5
-	mi.mesh = sm
+	mi.mesh = _mesh_water_spray
 	mi.material_override = _mat_cache["water_spray"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
 	_fx_root.add_child(mi)
 	_smoke_puffs.append({"node": mi, "life": 0.36, "max_life": 0.36})
 
 
 func _spawn_hit_flash(pos: Vector3) -> void:
-	if _fx_root == null:
+	if _fx_root == null or _hit_flashes.size() >= 24:
 		return
 	if not _mat_cache.has("punch_flash"):
 		_mat_cache["punch_flash"] = _pbr_mat(Color("#ffaa33"), 0.1, 0.0, 0, 0.0, 0.0, Color("#ff6611"), 4.2, 0.85)
+	if _mesh_hit_flash == null:
+		_mesh_hit_flash = SphereMesh.new()
+		_mesh_hit_flash.radius = 0.34
+		_mesh_hit_flash.height = 0.68
+		_mesh_hit_flash.radial_segments = 10
+		_mesh_hit_flash.rings = 6
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.34
-	sm.height = 0.68
-	mi.mesh = sm
+	mi.mesh = _mesh_hit_flash
 	mi.material_override = _mat_cache["punch_flash"]
+	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.position = pos
 	_fx_root.add_child(mi)
 	_hit_flashes.append({"node": mi, "life": 0.18})
@@ -2387,6 +3247,19 @@ func _step_fx(delta: float) -> void:
 			var sc: float = 1.0 + (0.18 - float(hf["life"])) * 4.5
 			n.scale = Vector3(sc, sc, sc)
 
+	for i in range(_emp_waves.size() - 1, -1, -1):
+		var ew: Dictionary = _emp_waves[i]
+		ew["life"] = float(ew["life"]) - delta
+		var n := ew["node"] as Node3D
+		if float(ew["life"]) <= 0.0 or not is_instance_valid(n):
+			if is_instance_valid(n):
+				n.queue_free()
+			_emp_waves.remove_at(i)
+		else:
+			var prog_e: float = 1.0 - float(ew["life"]) / float(ew["max_life"])
+			var sc_e: float = 0.6 + prog_e * EMP_RADIUS
+			n.scale = Vector3(sc_e, 1.0, sc_e)
+
 
 func _update_camera(delta: float) -> void:
 	if _cam == null or not _riders.has(_local_pid):
@@ -2407,15 +3280,22 @@ func _update_camera(delta: float) -> void:
 	var hand_x: float = sin(t_now * 2.1) * 0.055 + sin(t_now * 5.7) * 0.022 * spd_ratio
 	var hand_y: float = cos(t_now * 2.7) * 0.042 + sin(t_now * 8.3) * 0.028 * spd_ratio
 
+	var boost_extra: float = 0.0
+	if float(lr.get("nitro_timer", 0.0)) > 0.0:
+		boost_extra = 9.0
+	elif float(lr.get("boost_timer", 0.0)) > 0.0:
+		boost_extra = 6.0
+	elif bool(lr.get("draft_active", false)):
+		boost_extra = 3.5
+
 	var desired := Vector3(
 		clampf(body.position.x * 0.85, -TRACK_HALF_W + 2.2, TRACK_HALF_W - 2.2) + hand_x,
-		3.95 + spd_ratio * 0.35 + hand_y,
-		body.position.z + 8.4 + spd_ratio * 0.85
+		3.95 + body.position.y * 0.65 + spd_ratio * 0.35 + hand_y,
+		body.position.z + 8.4 + spd_ratio * 0.85 + boost_extra * 0.08
 	)
 	_cam.position = _cam.position.lerp(desired, clampf(delta * 10.0, 0.0, 1.0)) + shake
-	# 35mm 纪实焦段：FOV 56°~62°，无鱼眼畸变与虚假景深虚化
-	_cam.fov = lerpf(_cam.fov, 56.0 + spd_ratio * 6.0, clampf(delta * 6.0, 0.0, 1.0))
-	var look_target := Vector3(body.position.x * 0.90 + hand_x * 0.3, 1.32 + hand_y * 0.25, body.position.z - 14.0)
+	_cam.fov = lerpf(_cam.fov, 56.0 + spd_ratio * 6.0 + boost_extra, clampf(delta * 6.5, 0.0, 1.0))
+	var look_target := Vector3(body.position.x * 0.90 + hand_x * 0.3, 1.32 + body.position.y * 0.5 + hand_y * 0.25, body.position.z - 14.0)
 	_cam.look_at(look_target, Vector3.UP)
 
 
@@ -2452,7 +3332,54 @@ func _update_hud(delta: float) -> void:
 		var slowed: bool = float(lr["hit_stun_timer"]) > 0.0 or float(lr["banana_slip_timer"]) > 0.0
 		_speed_label.add_theme_color_override("font_color", Color("#e85346") if slowed else Color("#f0dec8"))
 	if _item_label != null:
-		_item_label.visible = bool(lr.get("has_banana", false)) and not bool(lr["finished"])
+		var it: int = int(lr.get("item_type", ITEM_NONE))
+		_item_label.visible = (it != ITEM_NONE) and not bool(lr["finished"])
+		if _item_label.visible:
+			_item_label.text = _item_display_text(it)
+			var icol: Color = Color("#e6c347")
+			if it == ITEM_NITRO:
+				icol = Color("#ff6b2b")
+			elif it == ITEM_EMP:
+				icol = Color("#4ad8ff")
+			elif it == ITEM_WRENCH:
+				icol = Color("#d8dde3")
+			_item_label.add_theme_color_override("font_color", icol)
+
+	if _status_label != null:
+		var st_txt: String = ""
+		var st_col: Color = Color("#ffbe4f")
+		if float(lr.get("nitro_timer", 0.0)) > 0.0:
+			st_txt = "⚡ 过载氮气霸体冲刺!"
+			st_col = Color("#ff6b2b")
+		elif bool(lr.get("airborne", false)):
+			st_txt = "▲ 飞跃跳台!"
+			st_col = Color("#ffe066")
+		elif float(lr.get("boost_timer", 0.0)) > 0.0:
+			st_txt = "» 爆发加速!"
+			st_col = Color("#ff9838")
+		elif bool(lr.get("draft_active", false)):
+			st_txt = "» 尾流吸气提速中"
+			st_col = Color("#6be6ff")
+		elif (-lbody.position.z) >= STAGE_3_DIST and not bool(lr["finished"]):
+			st_txt = "★ 终局 350m 狂暴冲刺段!"
+			st_col = Color("#ff5a36")
+		_status_label.text = st_txt
+		_status_label.visible = not st_txt.is_empty()
+		if _status_label.visible:
+			_status_label.add_theme_color_override("font_color", st_col)
+
+	for fi in range(_feed_entries.size() - 1, -1, -1):
+		_feed_entries[fi]["life"] = float(_feed_entries[fi]["life"]) - delta
+		if float(_feed_entries[fi]["life"]) <= 0.0:
+			_feed_entries.remove_at(fi)
+	for li in range(_feed_labels.size()):
+		var fl := _feed_labels[li] as Label
+		if li < _feed_entries.size():
+			fl.text = str(_feed_entries[li]["text"])
+			fl.modulate.a = clampf(float(_feed_entries[li]["life"]) / 1.2, 0.0, 1.0)
+			fl.visible = true
+		else:
+			fl.visible = false
 
 	if _dist_label != null:
 		var prog: int = clampi(int(round(-lbody.position.z)), 0, int(TRACK_LENGTH))
@@ -2481,6 +3408,8 @@ func _update_hud(delta: float) -> void:
 
 	var can_hit_l: bool = false
 	var can_hit_r: bool = false
+	var warn_rear_l: bool = false
+	var warn_rear_r: bool = false
 	if _countdown_left <= 0.0 and not bool(lr["finished"]):
 		for opid in _riders.keys():
 			if opid == _local_pid:
@@ -2497,10 +3426,33 @@ func _update_hud(delta: float) -> void:
 					can_hit_l = true
 				else:
 					can_hit_r = true
+			elif lp.z > 1.4 and lp.z < 9.5 and absf(lp.x) <= 3.6:
+				if lp.x < 0.0:
+					warn_rear_l = true
+				else:
+					warn_rear_r = true
 	if _melee_left_lbl != null:
-		_melee_left_lbl.visible = can_hit_l
+		if can_hit_l:
+			_melee_left_lbl.text = "◄ 左键挥拳"
+			_melee_left_lbl.add_theme_color_override("font_color", Color("#ff5a36"))
+			_melee_left_lbl.visible = true
+		elif warn_rear_l:
+			_melee_left_lbl.text = "◄ 后方逼近"
+			_melee_left_lbl.add_theme_color_override("font_color", Color("#ffbe4f"))
+			_melee_left_lbl.visible = true
+		else:
+			_melee_left_lbl.visible = false
 	if _melee_right_lbl != null:
-		_melee_right_lbl.visible = can_hit_r
+		if can_hit_r:
+			_melee_right_lbl.text = "右键挥拳 ►"
+			_melee_right_lbl.add_theme_color_override("font_color", Color("#ff5a36"))
+			_melee_right_lbl.visible = true
+		elif warn_rear_r:
+			_melee_right_lbl.text = "后方逼近 ►"
+			_melee_right_lbl.add_theme_color_override("font_color", Color("#ffbe4f"))
+			_melee_right_lbl.visible = true
+		else:
+			_melee_right_lbl.visible = false
 
 	if _vignette != null:
 		var target_a: float = 0.28 if float(lr["hit_stun_timer"]) > 0.0 else minf(0.24, _shake_trauma * 0.45)

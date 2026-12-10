@@ -51,6 +51,9 @@ var _round_cfg: Dictionary = {}
 var _map_seed: int = 0
 var _rng := RandomNumberGenerator.new()
 var _sync_accum: float = 0.0
+var _input_send_accum: float = 0.0
+var _last_sent_dir: Vector2 = Vector2.ZERO
+var _last_sent_push: bool = false
 var _local_net_id: int = 1
 
 # ---------------------------------------------------------------- 实体
@@ -847,11 +850,11 @@ func _process(delta: float) -> void:
 
 	if not _is_server_sim:
 		_srv_time_est = maxf(_srv_time_est + delta, _srv_time_est)
-		_read_local_input()
+		_read_local_input(delta)
 
 	if _is_server_sim:
 		_srv_time += delta
-		_read_local_input()
+		_read_local_input(delta)
 		if _phase == PH_PREP:
 			_step_prep(delta)
 		elif _phase == PH_LIVE:
@@ -859,7 +862,8 @@ func _process(delta: float) -> void:
 		if not _standalone_mode:
 			_sync_accum += delta
 			var p_cnt: int = _players.size()
-			var snap_iv: float = float(C.SNAPSHOT_INTERVAL_SEC) if p_cnt <= 8 else (0.066 if p_cnt <= 12 else 0.075)
+			var base_snap: float = float(C.SNAPSHOT_INTERVAL_SEC) if p_cnt <= 8 else (0.066 if p_cnt <= 12 else 0.075)
+			var snap_iv: float = _get_mpgm_interval("get_snapshot_interval", base_snap)
 			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_broadcast_snapshot()
@@ -924,7 +928,17 @@ func _screen_dir_to_world(screen_dir: Vector2) -> Vector2:
 	return world_dir.limit_length(1.0)
 
 
-func _read_local_input() -> void:
+static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var fn = (mp as Dictionary).get(method_name, null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return float((fn as Callable).call(fallback))
+	return fallback
+
+
+func _read_local_input(delta: float = 0.0) -> void:
 	if not _players.has(_local_net_id):
 		return
 	var p: Dictionary = _players[_local_net_id]
@@ -966,8 +980,17 @@ func _read_local_input() -> void:
 	if _is_server_sim:
 		_client_inputs[_local_net_id] = packet
 	else:
-		var seq: int = int(Time.get_ticks_msec())
-		_rpc_client_input.rpc_id(1, dir, aim, jump_edge, push_edge, seq)
+		_input_send_accum += delta
+		var base_inp: float = 0.033 if _players.size() <= 8 else 0.045
+		var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
+		var edge_changed: bool = jump_edge or (push_edge != _last_sent_push)
+		var dir_changed: bool = dir.distance_squared_to(_last_sent_dir) > 0.04
+		if edge_changed or (dir_changed and _input_send_accum >= 0.016) or _input_send_accum >= inp_iv:
+			_input_send_accum = 0.0
+			_last_sent_dir = dir
+			_last_sent_push = push_edge
+			var seq: int = int(Time.get_ticks_msec())
+			_rpc_client_input.rpc_id(1, dir, aim, jump_edge, push_edge, seq)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")

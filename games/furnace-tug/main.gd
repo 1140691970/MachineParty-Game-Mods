@@ -124,12 +124,19 @@ func _mod_init(loader) -> void:
 	_loader = loader
 	_mod_dir = str(loader.dir_of(MOD_ID)) if loader != null and loader.has_method("dir_of") else ""
 	_register_into_hub(loader)
+	if loader != null:
+		if loader.has_method("on_lobby"):
+			loader.on_lobby(func(_lobby): _ensure_default_playlist_entry())
+		if loader.has_method("on_scene_script"):
+			loader.on_scene_script("res://scripts/scenes/game/game.gd", func(_g): _ensure_default_playlist_entry())
+			loader.on_scene_script("res://scenes/local_game/script/local_game.gd", func(_g): _ensure_default_playlist_entry())
 
 
 func _mod_ready(loader) -> void:
 	_loader = loader
 	if _slot_id <= 0:
 		_register_into_hub(loader)
+	_ensure_default_playlist_entry()
 
 
 func _register_into_hub(loader) -> void:
@@ -164,15 +171,59 @@ func _register_into_hub(loader) -> void:
 			res = sdk.register_minigame(spec, loader)
 	if res is Dictionary and bool((res as Dictionary).get("ok", false)):
 		_slot_id = int((res as Dictionary).get("slot_id", -1))
+		_ensure_default_playlist_entry()
 
 
 func get_slot_id() -> int:
 	return _slot_id
 
 
+func _get_globals_node() -> Node:
+	if get_tree() == null or get_tree().root == null:
+		return null
+	return get_tree().root.get_node_or_null("Globals")
+
+
+func _ensure_default_playlist_entry() -> void:
+	if _slot_id <= 0 or _packed_scene == null:
+		return
+	var glb := _get_globals_node()
+	if glb == null:
+		return
+	var default_pl = glb.get("default_playlist")
+	if default_pl is Array:
+		for item in default_pl:
+			if item != null and int(item.get("game_identifier")) == _slot_id:
+				return
+		if ResourceLoader.exists("res://scripts/resources/minigame_list_resource.gd"):
+			var mlr_script = ResourceLoader.load("res://scripts/resources/minigame_list_resource.gd")
+			if mlr_script != null:
+				var mlr = mlr_script.new()
+				mlr.set("game_identifier", _slot_id)
+				mlr.set("total_rounds", DEFAULT_ROUNDS)
+				(default_pl as Array).append(mlr)
+
+
+func _remove_default_playlist_entry() -> void:
+	if _slot_id <= 0:
+		return
+	var glb := _get_globals_node()
+	if glb == null:
+		return
+	var default_pl = glb.get("default_playlist")
+	if default_pl is Array:
+		var arr: Array = default_pl as Array
+		for i in range(arr.size() - 1, -1, -1):
+			var item = arr[i]
+			if item != null and int(item.get("game_identifier")) == _slot_id:
+				arr.remove_at(i)
+
+
 func _exit_tree() -> void:
+	_remove_default_playlist_entry()
 	if Engine.has_meta(&"mpm_core"):
 		var core: Dictionary = Engine.get_meta(&"mpm_core") as Dictionary
 		var unreg_fn = core.get("unregister_minigame", Callable())
 		if unreg_fn is Callable and (unreg_fn as Callable).is_valid():
 			(unreg_fn as Callable).call(MOD_ID)
+	_slot_id = -1

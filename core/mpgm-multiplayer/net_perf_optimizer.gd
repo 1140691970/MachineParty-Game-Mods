@@ -1,24 +1,42 @@
 extends RefCounted
 
 ## MPGM Adaptive Network & Render Performance Optimizer (4-12P)
-## - 1-4P:  Tier 0 (Official vanilla — zero throttling, 100% native smoothness)
-## - 5-8P:  Tier 1 (Balanced — 30Hz player sync, ~18Hz prop sync, 15Hz bot sync)
-## - 9-12P: Tier 2 (Full 12P — ~22Hz player sync, ~13Hz prop sync, 12.5Hz bot sync,
-##          shadow light budget & GPU particle fill-rate tuning across all peers)
+## - 1-4P (or 0 remote peers): Tier 0 (Official vanilla — zero throttling)
+## - 5-8P:  Tier 1 (Balanced — 30Hz moving entities, 15Hz props, 10Hz decals)
+## - 9-12P: Tier 2 (Full 12P — ~22Hz moving entities, ~12Hz props, 8Hz decals,
+##          safe entry-only shadow budget & fixed_fps/amount_ratio GPU particle tuning)
+## - Tier 3 (FPS < 35 for 3s): temporary sync step-down with hysteresis recovery at >= 50 FPS.
 
 const META_TUNED_TIER := &"_mpgm_sync_tuned_tier"
 const META_ORIG_INTERVAL := &"_mpgm_orig_rep_interval"
 const META_ORIG_DELTA := &"_mpgm_orig_delta_interval"
 const META_PARTICLE_TUNED := &"_mpgm_particle_tuned_tier"
-const META_ORIG_PARTICLE_AMT := &"_mpgm_orig_particle_amount"
+const META_ORIG_FIXED_FPS := &"_mpgm_orig_fixed_fps"
+const META_ORIG_AMOUNT_RATIO := &"_mpgm_orig_amount_ratio"
+
+const CLASS_MOVING := 0
+const CLASS_PROP := 1
+const CLASS_DECAL := 2
 
 static var _cached_count: int = 4
 static var _cached_at_msec: int = -10000
 static var _fps_accum_time: float = 0.0
 static var _fps_frames: int = 0
 static var _low_fps_streak: int = 0
+static var _high_fps_streak: int = 0
 static var _adaptive_boost: int = 0
 static var _sampled_minigame_iid: int = 0
+static var _tracked_syncs: Array[MultiplayerSynchronizer] = []
+static var _tracked_sync_iids: Dictionary = {}
+
+
+static func remote_peer_count() -> int:
+	var ml = Engine.get_main_loop()
+	if ml is SceneTree:
+		var mp: MultiplayerAPI = (ml as SceneTree).get_multiplayer()
+		if mp != null and mp.has_multiplayer_peer():
+			return mp.get_peers().size()
+	return 0
 
 
 static func live_player_count() -> int:
@@ -57,7 +75,10 @@ static func reset_cache() -> void:
 	_fps_accum_time = 0.0
 	_fps_frames = 0
 	_low_fps_streak = 0
+	_high_fps_streak = 0
 	_adaptive_boost = 0
+	_tracked_syncs.clear()
+	_tracked_sync_iids.clear()
 
 
 static func tier_for_count(count: int) -> int:
@@ -76,8 +97,14 @@ static func effective_tier(count: int = -1) -> int:
 	return mini(3, base + _adaptive_boost)
 
 
+static func effective_net_tier(count: int = -1) -> int:
+	if remote_peer_count() <= 0:
+		return 0
+	return effective_tier(count)
+
+
 static func get_snapshot_interval(base_interval: float = 0.05) -> float:
-	var tier: int = effective_tier()
+	var tier: int = effective_net_tier()
 	match tier:
 		0:
 			return base_interval
@@ -90,7 +117,7 @@ static func get_snapshot_interval(base_interval: float = 0.05) -> float:
 
 
 static func get_input_interval(base_interval: float = 0.033) -> float:
-	var tier: int = effective_tier()
+	var tier: int = effective_net_tier()
 	match tier:
 		0:
 			return base_interval
@@ -101,7 +128,7 @@ static func get_input_interval(base_interval: float = 0.033) -> float:
 
 
 static func get_bot_sync_interval(base_interval: float = 0.066) -> float:
-	var tier: int = effective_tier()
+	var tier: int = effective_net_tier()
 	match tier:
 		0:
 			return base_interval
@@ -113,25 +140,33 @@ static func get_bot_sync_interval(base_interval: float = 0.066) -> float:
 			return maxf(base_interval, 0.110)
 
 
-static func _is_player_synchronizer(sync: MultiplayerSynchronizer) -> bool:
+static func _classify_synchronizer(sync: MultiplayerSynchronizer) -> int:
 	var cur: Node = sync.get_parent()
 	var hops: int = 0
 	while cur != null and hops < 3:
-		if "player_presence" in cur:
-			return true
 		var low: String = String(cur.name).to_lower()
-		if low.contains("player") or low.contains("vehicle") or low.contains("hunter") or low.contains("duck") or low.contains("character"):
-			return true
+		if hops < 2 and (low.contains("bootprint") or low.contains("blood_splat") or low.contains("bullet_hole") or low.contains("explosion_mark") or low.contains("decal")):
+			return CLASS_DECAL
+		if "player_presence" in cur:
+			return CLASS_MOVING
+		if low.contains("player") or low.contains("vehicle") or low.contains("forklift") or low.contains("hunter") or low.contains("duck") or low.contains("character") or low.contains("roomba") or low.contains("device") or low.contains("harvester") or low.contains("train") or low.contains("van"):
+			return CLASS_MOVING
 		cur = cur.get_parent()
 		hops += 1
-	return false
+	return CLASS_PROP
 
 
-static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int = -1) -> void:
+static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int = -1, track: bool = true) -> void:
 	if sync == null or not is_instance_valid(sync):
 		return
+	if track:
+		var sync_iid: int = sync.get_instance_id()
+		if not _tracked_sync_iids.has(sync_iid):
+			_tracked_sync_iids[sync_iid] = true
+			_tracked_syncs.append(sync)
+
 	var count: int = player_count if player_count > 0 else live_player_count()
-	var tier: int = effective_tier(count)
+	var tier: int = effective_net_tier(count)
 
 	if not sync.has_meta(META_ORIG_INTERVAL):
 		sync.set_meta(META_ORIG_INTERVAL, float(sync.replication_interval))
@@ -139,7 +174,7 @@ static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int =
 
 	if sync.has_meta(META_TUNED_TIER):
 		var prev_tier: int = int(sync.get_meta(META_TUNED_TIER))
-		if tier <= prev_tier:
+		if tier == prev_tier:
 			return
 	sync.set_meta(META_TUNED_TIER, tier)
 
@@ -147,45 +182,105 @@ static func tune_synchronizer(sync: MultiplayerSynchronizer, player_count: int =
 	var orig_delta: float = float(sync.get_meta(META_ORIG_DELTA))
 
 	if tier == 0:
-		# Official 1-4P: restore exact vanilla sync intervals.
+		# Official 1-4P (or solo host): restore exact vanilla sync intervals.
 		sync.replication_interval = orig_rep
 		sync.delta_interval = orig_delta
 		return
 
-	var is_player: bool = _is_player_synchronizer(sync)
+	var cls: int = _classify_synchronizer(sync)
 	var target_rep: float = orig_rep
 	var target_delta: float = orig_delta
 	match tier:
 		1:
-			target_rep = 0.033 if is_player else 0.055
-			target_delta = 0.033 if is_player else 0.055
+			if cls == CLASS_MOVING:
+				target_rep = 0.033
+				target_delta = 0.050
+			elif cls == CLASS_DECAL:
+				target_rep = 0.100
+				target_delta = 0.100
+			else:
+				target_rep = 0.066
+				target_delta = 0.080
 		2:
-			target_rep = 0.045 if is_player else 0.075
-			target_delta = 0.050 if is_player else 0.075
+			if cls == CLASS_MOVING:
+				target_rep = 0.045
+				target_delta = 0.066
+			elif cls == CLASS_DECAL:
+				target_rep = 0.125
+				target_delta = 0.125
+			else:
+				target_rep = 0.085
+				target_delta = 0.100
 		_:
-			target_rep = 0.050 if is_player else 0.085
-			target_delta = 0.066 if is_player else 0.085
+			if cls == CLASS_MOVING:
+				target_rep = 0.055
+				target_delta = 0.080
+			elif cls == CLASS_DECAL:
+				target_rep = 0.150
+				target_delta = 0.150
+			else:
+				target_rep = 0.100
+				target_delta = 0.125
 
 	# Never speed up a synchronizer that was already configured slower than our target.
 	sync.replication_interval = maxf(orig_rep, target_rep)
 	sync.delta_interval = maxf(orig_delta, target_delta)
 
 
-static func tune_particles(gp: GPUParticles3D, tier: int) -> void:
+static func _collect_synced_amount_ratios(sync: MultiplayerSynchronizer, out_iids: Dictionary) -> void:
+	if sync == null or not is_instance_valid(sync):
+		return
+	var cfg: SceneReplicationConfig = sync.replication_config
+	if cfg == null:
+		return
+	var root_node: Node = sync.get_node_or_null(sync.root_path)
+	if root_node == null or not is_instance_valid(root_node):
+		return
+	for prop_path in cfg.get_properties():
+		if prop_path.get_subname_count() <= 0:
+			continue
+		if String(prop_path.get_subname(0)) != "amount_ratio":
+			continue
+		var node_rel: String = String(prop_path.get_concatenated_names())
+		var target_node: Node = root_node if (node_rel.is_empty() or node_rel == ".") else root_node.get_node_or_null(NodePath(node_rel))
+		if target_node != null and is_instance_valid(target_node):
+			out_iids[target_node.get_instance_id()] = true
+
+
+static func tune_particles(gp: GPUParticles3D, tier: int, synced_ratio_iids: Dictionary = {}) -> void:
 	if gp == null or not is_instance_valid(gp):
 		return
-	if not gp.has_meta(META_ORIG_PARTICLE_AMT):
-		gp.set_meta(META_ORIG_PARTICLE_AMT, int(gp.amount))
+	if not gp.has_meta(META_ORIG_FIXED_FPS):
+		gp.set_meta(META_ORIG_FIXED_FPS, int(gp.fixed_fps))
+		gp.set_meta(META_ORIG_AMOUNT_RATIO, float(gp.amount_ratio))
 	if gp.has_meta(META_PARTICLE_TUNED) and int(gp.get_meta(META_PARTICLE_TUNED)) == tier:
 		return
 	gp.set_meta(META_PARTICLE_TUNED, tier)
-	var orig_amt: int = int(gp.get_meta(META_ORIG_PARTICLE_AMT))
-	if tier <= 1 or orig_amt <= 12:
-		gp.amount = orig_amt
+
+	var orig_fps: int = int(gp.get_meta(META_ORIG_FIXED_FPS))
+	var orig_ratio: float = float(gp.get_meta(META_ORIG_AMOUNT_RATIO))
+	var is_synced_ratio: bool = synced_ratio_iids.has(gp.get_instance_id())
+
+	if tier <= 1:
+		gp.fixed_fps = orig_fps
+		if not is_synced_ratio:
+			gp.amount_ratio = orig_ratio
 		return
-	var ratio: float = 0.50 if tier >= 3 else 0.65
-	var min_amt: int = 6 if tier >= 3 else 8
-	gp.amount = maxi(min_amt, int(round(float(orig_amt) * ratio)))
+
+	# Never mutate gp.amount at runtime (avoids Vulkan/D3D12 GPU SSBO reallocation freeze/CTD).
+	if orig_fps == 0 or orig_fps > 30:
+		gp.fixed_fps = 30
+	if not is_synced_ratio and int(gp.amount) > 12:
+		gp.amount_ratio = minf(orig_ratio, 0.65)
+
+
+static func _retune_tracked_synchronizers(count: int) -> void:
+	for i in range(_tracked_syncs.size() - 1, -1, -1):
+		var sync: MultiplayerSynchronizer = _tracked_syncs[i]
+		if sync == null or not is_instance_valid(sync) or not sync.is_inside_tree():
+			_tracked_syncs.remove_at(i)
+			continue
+		tune_synchronizer(sync, count, false)
 
 
 static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
@@ -195,8 +290,6 @@ static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
 	if iid != _sampled_minigame_iid:
 		_sampled_minigame_iid = iid
 		reset_cache()
-	if _adaptive_boost >= 1:
-		return
 	_fps_accum_time += delta
 	_fps_frames += 1
 	if _fps_accum_time < 1.0:
@@ -205,13 +298,21 @@ static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
 	_fps_accum_time = 0.0
 	_fps_frames = 0
 	var count: int = live_player_count()
-	if count >= 5 and avg_fps < 40.0:
+	if count >= 5 and avg_fps < 35.0:
+		_high_fps_streak = 0
 		_low_fps_streak += 1
-		if _low_fps_streak >= 2:
+		if _adaptive_boost == 0 and _low_fps_streak >= 3:
 			_adaptive_boost = 1
-			_apply_subtree_tuning(minigame_root, count, effective_tier(count))
+			_retune_tracked_synchronizers(count)
+	elif _adaptive_boost > 0 and avg_fps >= 50.0:
+		_low_fps_streak = 0
+		_high_fps_streak += 1
+		if _high_fps_streak >= 4:
+			_adaptive_boost = 0
+			_retune_tracked_synchronizers(count)
 	else:
 		_low_fps_streak = 0
+		_high_fps_streak = 0
 
 
 static func tune_minigame_subtree(root: Node) -> void:
@@ -225,21 +326,33 @@ static func tune_minigame_subtree(root: Node) -> void:
 
 
 static func _apply_subtree_tuning(root: Node, count: int, tier: int) -> void:
-	var max_shadow_lights: int = 999 if tier <= 1 else (3 if tier == 2 else 2)
-	var shadow_lights_seen: int = 0
+	var syncs: Array[MultiplayerSynchronizer] = []
+	var particles: Array[GPUParticles3D] = []
+	var lights: Array[Light3D] = []
+	var synced_ratio_iids: Dictionary = {}
 
 	var stack: Array[Node] = [root]
 	while not stack.is_empty():
 		var cur: Node = stack.pop_back()
 		if cur is MultiplayerSynchronizer:
-			tune_synchronizer(cur as MultiplayerSynchronizer, count)
+			var sync: MultiplayerSynchronizer = cur as MultiplayerSynchronizer
+			syncs.append(sync)
+			_collect_synced_amount_ratios(sync, synced_ratio_iids)
 		elif tier >= 2 and cur is GPUParticles3D:
-			tune_particles(cur as GPUParticles3D, tier)
+			particles.append(cur as GPUParticles3D)
 		elif tier >= 2 and cur is Light3D and not (cur is DirectionalLight3D):
 			var l3: Light3D = cur as Light3D
 			if l3.shadow_enabled:
-				shadow_lights_seen += 1
-				if shadow_lights_seen > max_shadow_lights:
-					l3.shadow_enabled = false
+				lights.append(l3)
 		for ch in cur.get_children():
 			stack.append(ch)
+
+	for sync in syncs:
+		tune_synchronizer(sync, count, true)
+	for gp in particles:
+		tune_particles(gp, tier, synced_ratio_iids)
+
+	var max_shadow_lights: int = 999 if tier <= 1 else 3
+	if lights.size() > max_shadow_lights:
+		for i in range(max_shadow_lights, lights.size()):
+			lights[i].shadow_enabled = false

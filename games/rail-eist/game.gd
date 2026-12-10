@@ -2326,7 +2326,8 @@ func _physics_process(delta: float) -> void:
 				_meta[_local_pid]["dir"] = move_v
 			_input_send_accum += delta
 			var has_new_action: bool = _pending_jump or _pending_shove or _pending_gadget
-			var inp_iv: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
+			var base_inp: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
+			var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
 			if has_new_action or _input_send_accum >= inp_iv:
 				_input_send_accum = 0.0
 				var flags: int = (
@@ -2390,9 +2391,21 @@ func _physics_process(delta: float) -> void:
 
 	if not _ended and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
 		_sync_send_accum += delta
-		if _sync_send_accum >= 0.05:
+		var base_snap: float = 0.05 if _meta.size() <= 8 else 0.066
+		var snap_iv: float = _get_mpgm_interval("get_snapshot_interval", base_snap)
+		if _sync_send_accum >= snap_iv:
 			_sync_send_accum = 0.0
 			_broadcast_state_snapshot()
+
+
+static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var fn = (mp as Dictionary).get(method_name, null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return float((fn as Callable).call(fallback))
+	return fallback
 
 
 # ---------------------------------------------------------------------------

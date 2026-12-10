@@ -1075,6 +1075,8 @@ func _process(_delta: float) -> void:
 				if is_instance_valid(clear_button):
 					clear_button.disabled = bots.is_empty()
 				_refresh_default_diff_button()
+	if not bots.is_empty() and is_instance_valid(game) and not _is_connected_server():
+		_step_remote_bot_interpolation(_delta)
 	if bots.is_empty() or not is_instance_valid(game) or not _is_connected_server():
 		return
 	var im = game.get("intermission_manager")
@@ -1319,6 +1321,7 @@ func _sync_bot_poses(batch: Array) -> void:
 				(vis as Node3D).visible = true
 		if alive and node.has_method("mpgm_ensure_bot_visible"):
 			node.call("mpgm_ensure_bot_visible")
+		n3.set_meta(&"_mpgm_bot_rpc_managed", true)
 		_remote_bot_targets[node.get_instance_id()] = {
 			"node": n3,
 			"pos": pos,
@@ -1329,9 +1332,9 @@ func _sync_bot_poses(batch: Array) -> void:
 
 
 func _step_remote_bot_interpolation(delta: float) -> void:
-	if _remote_bot_targets.is_empty():
+	if _remote_bot_targets.is_empty() or delta <= 0.0:
 		return
-	var t: float = clampf(delta * 16.0, 0.0, 1.0)
+	var t: float = 1.0 - exp(-18.0 * minf(delta, 0.1))
 	var stale_keys: Array = []
 	for id_key in _remote_bot_targets.keys():
 		var row: Dictionary = _remote_bot_targets[id_key] as Dictionary
@@ -1342,7 +1345,7 @@ func _step_remote_bot_interpolation(delta: float) -> void:
 		var node3d: Node3D = n3 as Node3D
 		if float(row.get("ratio", -1.0)) < 0.0:
 			var target_pos: Vector3 = row["pos"] as Vector3
-			if node3d.global_position.distance_squared_to(target_pos) > 0.0225:
+			if node3d.global_position.distance_squared_to(target_pos) > 0.0001:
 				node3d.global_position = node3d.global_position.lerp(target_pos, t)
 			var target_yaw: float = float(row["yaw"])
 			if bool(row.get("has_vis", false)) and "visuals" in node3d:
@@ -1364,8 +1367,6 @@ func _physics_process(delta: float) -> void:
 	if bots.is_empty():
 		return
 	var is_srv := _is_connected_server()
-	if not is_srv:
-		_step_remote_bot_interpolation(delta)
 	var mg: Node = game.minigame if ("minigame" in game and is_instance_valid(game.minigame)) else null
 	var cur_mg_iid: int = mg.get_instance_id() if mg != null else 0
 	if cur_mg_iid != _last_minigame_iid:

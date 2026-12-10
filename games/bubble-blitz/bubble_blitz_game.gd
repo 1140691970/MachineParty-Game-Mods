@@ -31,6 +31,8 @@ var _elapsed_time: float = 0.0
 var _crusher_timer: float = 0.0
 var _crusher_index: int = 0
 var _sync_accum: float = 0.0
+var _input_send_accum: float = 0.0
+var _last_sent_dir: Vector2 = Vector2.ZERO
 var _next_bubble_id: int = 1
 var _next_item_id: int = 1
 var _last_countdown_sec: int = 4
@@ -574,6 +576,8 @@ func _clear_arena() -> void:
 		_fx_pool.clear()
 	_client_inputs.clear()
 	_prev_drop_pressed = false
+	_input_send_accum = 0.0
+	_last_sent_dir = Vector2.ZERO
 	_monitor_timer = null
 	_monitor_theme = null
 	_fans.clear()
@@ -952,17 +956,30 @@ func _process(delta: float) -> void:
 	if not _round_active:
 		return
 
-	_read_local_input()
+	_read_local_input(delta)
 
 	if _is_server_sim:
 		_step_simulation(delta)
 		if not _standalone_mode:
 			_sync_accum += delta
-			if _sync_accum >= 0.05:
+			var p_cnt: int = _players.size()
+			var base_snap: float = 0.05 if p_cnt <= 8 else 0.066
+			var snap_iv: float = _get_mpgm_interval("get_snapshot_interval", base_snap)
+			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_broadcast_snapshot()
 	_update_crt_monitor()
 	_animate_visuals(delta)
+
+
+static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var fn = (mp as Dictionary).get(method_name, null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return float((fn as Callable).call(fallback))
+	return fallback
 
 
 func _is_input_blocked_by_ui() -> bool:
@@ -977,7 +994,7 @@ func _is_input_blocked_by_ui() -> bool:
 	return false
 
 
-func _read_local_input() -> void:
+func _read_local_input(delta: float = 0.0) -> void:
 	var dir := Vector2.ZERO
 	var drop_edge := false
 	if _is_input_blocked_by_ui():
@@ -1003,9 +1020,16 @@ func _read_local_input() -> void:
 			prev_drop = bool(_client_inputs[_local_net_id].get("drop", false))
 		_client_inputs[_local_net_id] = {"dir": dir, "drop": prev_drop or drop_edge}
 	else:
-		_rpc_client_input.rpc_id(1, dir, false)
 		if drop_edge:
 			_rpc_request_drop.rpc_id(1)
+		_input_send_accum += delta
+		var base_inp: float = 0.033 if _players.size() <= 8 else 0.045
+		var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
+		var dir_changed: bool = dir.distance_squared_to(_last_sent_dir) > 0.04
+		if drop_edge or (dir_changed and _input_send_accum >= 0.016) or _input_send_accum >= inp_iv:
+			_input_send_accum = 0.0
+			_last_sent_dir = dir
+			_rpc_client_input.rpc_id(1, dir, false)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")

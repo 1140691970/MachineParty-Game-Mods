@@ -1290,6 +1290,7 @@ static func _mpgm_trim_smoke_particles(root: Node) -> void:
 			var gp := cur as GPUParticles3D
 			if not gp.has_meta(&"_mpgm_smoke_trimmed") and gp.amount > 12:
 				gp.set_meta(&"_mpgm_smoke_trimmed", true)
-				gp.amount = maxi(10, int(round(float(gp.amount) * 0.65)))
+				if gp.fixed_fps == 0 or gp.fixed_fps > 30:
+					gp.fixed_fps = 30
 		for ch in cur.get_children():
 			stack.append(ch)

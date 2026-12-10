@@ -165,7 +165,10 @@ func eliminate_players_routine_rpc(player_seats_to_eliminate):
 	# Roll both trolleys onto stage concurrently
 	setup_trolley()
 	_mpgm_setup_trolley_b()
-	await get_tree().create_timer(1.65, false).timeout
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.65, false).timeout
 	if not is_inside_tree() or _mpgm_elim_gen != gen:
 		return
 
@@ -183,11 +186,17 @@ func eliminate_players_routine_rpc(player_seats_to_eliminate):
 
 	# Reset both revolvers forward and smoothly retreat both trolleys off-screen
 	_mpgm_retreat_trolleys()
-	await get_tree().create_timer(1.95, false).timeout
+	tree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.95, false).timeout
 	if not is_inside_tree() or _mpgm_elim_gen != gen:
 		return
 
-	await get_tree().create_timer(1.2, false).timeout
+	tree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(1.2, false).timeout
 	if not is_inside_tree() or _mpgm_elim_gen != gen:
 		return
 	if state_machine != null and is_instance_valid(state_machine):
@@ -203,13 +212,16 @@ func _mpgm_setup_trolley_b() -> void:
 
 
 func _mpgm_retreat_trolleys() -> void:
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
 	if revolver_yaw_parent != null and is_instance_valid(revolver_yaw_parent):
-		var tw_a := get_tree().create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		var tw_a := tree.create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw_a.tween_property(revolver_yaw_parent, "rotation_degrees", Vector3.ZERO, 0.25)
 	if _mpgm_b_yaw_parent != null and is_instance_valid(_mpgm_b_yaw_parent):
-		var tw_b := get_tree().create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		var tw_b := tree.create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
 		tw_b.tween_property(_mpgm_b_yaw_parent, "rotation_degrees", Vector3.ZERO, 0.25)
-	await get_tree().create_timer(0.28, false).timeout
+	await tree.create_timer(0.28, false).timeout
 	if not is_inside_tree():
 		return
 	if anim_trolley != null:
@@ -242,9 +254,12 @@ func _mpgm_sweep_lane(
 		sync_state["judged"][seat] = true
 
 		if yaw_node != null and seat >= 0 and seat < rots.size():
-			var tw := get_tree().create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_ELASTIC)
+			var tw_tree: SceneTree = get_tree()
+			if tw_tree == null or not is_inside_tree():
+				break
+			var tw := tw_tree.create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_ELASTIC)
 			tw.tween_property(yaw_node, "rotation_degrees", rots[seat], 0.26)
-			await get_tree().create_timer(0.40, false).timeout
+			await tw_tree.create_timer(0.40, false).timeout
 			if not is_inside_tree() or _mpgm_elim_gen != gen:
 				break
 

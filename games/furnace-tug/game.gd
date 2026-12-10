@@ -293,6 +293,14 @@ var _time_left: float = ROUND_TIME
 var _sim_time: float = 0.0
 var _next_item_id: int = 1
 var _net_sync_acc: float = 0.0
+var _input_send_accum: float = 0.0
+var _fx_ring_mesh: TorusMesh = null
+var _fx_spark_mesh_big: BoxMesh = null
+var _fx_spark_mesh_small: BoxMesh = null
+var _fx_smoke_mesh: SphereMesh = null
+var _fx_smoke_mat: StandardMaterial3D = null
+var _fx_ring_mat_cache: Dictionary = {}
+var _fx_spark_mat_cache: Dictionary = {}
 var _shake_trauma: float = 0.0
 var _cam_base_pos: Vector3 = Vector3(0.0, 25.4, 22.8)
 var _cam_look_target: Vector3 = Vector3(0.0, -0.25, -1.15)
@@ -332,6 +340,9 @@ func _exit_tree() -> void:
 	_smoke_puffs.clear()
 	_blast_flashes.clear()
 	_exhaust_fans.clear()
+	_fx_ring_mat_cache.clear()
+	_fx_spark_mat_cache.clear()
+	_fx_smoke_mat = null
 
 
 func _mp_bot_ids() -> Dictionary:
@@ -1848,23 +1859,60 @@ func _rebuild_player_hud() -> void:
 
 
 func _spawn_fx_burst(world_pos: Vector3, col: Color, max_life: float = 0.55, is_explosion: bool = false) -> void:
-	if _fx_root == null or not is_instance_valid(_fx_root):
+	if _fx_root == null or not is_instance_valid(_fx_root) or _fx_bursts.size() >= 12:
 		return
 	var node := Node3D.new()
 	node.position = world_pos
 	_fx_root.add_child(node)
 
-	var ring_mat := _pbr_mat(col, 0.2, 0.0, col, 3.2 if is_explosion else 2.2, true, true)
-	var ring := _add_torus(node, 0.35, 0.52, Vector3(0.0, 0.15, 0.0), ring_mat, 20, 6, false)
+	var ring_key: String = "%s_%s" % [col.to_html(false), "1" if is_explosion else "0"]
+	if not _fx_ring_mat_cache.has(ring_key):
+		if _fx_ring_mat_cache.size() >= 24:
+			_fx_ring_mat_cache.clear()
+		_fx_ring_mat_cache[ring_key] = _pbr_mat(col, 0.2, 0.0, col, 3.2 if is_explosion else 2.2, true, true)
+	var ring_mat: StandardMaterial3D = _fx_ring_mat_cache[ring_key] as StandardMaterial3D
 
-	var spark_mat := _pbr_mat(Color("#fff2c2"), 0.15, 0.0, col, 3.8, true)
+	if _fx_ring_mesh == null:
+		_fx_ring_mesh = TorusMesh.new()
+		_fx_ring_mesh.inner_radius = 0.35
+		_fx_ring_mesh.outer_radius = 0.52
+		_fx_ring_mesh.rings = 20
+		_fx_ring_mesh.ring_segments = 6
+	var ring := MeshInstance3D.new()
+	ring.mesh = _fx_ring_mesh
+	ring.position = Vector3(0.0, 0.15, 0.0)
+	ring.material_override = ring_mat
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	node.add_child(ring)
+
+	var spark_key: String = col.to_html(false)
+	if not _fx_spark_mat_cache.has(spark_key):
+		if _fx_spark_mat_cache.size() >= 16:
+			_fx_spark_mat_cache.clear()
+		_fx_spark_mat_cache[spark_key] = _pbr_mat(Color("#fff2c2"), 0.15, 0.0, col, 3.8, true)
+	var spark_mat: StandardMaterial3D = _fx_spark_mat_cache[spark_key] as StandardMaterial3D
+
+	if _fx_spark_mesh_big == null:
+		_fx_spark_mesh_big = BoxMesh.new()
+		_fx_spark_mesh_big.size = Vector3(0.08, 0.08, 0.42)
+	if _fx_spark_mesh_small == null:
+		_fx_spark_mesh_small = BoxMesh.new()
+		_fx_spark_mesh_small.size = Vector3(0.08, 0.08, 0.28)
+	var spark_mesh: BoxMesh = _fx_spark_mesh_big if is_explosion else _fx_spark_mesh_small
+
 	var sparks: Array = []
-	var count := 12 if is_explosion else 7
+	var crowded: bool = _stations.size() > 8
+	var count: int = (8 if crowded else 12) if is_explosion else (5 if crowded else 7)
 	for i in range(count):
 		var a: float = float(i) * TAU / float(count) + randf_range(-0.22, 0.22)
 		var spd: float = randf_range(4.2, 8.8) if is_explosion else randf_range(2.6, 5.2)
-		var sp := _add_box(node, Vector3(0.08, 0.08, 0.42 if is_explosion else 0.28), Vector3(0.0, 0.2, 0.0), spark_mat, false)
+		var sp := MeshInstance3D.new()
+		sp.mesh = spark_mesh
+		sp.position = Vector3(0.0, 0.2, 0.0)
+		sp.material_override = spark_mat
+		sp.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 		sp.rotation.y = -a
+		node.add_child(sp)
 		sparks.append({
 			"node": sp,
 			"vel": Vector3(cos(a) * spd, randf_range(2.8, 6.2), sin(a) * spd),
@@ -1879,7 +1927,7 @@ func _spawn_fx_burst(world_pos: Vector3, col: Color, max_life: float = 0.55, is_
 		"is_explosion": is_explosion,
 	})
 
-	if is_explosion:
+	if is_explosion and _blast_flashes.size() < 3:
 		var flash := OmniLight3D.new()
 		flash.position = world_pos + Vector3.UP * 1.1
 		flash.light_color = Color("#ff6e1a")
@@ -1890,18 +1938,20 @@ func _spawn_fx_burst(world_pos: Vector3, col: Color, max_life: float = 0.55, is_
 
 
 func _spawn_smoke_puff(world_pos: Vector3) -> void:
-	if _fx_root == null or not is_instance_valid(_fx_root) or _smoke_puffs.size() > 26:
+	if _fx_root == null or not is_instance_valid(_fx_root) or _smoke_puffs.size() >= 18:
 		return
-	var smat := _pbr_mat(Color(0.24, 0.22, 0.21, 0.72), 0.95, 0.0, Color.BLACK, 0.0, false, true)
+	if _fx_smoke_mat == null:
+		_fx_smoke_mat = _pbr_mat(Color(0.24, 0.22, 0.21, 0.72), 0.95, 0.0, Color.BLACK, 0.0, false, true)
+	if _fx_smoke_mesh == null:
+		_fx_smoke_mesh = SphereMesh.new()
+		_fx_smoke_mesh.radius = 0.22
+		_fx_smoke_mesh.height = 0.44
+		_fx_smoke_mesh.radial_segments = 8
+		_fx_smoke_mesh.rings = 5
 	var sph := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.22
-	sm.height = 0.44
-	sm.radial_segments = 8
-	sm.rings = 5
-	sph.mesh = sm
+	sph.mesh = _fx_smoke_mesh
 	sph.position = world_pos + Vector3(randf_range(-0.18, 0.18), 0.0, randf_range(-0.18, 0.18))
-	sph.material_override = smat
+	sph.material_override = _fx_smoke_mat
 	sph.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	_fx_root.add_child(sph)
 	_smoke_puffs.append({
@@ -1916,6 +1966,12 @@ func _spawn_smoke_puff(world_pos: Vector3) -> void:
 func _spawn_popup(text: String, world_pos: Vector3, col: Color, dur: float = 1.25) -> void:
 	if _hud_layer == null or not is_instance_valid(_hud_layer):
 		return
+	if _popups.size() >= 16:
+		var oldest: Dictionary = _popups[0] as Dictionary
+		var old_lbl = oldest.get("label", null)
+		if old_lbl is Node and is_instance_valid(old_lbl):
+			(old_lbl as Node).queue_free()
+		_popups.remove_at(0)
 	var lbl := Label.new()
 	lbl.text = text
 	lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -2660,7 +2716,9 @@ func _process(raw_delta: float) -> void:
 
 		_step_server_simulation(delta)
 		_net_sync_acc += delta
-		if _net_sync_acc >= NET_SYNC_INTERVAL:
+		var base_snap: float = NET_SYNC_INTERVAL if _stations.size() <= 8 else 0.066
+		var snap_iv: float = _get_mpgm_interval("get_snapshot_interval", base_snap)
+		if _net_sync_acc >= snap_iv:
 			_net_sync_acc = 0.0
 			if (
 				multiplayer != null
@@ -2670,9 +2728,12 @@ func _process(raw_delta: float) -> void:
 				_rpc_sync_snapshot.rpc(_build_snapshot())
 	else:
 		_gather_local_aim_step(delta)
-		_net_sync_acc += delta
-		if _local_fire_queued or _local_mash_queued or _local_release_queued or _net_sync_acc >= NET_SYNC_INTERVAL:
-			_net_sync_acc = 0.0
+		_input_send_accum += delta
+		var base_inp: float = 0.033 if _stations.size() <= 8 else 0.045
+		var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
+		var has_action: bool = _local_fire_queued or _local_mash_queued or _local_release_queued
+		if (has_action and _input_send_accum >= 0.025) or _input_send_accum >= inp_iv:
+			_input_send_accum = 0.0
 			if multiplayer != null and multiplayer.has_multiplayer_peer():
 				_rpc_client_input.rpc_id(1, _local_aim_yaw, _local_fire_queued, _local_mash_queued, _local_release_queued)
 			_local_fire_queued = false
@@ -2681,6 +2742,16 @@ func _process(raw_delta: float) -> void:
 
 	_update_visuals(delta)
 	_update_hud(delta)
+
+
+static func _get_mpgm_interval(method_name: String, fallback: float) -> float:
+	if Engine.has_meta(&"mpgm_multiplayer"):
+		var mp = Engine.get_meta(&"mpgm_multiplayer")
+		if mp is Dictionary:
+			var fn = (mp as Dictionary).get(method_name, null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return float((fn as Callable).call(fallback))
+	return fallback
 
 
 func _update_visuals(delta: float) -> void:

@@ -29,9 +29,9 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"暴力摩托工业直道竞速！[W] 加速、[S] 刹车、[A/D] 压弯变道绕开随机路障；贴身按 [鼠标左键/右键] 向左/右挥拳猛击对手，率先冲过 400m 终点龙门架！",
-		"暴力摩托工業直道競速！[W] 加速、[S] 煞車、[A/D] 壓彎變道繞開隨機路障；貼身按 [滑鼠左鍵/右鍵] 向左/右揮拳猛擊對手，率先衝過 400m 終點龍門架！",
-		"Industrial Road Rash highway brawl! Hold [W] to accelerate, [S] to brake, [A/D] to weave past random roadblocks, and [LMB / RMB] to punch rivals at close range. First across the 400m finish gantry wins!"
+		"1200m 三段式工业高架暴力摩托乱斗！吃尾流提速、猛打方向侧撞别车、贴身 [左/右键] 挥拳返加速；抢夺工业补给箱按 [空格] 施放香蕉皮/扳手/氮气/电磁脉冲，率先冲线获胜！",
+		"1200m 三段式工業高架暴力摩托亂鬥！吃尾流提速、猛打方向側撞別車、貼身 [左/右鍵] 揮拳返加速；搶奪工業補給箱按 [空白鍵] 施放香蕉皮/扳手/氮氣/電磁脈衝，率先衝線獲勝！",
+		"1200m 3-stage industrial motorcycle brawl! Draft rivals, side-slam them into roadblocks, punch [LMB/RMB] for speed boosts, and grab supply crates ([Space]: Banana, Wrench, Nitro, EMP) to cross the finish first!"
 	)
 
 
@@ -55,12 +55,19 @@ static func _controls_data() -> Array:
 			"keyboard_icons": ["MouseLeft", "MouseRight"],
 			"controller_icons": ["ControllerFaceButtonWest"],
 		},
+		{
+			"control_text": _pick_loc("使用补给箱道具 [空格]", "使用補給箱道具 [空白鍵]", "USE ITEM [SPACE]"),
+			"controller_text": "ITEM",
+			"keyboard_icons": ["KeyboardSpace"],
+			"controller_icons": ["ControllerFaceButtonSouth"],
+		},
 	]
 
 
 func _build_icon() -> Texture2D:
 	if _icon_texture != null:
 		return _icon_texture
+	# 256x256 官方 CRT 单色工业剪影图标（高架公路 + 正面暴力摩托 + 左右撞击火花）
 	var img := Image.new()
 	var err: int = img.load_svg_from_string("""
 	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
@@ -90,6 +97,7 @@ func _build_icon() -> Texture2D:
 	fb.fill(Color("#000000"))
 	_icon_texture = ImageTexture.create_from_image(fb)
 	return _icon_texture
+
 
 func _build_packed_scene() -> PackedScene:
 	if _packed_scene != null:
@@ -122,12 +130,19 @@ func _mod_init(loader) -> void:
 	_loader = loader
 	_mod_dir = str(loader.dir_of(MOD_ID)) if loader != null and loader.has_method("dir_of") else ""
 	_register_into_hub(loader)
+	if loader != null:
+		if loader.has_method("on_lobby"):
+			loader.on_lobby(func(_lobby): _ensure_default_playlist_entry())
+		if loader.has_method("on_scene_script"):
+			loader.on_scene_script("res://scripts/scenes/game/game.gd", func(_g): _ensure_default_playlist_entry())
+			loader.on_scene_script("res://scenes/local_game/script/local_game.gd", func(_g): _ensure_default_playlist_entry())
 
 
 func _mod_ready(loader) -> void:
 	_loader = loader
 	if _slot_id <= 0:
 		_register_into_hub(loader)
+	_ensure_default_playlist_entry()
 
 
 func _register_into_hub(loader) -> void:
@@ -162,15 +177,59 @@ func _register_into_hub(loader) -> void:
 			res = sdk.register_minigame(spec, loader)
 	if res is Dictionary and bool((res as Dictionary).get("ok", false)):
 		_slot_id = int((res as Dictionary).get("slot_id", -1))
+		_ensure_default_playlist_entry()
 
 
 func get_slot_id() -> int:
 	return _slot_id
 
 
+func _get_globals_node() -> Node:
+	if get_tree() == null or get_tree().root == null:
+		return null
+	return get_tree().root.get_node_or_null("Globals")
+
+
+func _ensure_default_playlist_entry() -> void:
+	if _slot_id <= 0 or _packed_scene == null:
+		return
+	var glb := _get_globals_node()
+	if glb == null:
+		return
+	var default_pl = glb.get("default_playlist")
+	if default_pl is Array:
+		for item in default_pl:
+			if item != null and int(item.get("game_identifier")) == _slot_id:
+				return
+		if ResourceLoader.exists("res://scripts/resources/minigame_list_resource.gd"):
+			var mlr_script = ResourceLoader.load("res://scripts/resources/minigame_list_resource.gd")
+			if mlr_script != null:
+				var mlr = mlr_script.new()
+				mlr.set("game_identifier", _slot_id)
+				mlr.set("total_rounds", DEFAULT_ROUNDS)
+				(default_pl as Array).append(mlr)
+
+
+func _remove_default_playlist_entry() -> void:
+	if _slot_id <= 0:
+		return
+	var glb := _get_globals_node()
+	if glb == null:
+		return
+	var default_pl = glb.get("default_playlist")
+	if default_pl is Array:
+		var arr: Array = default_pl as Array
+		for i in range(arr.size() - 1, -1, -1):
+			var item = arr[i]
+			if item != null and int(item.get("game_identifier")) == _slot_id:
+				arr.remove_at(i)
+
+
 func _exit_tree() -> void:
+	_remove_default_playlist_entry()
 	if Engine.has_meta(&"mpm_core"):
 		var core: Dictionary = Engine.get_meta(&"mpm_core") as Dictionary
 		var unreg_fn = core.get("unregister_minigame", Callable())
 		if unreg_fn is Callable and (unreg_fn as Callable).is_valid():
 			(unreg_fn as Callable).call(MOD_ID)
+	_slot_id = -1
