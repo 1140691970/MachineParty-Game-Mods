@@ -261,6 +261,14 @@ class ManufactureGunBrain extends BaseCoopBrain:
 						var miss_sign: float = -1.0 if randf() < 0.5 else 1.0
 						aim_dir = to_t.rotated(Vector3.UP, deg_to_rad(randf_range(30.0, 58.0)) * miss_sign)
 					_face_dir(actor, aim_dir)
+					if is_accurate and dist <= 8.5 and is_instance_valid(target) and target != actor:
+						var target_active: bool = (not ("active" in target) or bool(target.get("active")))
+						var target_finished: bool = ("finished" in target and bool(target.get("finished")))
+						if target_active and not target_finished:
+							var my_pres = actor.get("player_presence") if "player_presence" in actor else null
+							var my_id: int = int(my_pres.get("network_id")) if my_pres != null and is_instance_valid(my_pres) else -1
+							if my_id > 0 and target.has_method("kill_rpc"):
+								target.kill_rpc.rpc(my_id)
 					if actor.has_method("gun_shot_rpc"):
 						actor.gun_shot_rpc.rpc()
 					_shoot_cd = randf_range(_MIN_SHOOT_INTERVAL, _MAX_SHOOT_INTERVAL)

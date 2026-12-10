@@ -62,6 +62,7 @@ const MULTIPLAYER_OVERRIDES := {
 	"res://minigames/forklift_certified/scripts/crate_manager.gd": "official_games/override_crate_manager.gd",
 	"res://minigames/manufacture_gun/scripts/manufacture_gun.gd": "official_games/override_manufacture_gun.gd",
 	"res://minigames/manufacture_gun/components/player/scripts/manufacture_gun_player.gd": "official_games/override_manufacture_gun_player.gd",
+	"res://minigames/manufacture_gun/components/workstation/scripts/manufacture_gun_workstation.gd": "official_games/override_manufacture_gun_workstation.gd",
 	"res://minigames/spine_breaker/scripts/spine_breaker.gd": "official_games/override_spine_breaker.gd",
 	"res://minigames/spine_breaker/components/device/spine_breaker_device.gd": "official_games/override_spine_breaker_device.gd",
 	"res://minigames/spine_breaker/components/device/states/follow_state.gd": "official_games/override_spine_breaker_follow_state.gd",

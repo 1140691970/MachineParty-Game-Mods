@@ -24,6 +24,17 @@ const _EXTRA_STATIONS: Array = [
 	[Vector3(6.80, 0.0, -6.50), 90.0],     # 15 (9-16P) Mid-South-East
 ]
 
+const _GUN_POWER_BY_COUNT: Dictionary = {
+	5: 0.90,
+	6: 0.85,
+	7: 0.80,
+	8: 0.72,
+	9: 0.68,
+	10: 0.64,
+	11: 0.60,
+	12: 0.56,
+}
+
 var _mpgm_items_scaled: bool = false
 var _mpgm_spawns_expanded: bool = false
 var _mpgm_workstations_expanded: bool = false
@@ -253,6 +264,11 @@ func spawn_players():
 		_expand_workstations(want)
 		_expand_spawns(want)
 	super()
+	if want > 4:
+		var power: float = float(_GUN_POWER_BY_COUNT.get(want, 0.56))
+		for p in active_players.values():
+			if is_instance_valid(p) and p.has_method("mpgm_set_gun_power_rpc"):
+				p.mpgm_set_gun_power_rpc.rpc(power)
 
 
 func spawn_workstations():
@@ -343,6 +359,14 @@ func remove_empty_workstation_rpc(index: int):
 	if desk != null and is_instance_valid(desk):
 		desk.queue_free()
 		empty_desk_array[index] = null
+
+
+func _on_player_dead(network_id, killer_network_id):
+	if not active_players.has(network_id):
+		return
+	if not player_scores.has(killer_network_id):
+		player_scores[killer_network_id] = 0
+	super(network_id, killer_network_id)
 
 
 func player_disconnected(_network_id: int):
