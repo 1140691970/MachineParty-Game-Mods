@@ -264,7 +264,13 @@ func reset_user_containers(
 			"network_id": key,
 			"score": _total_score_by_network_id[key],
 		})
-	player_by_score_array.sort_custom(func(a, b): return a["score"] > b["score"])
+	player_by_score_array.sort_custom(func(a, b):
+		var sa: int = int(a["score"])
+		var sb: int = int(b["score"])
+		if sa != sb:
+			return sa > sb
+		return int(a["network_id"]) < int(b["network_id"])
+	)
 
 	for i in range(user_container_array.size()):
 		var user_container = user_container_array[i]
@@ -272,7 +278,7 @@ func reset_user_containers(
 			continue
 		_mpgm_place(user_container, i)
 		if i < player_by_score_array.size():
-			var user_score = player_by_score_array[i]["score"]
+			var user_score: int = maxi(0, int(player_by_score_array[i]["score"]))
 			var nid: int = int(player_by_score_array[i]["network_id"])
 			var user_name: String = ""
 			if is_instance_valid(intermission_manager):

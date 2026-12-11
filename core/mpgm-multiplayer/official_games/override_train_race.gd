@@ -370,3 +370,9 @@ func spawn_players():
 	_setup_extra_nooks()
 	_expand_spawns()
 	super()
+
+
+func check_game_end():
+	if active_players.size() <= 1 and not active_players.is_empty():
+		player_count = dead_players.size() + 1
+	super()

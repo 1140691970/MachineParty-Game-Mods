@@ -596,14 +596,16 @@ func end_game():
 	if not is_inside_tree():
 		return
 
-	# Surviving uninfected players receive +2 points, then balance N-player max score.
+	# Surviving uninfected players receive +2 points in 5-12P (vanilla +1 in <=4P),
+	# then balance N-player max score.
+	var survivor_bonus: int = 2 if players.size() >= 5 else 1
 	for p in players.values():
 		if not is_instance_valid(p) or p.player_presence == null:
 			continue
 		var pid: int = int(p.player_presence.network_id)
 		if infected_players.has(pid):
 			continue
-		player_scores[pid] = player_scores.get(pid, 0) + 2
+		player_scores[pid] = player_scores.get(pid, 0) + survivor_bonus
 	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 	if sb != null:
 		player_scores = sb.call("normalize_scores_dict", player_scores, players.size(), true)

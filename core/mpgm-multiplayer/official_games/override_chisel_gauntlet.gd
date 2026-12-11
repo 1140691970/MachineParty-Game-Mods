@@ -43,6 +43,8 @@ var _mpgm_scale_xz: float = 1.0
 var _mpgm_jumbotron_lifted: bool = false
 var _mpgm_shotgun_b: ChiselGauntletShotgunHandler = null
 var _mpgm_shotgun_b_vis: Node3D = null
+var _mpgm_elim_waves: Array = []
+var _mpgm_recorded_elims: Dictionary = {}
 
 
 func _target_count() -> int:
@@ -501,6 +503,8 @@ func _wrap360(a: float) -> float:
 
 
 func spawn_players():
+	_mpgm_elim_waves.clear()
+	_mpgm_recorded_elims.clear()
 	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		zz_mpgm_sync_arena_rpc.rpc(_mpgm_want)
 	var need: int = _target_count()
@@ -515,3 +519,61 @@ func spawn_players():
 		for p in players.values():
 			if is_instance_valid(p) and p.has_method("zz_mpgm_set_radial_offset_rpc"):
 				p.zz_mpgm_set_radial_offset_rpc.rpc(_mpgm_delta_r)
+
+
+func check_game_end():
+	var wave: Array[int] = []
+	if eliminate_players is Dictionary:
+		for raw_nid in (eliminate_players as Dictionary).keys():
+			var nid: int = int(raw_nid)
+			if not _mpgm_recorded_elims.has(nid):
+				_mpgm_recorded_elims[nid] = true
+				wave.append(nid)
+	if not wave.is_empty():
+		_mpgm_elim_waves.append(wave)
+	super()
+	if active_players.size() > 1:
+		for k in player_scores.keys():
+			player_scores[k] = maxi(0, int(player_scores[k]))
+
+
+func mpgm_override_final_scores(_raw_scores: Dictionary) -> Dictionary:
+	for k in player_scores.keys():
+		player_scores[k] = 0
+
+	var waves: Array = _mpgm_elim_waves.duplicate()
+	var survivors: Array[int] = []
+	for raw_nid in active_players.keys():
+		var nid: int = int(raw_nid)
+		if not _mpgm_recorded_elims.has(nid):
+			survivors.append(nid)
+
+	var total_ranked: int = survivors.size()
+	for w in waves:
+		total_ranked += (w as Array).size()
+
+	if total_ranked <= 0:
+		set_meta(&"mpgm_scores_balanced", true)
+		return player_scores
+
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	var rank_offset: int = 0
+	for wi in range(waves.size()):
+		var w: Array = waves[wi] as Array
+		var is_last_non_survivor_wave: bool = survivors.is_empty() and wi == waves.size() - 1
+		var rank_idx: int = (total_ranked - 1) if is_last_non_survivor_wave else rank_offset
+		var sc: int = int(sb.call("ranked_score_0based", rank_idx, total_ranked)) if sb != null else rank_idx
+		for nid in w:
+			if player_scores.has(nid):
+				player_scores[nid] = maxi(0, sc)
+		rank_offset += w.size()
+
+	if not survivors.is_empty():
+		var win_idx: int = total_ranked - 1
+		var win_sc: int = int(sb.call("ranked_score_0based", win_idx, total_ranked)) if sb != null else win_idx
+		for nid in survivors:
+			if player_scores.has(nid):
+				player_scores[nid] = maxi(0, win_sc)
+
+	set_meta(&"mpgm_scores_balanced", true)
+	return player_scores

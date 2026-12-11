@@ -524,6 +524,7 @@ func initialize(_round_number: int, _total_rounds: int, _scores: Dictionary = {}
 	_mpgm_belt_running = false
 	_mpgm_belt_sync_accum = 0.0
 	_mpgm_last_sent_belt = -1.0
+	_mpgm_finished_emitted = false
 	super(_round_number, _total_rounds, _scores)
 
 
@@ -600,15 +601,40 @@ func _survival_belt_speed(delta: float) -> float:
 	return clampf(0.35 + 0.03 * _mpgm_belt_elapsed, 0.35, 2.0)
 
 
-func _on_kill_area_entered(area: Area3D):
-	var p = area.get_parent() if area != null else null
+func _on_kill_area_entered(body):
+	var p = null
+	if body != null:
+		if body.get("player_presence") != null:
+			p = body
+		elif body.owner != null and body.owner.get("player_presence") != null:
+			p = body.owner
+		elif body.get_parent() != null and body.get_parent().get("player_presence") != null:
+			p = body.get_parent()
 	if p != null and p.get("player_presence") != null:
 		var nid: int = int(p.player_presence.network_id)
 		if not _mpgm_dead_order.has(nid):
 			_mpgm_dead_order.append(nid)
 		if multiplayer.is_server():
 			zz_mpgm_player_eliminated_rpc.rpc(nid)
-	super(area)
+	super(body)
+
+
+func _on_finish_area_entered(body):
+	if _mpgm_rings <= 0:
+		super(body)
+		return
+	var p = null
+	if body != null:
+		if body.owner is EscalatorPitPlayer:
+			p = body.owner
+		elif body is EscalatorPitPlayer:
+			p = body
+	if p != null:
+		active_players.erase(p)
+		if not finished_players.has(p):
+			finished_players.append(p)
+		p.finish_rpc.rpc()
+		check_game_end()
 
 
 func player_disconnected(_network_id: int):
@@ -630,29 +656,47 @@ func zz_mpgm_player_eliminated_rpc(nid: int) -> void:
 		_pick_next_spectate_id(1)
 
 
+var _mpgm_finished_emitted: bool = false
+
+
 func check_game_end():
-	if _mpgm_rings > 0 and active_players.size() <= 1:
-		var order: Array[int] = []
-		for nid in _mpgm_dead_order:
-			order.append(nid)
-		for ap in active_players:
-			if is_instance_valid(ap) and ap.player_presence != null:
-				var a_id: int = ap.player_presence.network_id
-				if not order.has(a_id):
-					order.append(a_id)
-		for i in range(finished_players.size() - 1, -1, -1):
-			var fp = finished_players[i]
-			if is_instance_valid(fp) and fp.player_presence != null:
-				var f_id: int = fp.player_presence.network_id
-				if not order.has(f_id):
-					order.append(f_id)
-		var total_n: int = order.size()
-		var sb = Engine.get_meta(&"mpgm_score_balancer", null)
-		for i in total_n:
-			if sb != null:
-				player_scores[order[i]] = int(sb.call("ranked_score_0based", i, total_n))
-			else:
-				var cap: int = 3 if total_n <= 4 else (4 if total_n <= 8 else 5)
-				player_scores[order[i]] = cap if i == total_n - 1 else mini(cap - 1, roundi(float(i) / float(maxi(1, total_n - 1)) * float(cap)))
-		set_meta(&"mpgm_scores_balanced", true)
+	if _mpgm_rings > 0:
+		if not is_all_player_loaded:
+			return
+		if active_players.size() > 1 or _mpgm_finished_emitted:
+			return
+		_mpgm_finished_emitted = true
 	super()
+
+
+func mpgm_override_final_scores(_raw_scores: Dictionary) -> Dictionary:
+	if _mpgm_rings <= 0:
+		return player_scores
+
+	for key in player_scores.keys():
+		player_scores[key] = 0
+
+	var order: Array[int] = []
+	for nid in _mpgm_dead_order:
+		order.append(nid)
+	for ap in active_players:
+		if is_instance_valid(ap) and ap.player_presence != null:
+			var a_id: int = ap.player_presence.network_id
+			if not order.has(a_id):
+				order.append(a_id)
+	for i in range(finished_players.size() - 1, -1, -1):
+		var fp = finished_players[i]
+		if is_instance_valid(fp) and fp.player_presence != null:
+			var f_id: int = fp.player_presence.network_id
+			if not order.has(f_id):
+				order.append(f_id)
+
+	var total_n: int = order.size()
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	for i in range(total_n):
+		var base_sc: int = int(sb.call("ranked_score_0based", i, total_n)) if sb != null else i
+		var scaled: int = (base_sc * 2) if total_n <= 8 else mini(14, roundi(float(base_sc) * 1.75))
+		player_scores[order[i]] = maxi(0, scaled)
+
+	set_meta(&"mpgm_scores_balanced", true)
+	return player_scores

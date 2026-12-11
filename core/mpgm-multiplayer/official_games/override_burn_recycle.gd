@@ -607,3 +607,9 @@ func player_disconnected(_network_id: int):
 	if multiplayer.is_server() and not is_all_player_loaded:
 		return
 	super(_network_id)
+
+
+func check_game_end(from_disconnect: bool = false):
+	if active_players.size() <= 1 and not active_players.is_empty():
+		player_count = dead_players.size() + 1
+	super(from_disconnect)

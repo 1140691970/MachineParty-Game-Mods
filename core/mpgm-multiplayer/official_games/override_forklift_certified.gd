@@ -40,15 +40,23 @@ var _mpgm_dead_teams: int = 0
 
 
 func _mpgm_team_score_for_rank(team_rank: int, total_teams: int) -> int:
+	var total_p: int = players.size()
 	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 	if sb != null:
-		return int(sb.call("team_score_0based", team_rank, total_teams))
+		return int(sb.call("team_score_0based", team_rank, total_teams, total_p))
 	if total_teams <= 1:
 		return 0
 	var idx: int = clampi(team_rank, 0, total_teams - 1)
+	if total_p > 4:
+		var target_cap: int = (total_p - 1) if total_p <= 8 else 8
+		if idx == 0:
+			return 0
+		if idx == total_teams - 1:
+			return target_cap
+		return clampi(roundi(float(idx) / float(total_teams - 1) * float(target_cap)), 1, maxi(1, target_cap - 1))
 	if total_teams <= 4:
 		return idx
-	var cap: int = 4
+	var cap: int = total_teams - 1 if total_teams <= 8 else 8
 	return cap if idx == total_teams - 1 else mini(cap - 1, roundi(float(idx) / float(total_teams - 1) * float(cap)))
 
 

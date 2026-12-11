@@ -851,7 +851,9 @@ func _on_player_died(_network_id: int):
 
 
 func check_game_end():
-	if active_players.size() <= 0 or finished:
+	if finished:
+		return
+	if active_players.size() <= 0:
 		_apply_ranked_scores()
 		if _mpgm_coach_handler_2 != null:
 			_mpgm_coach_handler_2.active = false
@@ -861,6 +863,8 @@ func check_game_end():
 
 
 func _apply_ranked_scores() -> void:
+	for k in player_scores.keys():
+		player_scores[k] = 0
 	var order: Array = []
 	for want_half in [false, true]:
 		for nid in _mpgm_dead_order:
@@ -881,12 +885,12 @@ func _apply_ranked_scores() -> void:
 			if sb != null:
 				base_sc = int(sb.call("ranked_score_0based", i, total_n))
 			else:
-				var cap: int = 4 if total_n <= 8 else 5
+				var cap: int = (total_n - 1) if total_n <= 8 else 8
 				base_sc = cap if i == total_n - 1 else mini(cap - 1, roundi(float(i) / float(maxi(1, total_n - 1)) * float(cap)))
 		var bonus: int = 1 if pid == first_fin else 0
 		if sb != null:
 			player_scores[pid] = int(sb.call("cap_with_bonus", base_sc, bonus, total_n))
 		else:
-			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else (4 if total_n <= 8 else 5)) + 1
+			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else ((total_n - 1) if total_n <= 8 else 8)) + 1
 			player_scores[pid] = mini(hard_cap, base_sc + bonus)
 	set_meta(&"mpgm_scores_balanced", true)

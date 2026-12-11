@@ -1294,3 +1294,36 @@ static func _mpgm_trim_smoke_particles(root: Node) -> void:
 					gp.fixed_fps = 30
 		for ch in cur.get_children():
 			stack.append(ch)
+
+
+func mpgm_prepare_round_end_scoring() -> void:
+	if player_scores.size() > 4:
+		set_meta(&"mpgm_smoke_ranked", true)
+
+
+func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
+	var total: int = player_scores.size() if not player_scores.is_empty() else raw_scores.size()
+	if total <= 4:
+		return raw_scores
+	var out: Dictionary = {}
+	for id in player_scores.keys():
+		out[id] = 0
+	for raw_k in raw_scores.keys():
+		if not out.has(raw_k):
+			out[raw_k] = 0
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	for j in range(finished_players.size()):
+		var p = finished_players[j]
+		if p == null or not is_instance_valid(p) or p.player_presence == null:
+			continue
+		var pid: int = int(p.player_presence.network_id)
+		var base_sc: int = int(sb.call("ranked_score_1based", j + 1, total)) if sb != null else maxi(1, total - j)
+		var bonus: int = 1 if j == 0 else 0
+		if sb != null:
+			out[pid] = int(sb.call("cap_with_bonus", base_sc, bonus, total))
+		else:
+			var hard_cap: int = ((total - 1) if total <= 8 else 8) + 1
+			out[pid] = mini(hard_cap, base_sc + bonus)
+	player_scores = out
+	set_meta(&"mpgm_scores_balanced", true)
+	return out

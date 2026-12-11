@@ -347,3 +347,19 @@ func spawn_players():
 		players[id] = actor
 		active_players[id] = actor
 		player_scores[id] = 0
+
+
+func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
+	var out: Dictionary = {}
+	for k in raw_scores.keys():
+		out[k] = 0
+	for k in player_scores.keys():
+		if not out.has(k):
+			out[k] = 0
+	for i in range(dead_players.size()):
+		out[dead_players[i]] = i
+	for network_id in active_players.keys():
+		out[network_id] = dead_players.size()
+		break
+	player_scores = out
+	return out

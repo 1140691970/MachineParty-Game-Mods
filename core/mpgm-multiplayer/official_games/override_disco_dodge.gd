@@ -202,6 +202,8 @@ func _mpgm_force_round_end() -> void:
 	if _mpgm_end_triggered or game_end:
 		return
 	_mpgm_end_triggered = true
+	if active_players.size() <= 1 and not active_players.is_empty():
+		player_count = dead_players.size() + 1
 	if has_method(&"check_game_end"):
 		call(&"check_game_end")
 	if not game_end:
@@ -210,6 +212,16 @@ func _mpgm_force_round_end() -> void:
 			call(&"calculate_score")
 		if has_method(&"finish_game"):
 			call(&"finish_game")
+
+
+func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
+	var out: Dictionary = raw_scores.duplicate()
+	if active_players.size() <= 1 and not active_players.is_empty():
+		var win_score: int = dead_players.size() + 1
+		for nid in active_players.keys():
+			if out.has(nid):
+				out[nid] = win_score
+	return out
 
 
 func _setup_third_display() -> void:

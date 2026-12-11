@@ -37,6 +37,8 @@ var _mpgm_bot_only_elapsed: float = 0.0
 var _mpgm_round_timeout_triggered: bool = false
 var _mpgm_bot_duck_progress: Dictionary = {} # nid -> [best_z, stall_t]
 var _mpgm_rounds_left: int = 0
+var _mpgm_round_duck_count: int = 0
+var _mpgm_defer_end_check: bool = false
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -343,6 +345,7 @@ func spawn_players():
 		counter += 1
 
 	duck_player_count = duck_players.size()
+	_mpgm_round_duck_count = duck_player_count
 	_mpgm_initial_ducks = maxi(duck_player_count, 1)
 	zz_mpgm_set_hunters_rpc.rpc(hunter_ids)
 
@@ -404,10 +407,38 @@ func acknowledge_role_rpc(_network_id: int):
 			state_machine.transition_to_rpc.rpc(&"RoleReveal")
 
 
+func _mpgm_damage_taken(duck) -> int:
+	if duck == null or not is_instance_valid(duck):
+		return 0
+	var max_hp: int = int(duck.get("max_health")) if "max_health" in duck else 2
+	var hp: int = int(duck.get("health")) if "health" in duck else max_hp
+	return clampi(max_hp - hp, 0, max_hp)
+
+
 func _on_player_finished(_network_id: int):
 	_mpgm_bot_only_elapsed = 0.0
 	_mpgm_bot_duck_progress.erase(_network_id)
+	if player_count <= 4:
+		super(_network_id)
+		return
+
+	var was_duck: bool = duck_players.has(_network_id)
+	var dmg_taken: int = _mpgm_damage_taken(duck_players[_network_id]) if was_duck else 0
+	var pre_duck_score: int = int(player_scores.get(_network_id, 0))
+	var j: int = players_finished.size()
+	_mpgm_defer_end_check = true
 	super(_network_id)
+	_mpgm_defer_end_check = false
+
+	if was_duck:
+		if dmg_taken > 0:
+			for h in _hunter_players:
+				if is_instance_valid(h) and h.player_presence != null:
+					var hid: int = int(h.player_presence.network_id)
+					player_scores[hid] = int(player_scores.get(hid, 0)) + dmg_taken
+		var rank_pts: int = 2 * maxi(_mpgm_round_duck_count - 1 - j, 0)
+		player_scores[_network_id] = pre_duck_score + rank_pts
+	check_game_end()
 
 
 func _on_player_died(_network_id: int):
@@ -429,34 +460,28 @@ func _on_player_died(_network_id: int):
 		players_shot.append(_network_id)
 		check_game_end()
 		return
-	var primary_id: int = -1
-	var pre_score: int = 0
-	if _hunter_players.size() > 1 and is_instance_valid(hunter_player) and hunter_player.player_presence != null:
-		primary_id = int(hunter_player.player_presence.network_id)
-		pre_score = int(player_scores.get(primary_id, 0))
 
+	if player_count <= 4:
+		super(_network_id)
+		return
+
+	var pre_duck_score: int = int(player_scores.get(_network_id, 0))
+	var i: int = players_shot.size()
+	var pre_hunter_scores: Dictionary = {}
+	for h in _hunter_players:
+		if is_instance_valid(h) and h.player_presence != null:
+			var hid: int = int(h.player_presence.network_id)
+			pre_hunter_scores[hid] = int(player_scores.get(hid, 0))
+
+	_mpgm_defer_end_check = true
 	super(_network_id)
+	_mpgm_defer_end_check = false
 
-	if _hunter_players.size() == 1 and primary_id < 0 and is_instance_valid(hunter_player) and hunter_player.player_presence != null:
-		var solo_hid: int = int(hunter_player.player_presence.network_id)
-		if int(player_scores.get(solo_hid, 0)) > 4:
-			player_scores[solo_hid] = 4
-
-	if _hunter_players.size() > 1:
-		if primary_id >= 0:
-			player_scores[primary_id] = pre_score
-		_mpgm_ducks_killed += 1
-		var max_pts: int = 3 if _mpgm_initial_ducks <= 9 else 4
-		var target_pts: int = mini(
-			max_pts,
-			int(floor(float(_mpgm_ducks_killed * max_pts) / float(maxi(_mpgm_initial_ducks, 1))))
-		)
-		while _mpgm_hunter_points_awarded < target_pts:
-			_mpgm_hunter_points_awarded += 1
-			for h in _hunter_players:
-				if is_instance_valid(h) and h.player_presence != null:
-					var hid: int = int(h.player_presence.network_id)
-					player_scores[hid] = int(player_scores.get(hid, 0)) + 1
+	for hid in pre_hunter_scores.keys():
+		player_scores[hid] = int(pre_hunter_scores[hid]) + 2
+	if player_scores.has(_network_id):
+		player_scores[_network_id] = pre_duck_score + 2 * i
+	check_game_end()
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -519,6 +544,8 @@ func _prune_invalid_round_actors() -> void:
 
 
 func check_game_end():
+	if _mpgm_defer_end_check:
+		return
 	if not is_all_player_loaded:
 		return
 	_prune_invalid_round_actors()
@@ -528,6 +555,24 @@ func check_game_end():
 		return
 	_mpgm_play_active = false
 	super()
+
+
+func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
+	if player_count <= 4:
+		return raw_scores
+	var scale_f: float = 0.8 if player_count == 6 else (0.5 if player_count <= 8 else 0.4)
+	var cap: int = 18 if player_count <= 8 else 20
+	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	var out: Dictionary = {}
+	if sb != null:
+		out = sb.call("scale_scores_dict", raw_scores, scale_f, cap)
+	else:
+		for k in raw_scores.keys():
+			var v: int = maxi(0, int(raw_scores[k]))
+			out[k] = mini(cap, maxi(1, roundi(float(v) * scale_f))) if v > 0 else 0
+	player_scores = out
+	set_meta(&"mpgm_scores_balanced", true)
+	return out
 
 
 @rpc("authority", "call_local", "reliable")

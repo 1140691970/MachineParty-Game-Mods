@@ -225,8 +225,16 @@ func _apply_ranked_scores() -> void:
 		if sb != null:
 			player_scores[pid] = int(sb.call("cap_with_bonus", base_sc, bonus, total_n))
 		else:
-			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else (4 if total_n <= 8 else 5)) + 1
+			var hard_cap: int = (maxi(1, total_n - 1) if total_n <= 4 else ((total_n - 1) if total_n <= 8 else 8)) + 1
 			player_scores[pid] = mini(hard_cap, base_sc + bonus)
+	if total_n > 4:
+		var scale_f: float = 0.75 if total_n <= 8 else 0.70
+		if sb != null:
+			player_scores = sb.call("scale_scores_dict", player_scores, scale_f)
+		else:
+			for id in player_scores.keys():
+				var v: int = maxi(0, int(player_scores[id]))
+				player_scores[id] = maxi(1, roundi(float(v) * scale_f)) if v > 0 else 0
 	set_meta(&"mpgm_scores_balanced", true)
 static func _is_bot_id(nid: int) -> bool:
 	if nid >= 2147480000:
@@ -264,13 +272,14 @@ func _schedule_initial_bot_sync() -> void:
 
 func _collect_bot_players_batch(force_all: bool) -> Array:
 	var batch: Array = []
-	var pool: Dictionary = active_players if active_players is Dictionary else {}
-	for raw_nid in pool.keys():
-		var nid: int = int(raw_nid)
-		if not _is_bot_id(nid):
-			continue
-		var p = pool[raw_nid]
+	for p in active_players:
 		if not (p is Node3D) or not is_instance_valid(p) or not (p as Node).is_inside_tree():
+			continue
+		var pres = p.get("player_presence") if "player_presence" in p else null
+		if pres == null or not ("network_id" in pres):
+			continue
+		var nid: int = int(pres.get("network_id"))
+		if not _is_bot_id(nid):
 			continue
 		var p3: Node3D = p as Node3D
 		var pos: Vector3 = p3.global_position
@@ -319,11 +328,12 @@ func _resolve_remote_bot_node(nid: int) -> Node:
 			if pres != null and "network_id" in pres and int(pres.get("network_id")) == nid:
 				_mpgm_remote_bot_nodes[nid] = ch
 				return ch
-	if active_players is Dictionary and (active_players as Dictionary).has(nid):
-		var ap = active_players[nid]
-		if ap is Node and is_instance_valid(ap):
-			_mpgm_remote_bot_nodes[nid] = ap
-			return ap as Node
+	for ap in active_players:
+		if ap is Node and is_instance_valid(ap) and "player_presence" in ap:
+			var apres = ap.get("player_presence")
+			if apres != null and "network_id" in apres and int(apres.get("network_id")) == nid:
+				_mpgm_remote_bot_nodes[nid] = ap
+				return ap as Node
 	return null
 
 

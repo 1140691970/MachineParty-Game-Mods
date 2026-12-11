@@ -17,7 +17,6 @@ const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 const MULTIPLAYER_OVERRIDES := {
 	"res://modules/multiplayer/backends/enet_backend.gd": "override_enet_backend.gd",
 	"res://modules/multiplayer/backends/steam_backend.gd": "override_steam_backend.gd",
-	"res://modules/multiplayer/network_manager.gd": "override_network_manager.gd",
 	"res://modules/multiplayer_lobby/components/lobby_handler/lobby_handler.gd": "override_lobby_handler.gd",
 	"res://scenes/lobby/scripts/lobby_scene.gd": "override_lobby_scene.gd",
 	"res://modules/multiplayer_lobby/multiplayer_menu.gd": "override_multiplayer_menu.gd",
@@ -53,6 +52,7 @@ const MULTIPLAYER_OVERRIDES := {
 	"res://minigames/smoke_break/components/player/scripts/smoke_break_player.gd": "official_games/override_smoke_break_player.gd",
 	"res://minigames/smoke_break/components/player/scripts/smoke_break_player_anim_handler.gd": "official_games/override_smoke_break_anim_handler.gd",
 	"res://minigames/smoke_break/states/round_play_state.gd": "official_games/override_smoke_break_round_play.gd",
+	"res://minigames/smoke_break/states/round_end_state.gd": "official_games/override_smoke_break_round_end.gd",
 	"res://minigames/escalator_pit/scripts/escalator_pit.gd": "official_games/override_escalator_pit.gd",
 	"res://minigames/escalator_pit/components/player/scripts/escalator_pit_player.gd": "official_games/override_escalator_pit_player.gd",
 	"res://minigames/burn_recycle/scripts/burn_recycle.gd": "official_games/override_burn_recycle.gd",
@@ -161,6 +161,7 @@ func _install_ui_overrides(loader) -> void:
 
 
 func _mod_ready(_loader) -> void:
+	_patch_network_manager_runtime()
 	_apply_network_capacity()
 	var net = _network()
 	if net != null:
@@ -168,6 +169,44 @@ func _mod_ready(_loader) -> void:
 			net.on_server_created.connect(_on_server_created)
 		if net.has_signal("on_peer_disconnected") and not net.on_peer_disconnected.is_connected(_on_peer_disconnected):
 			net.on_peer_disconnected.connect(_on_peer_disconnected)
+
+
+func _patch_network_manager_runtime() -> void:
+	var globals = get_node_or_null("/root/Globals")
+	if globals != null and ("game_version" in globals):
+		var gv: String = str(globals.get("game_version"))
+		var ot_idx: int = gv.find("+overtime-")
+		if ot_idx >= 0:
+			gv = gv.substr(0, ot_idx)
+		var existing_idx: int = gv.find("+mpgm-")
+		if existing_idx >= 0:
+			gv = gv.substr(0, existing_idx)
+		globals.set("game_version", gv + "+mpgm-" + MOD_VERSION)
+
+	var net = _network()
+	if net == null:
+		return
+	if "_mp8_no_topup" in net:
+		net.set("_mp8_no_topup", true)
+	var tree := get_tree()
+	if tree != null and net.has_method("_mp8_on_node_added"):
+		var cb := Callable(net, "_mp8_on_node_added")
+		if tree.node_added.is_connected(cb):
+			tree.node_added.disconnect(cb)
+	if multiplayer != null:
+		if net.has_method("_mp8_on_raw_peer_connected"):
+			var c_cb := Callable(net, "_mp8_on_raw_peer_connected")
+			if multiplayer.peer_connected.is_connected(c_cb):
+				multiplayer.peer_connected.disconnect(c_cb)
+		if net.has_method("_mp8_on_raw_peer_disconnected"):
+			var d_cb := Callable(net, "_mp8_on_raw_peer_disconnected")
+			if multiplayer.peer_disconnected.is_connected(d_cb):
+				multiplayer.peer_disconnected.disconnect(d_cb)
+	var guard: Node = (net as Node).get_node_or_null("MP8LobbySizeGuard") if net is Node else null
+	if guard != null:
+		if guard is Timer:
+			(guard as Timer).stop()
+		guard.queue_free()
 
 
 func _on_peer_disconnected(network_id: int) -> void:
@@ -589,13 +628,13 @@ func _mpgm_fix_dialog_wrap(dialog_node: Node) -> void:
 func _attach_score_balancer(minigame_node: Node) -> void:
 	if minigame_node == null or not is_instance_valid(minigame_node) or _score_balancer == null:
 		return
-	if not _is_connected_server():
-		return
-	if bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)):
+	var gm = get_node_or_null("/root/GameManager")
+	var is_local: bool = gm != null and bool(gm.get("local_game"))
+	if not is_local and not _is_connected_server():
 		return
 	if not minigame_node.has_signal(&"player_scores_finalized"):
 		return
-	if bool(minigame_node.get_meta(&"mpgm_score_hook_attached", false)):
+	if minigame_node.has_meta(&"mpgm_score_hook_attached") and bool(minigame_node.get_meta(&"mpgm_score_hook_attached")):
 		return
 	minigame_node.set_meta(&"mpgm_score_hook_attached", true)
 
@@ -618,16 +657,17 @@ func _attach_score_balancer(minigame_node: Node) -> void:
 		sig.disconnect(cb)
 		sig.connect(func(raw_scores: Dictionary) -> void:
 			var out_scores: Dictionary = raw_scores
+			if is_instance_valid(minigame_node) and minigame_node.has_method(&"mpgm_override_final_scores"):
+				var overridden = minigame_node.call(&"mpgm_override_final_scores", out_scores)
+				if overridden is Dictionary:
+					out_scores = overridden as Dictionary
 			if is_instance_valid(minigame_node) and _score_balancer != null:
-				if bool(minigame_node.get_meta(&"mpgm_scores_balanced", false)):
-					var cached_scores = minigame_node.get_meta(&"mpgm_balanced_scores", null)
-					if cached_scores is Dictionary:
-						out_scores = cached_scores as Dictionary
+				var already_balanced: bool = minigame_node.has_meta(&"mpgm_scores_balanced") and bool(minigame_node.get_meta(&"mpgm_scores_balanced"))
+				if already_balanced:
+					out_scores = _score_balancer.call("sanitize_scores_dict", out_scores)
 				else:
-					var live_n: int = int(_net_perf.call("live_player_count")) if _net_perf != null else raw_scores.size()
-					out_scores = _score_balancer.call("normalize_scores_dict", raw_scores, live_n, false)
-					minigame_node.set_meta(&"mpgm_scores_balanced", true)
-					minigame_node.set_meta(&"mpgm_balanced_scores", out_scores)
+					var live_n: int = out_scores.size() if not out_scores.is_empty() else (int(_net_perf.call("live_player_count")) if _net_perf != null else 4)
+					out_scores = _score_balancer.call("normalize_scores_dict", out_scores, live_n, true)
 			if cb.is_valid():
 				cb.call(out_scores)
 		, flags)
