@@ -13,6 +13,9 @@ var mpgm_is_secondary_coach: bool = false
 var _mpgm_shoot_serial: int = 0
 var _mpgm_base_yaw_saved: bool = false
 var _mpgm_base_yaw: float = 0.0
+var _mpgm_executing: bool = false
+var _mpgm_read_tween: Tween = null
+var _mpgm_fakeout_serial: int = 0
 
 
 func _ready() -> void:
@@ -46,11 +49,55 @@ func _mpgm_restore_base_yaw() -> void:
 		rotation.y = _mpgm_base_yaw
 
 
+func _mpgm_kill_read_tween() -> void:
+	_mpgm_fakeout_serial += 1
+	if _mpgm_read_tween != null and is_instance_valid(_mpgm_read_tween):
+		_mpgm_read_tween.kill()
+	_mpgm_read_tween = null
+
+
+func stop_reading():
+	if _mpgm_executing:
+		return
+	_mpgm_kill_read_tween()
+	if anim_tree_coach != null:
+		anim_tree_coach.active = true
+		_mpgm_read_tween = create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		_mpgm_read_tween.tween_property(anim_tree_coach, "parameters/reading blend/blend_amount", 1.0, 0.5)
+	play_newspaper_sound()
+
+
 func start_reading():
+	if _mpgm_executing:
+		return
+	_mpgm_kill_read_tween()
 	_mpgm_restore_base_yaw()
 	if anim_tree_coach != null:
 		anim_tree_coach.active = true
-	super()
+		_mpgm_read_tween = create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		_mpgm_read_tween.tween_property(anim_tree_coach, "parameters/reading blend/blend_amount", 0.0, 0.6)
+	play_newspaper_sound()
+
+
+func stop_reading_fakeout():
+	if _mpgm_executing:
+		return
+	_mpgm_kill_read_tween()
+	var my_f: int = _mpgm_fakeout_serial
+	if anim_tree_coach != null:
+		anim_tree_coach.active = true
+		_mpgm_read_tween = create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		_mpgm_read_tween.tween_property(anim_tree_coach, "parameters/reading blend/blend_amount", 0.7, 0.3)
+	var tree: SceneTree = get_tree()
+	if tree == null or not is_inside_tree():
+		return
+	await tree.create_timer(0.2, false).timeout
+	if not is_instance_valid(self) or not is_inside_tree() or _mpgm_executing or my_f != _mpgm_fakeout_serial:
+		return
+	if anim_tree_coach != null:
+		_mpgm_read_tween = create_tween().set_ease(Tween.EASE_IN_OUT).set_trans(Tween.TRANS_CUBIC)
+		_mpgm_read_tween.tween_property(anim_tree_coach, "parameters/reading blend/blend_amount", 0.0, 0.3)
+	play_newspaper_sound()
 
 
 func register_mpgm_animations(seat_map: Array) -> void:
@@ -71,6 +118,8 @@ func shoot_player(seat_position_to_shoot: int):
 		return
 	_mpgm_shoot_serial += 1
 	var serial: int = _mpgm_shoot_serial
+	_mpgm_executing = true
+	_mpgm_kill_read_tween()
 
 	if multiplayer.is_server():
 		pause_eating_for_players(seat_position_to_shoot)
@@ -86,6 +135,7 @@ func shoot_player(seat_position_to_shoot: int):
 	anim_coach.play("coach_reading_newspaper_idle_2")
 	if anim_tree_coach != null:
 		anim_tree_coach.active = false
+	anim_coach.stop(true)
 	anim_coach.play("coach_deagle_ready_up", 0.5)
 
 	await tree.create_timer(1.1, false).timeout
@@ -93,6 +143,8 @@ func shoot_player(seat_position_to_shoot: int):
 		return
 
 	var anim_name: String = "coach_shoot_position_" + str(_mpgm_anim_index(seat_position_to_shoot))
+	if anim_coach.current_animation == anim_name:
+		anim_coach.stop(true)
 	anim_coach.play(anim_name, 0.2)
 
 	if decals_by_seat_index != null and not decals_by_seat_index.is_empty():
@@ -107,6 +159,7 @@ func shoot_player(seat_position_to_shoot: int):
 	if multiplayer.is_server():
 		continue_eating_for_players()
 	_mpgm_restore_base_yaw()
+	_mpgm_executing = false
 	if anim_tree_coach != null:
 		anim_tree_coach.set("parameters/reading blend/blend_amount", 0.0)
 		anim_tree_coach.active = true

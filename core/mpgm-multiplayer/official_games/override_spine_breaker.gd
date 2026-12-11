@@ -1,9 +1,9 @@
 extends "res://minigames/spine_breaker/scripts/spine_breaker.gd"
 
 ## 4-12P compatibility override for SpineBreaker.
-## Supports 1-3 coordinated devices (<=5 -> 1, 6-10 -> 2, 11-16 -> 3),
+## Supports 1-3 coordinated devices (<=6 -> 1, 7-10 -> 2, 11-16 -> 3),
 ## strict per-player attachment exclusivity, nearest-free-target retargeting,
-## T51 await-race protection, stepped device retirement to 1v1 endgame,
+## T51 await-race protection, stepped device retirement to 1v1 endgame (<=8 -> 2, <=4 -> 1),
 ## per-round device reset, and 25-point navmesh-verified spawn pool.
 
 var mpgm_owns_spawns: bool = true
@@ -61,6 +61,7 @@ var _mpgm_retired_count: int = 0
 var _mpgm_counted_victims: Array = []
 var _mpgm_retrying: Dictionary = {}
 var _mpgm_orphan_timers: Dictionary = {}
+var _mpgm_inactive_timers: Dictionary = {}
 
 
 func _physics_process(delta: float) -> void:
@@ -75,9 +76,51 @@ func _physics_process(delta: float) -> void:
 	for nid in stale_ids:
 		active_players.erase(nid)
 		_mpgm_orphan_timers.erase(nid)
-	if not stale_ids.is_empty() and is_all_player_loaded and active_players.size() <= 1:
+		_mpgm_inactive_timers.erase(nid)
+	var zombie_ids: Array = []
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if not p.active:
+			var zacc: float = float(_mpgm_inactive_timers.get(nid, 0.0)) + delta
+			if zacc >= 2.5:
+				zombie_ids.append(nid)
+			else:
+				_mpgm_inactive_timers[nid] = zacc
+		else:
+			_mpgm_inactive_timers.erase(nid)
+	for nid in zombie_ids:
+		active_players.erase(nid)
+		_mpgm_orphan_timers.erase(nid)
+		_mpgm_inactive_timers.erase(nid)
+		var zid: int = int(nid)
+		if not dead_players.has(zid):
+			dead_players.append(zid)
+	if player_count > 0 and active_players.size() <= 1 and not finished:
 		check_game_end()
 		return
+	mpgm_enforce_device_cap()
+	if active_players.size() > 1 and _mpgm_unretired_devices().is_empty() and device != null and is_instance_valid(device):
+		var revive_pos: Vector3 = _POOL_BAKED[0][0] as Vector3
+		if device.has_method(&"mpgm_snap_to_navmesh"):
+			device.mpgm_snap_to_navmesh(revive_pos)
+			if device.global_position.is_finite() and device.global_position.y >= -2.0 and device.global_position.y <= 2.5:
+				revive_pos = device.global_position
+		if device.has_method(&"zz_mpgm_unretire_rpc"):
+			device.zz_mpgm_unretire_rpc.rpc(revive_pos)
+		else:
+			if "mpgm_retired" in device:
+				device.mpgm_retired = false
+			device.deactivated = false
+			device.attached_to = null
+			device.is_attached = false
+			device.breaking_spine = false
+			device.can_kick = true
+			device.can_proximity_target = true
+			device.can_proximity_attach = true
+			device.set_visibility_rpc.rpc(true)
+			device.call_deferred(&"set_collision_layer_value", 1, true)
+			device.call_deferred(&"set_collision_mask_value", 1, true)
+		choose_new_target(device)
 
 	for nid in active_players.keys():
 		var p = active_players[nid]
@@ -147,11 +190,38 @@ func _fill_spawn_pool() -> void:
 
 
 func _want_devices(n: int) -> int:
-	if n <= 5:
+	if n <= 6:
 		return 1
 	if n <= 10:
 		return 2
 	return 3
+
+
+func _max_devices_for_survivors(rem_alive: int) -> int:
+	if rem_alive <= 4:
+		return 1
+	if rem_alive <= 8:
+		return 2
+	return 3
+
+
+func _mpgm_unretired_devices() -> Array:
+	var out: Array = []
+	for d in _mpgm_devices:
+		if is_instance_valid(d) and not ("mpgm_retired" in d and d.mpgm_retired):
+			out.append(d)
+	return out
+
+
+func _mpgm_count_alive_uncounted() -> int:
+	var count: int = 0
+	for nid in active_players.keys():
+		var p = active_players[nid]
+		if p == null or not is_instance_valid(p) or not p.active:
+			continue
+		if not _mpgm_counted_victims.has(int(nid)):
+			count += 1
+	return count
 
 
 func _wait_for_device(d) -> float:
@@ -192,6 +262,7 @@ func spawn_players():
 	_mpgm_counted_victims.clear()
 	_mpgm_retrying.clear()
 	_mpgm_orphan_timers.clear()
+	_mpgm_inactive_timers.clear()
 	zz_mpgm_device_reset_rpc.rpc()
 
 	if player_spawn_positions_node != null and player_spawn_positions_node.get_child_count() < want_count:
@@ -208,6 +279,7 @@ func spawn_players():
 		players_node.add_child(player_character, true)
 		player_character.set_player_presence.rpc(network_id)
 		player_character.setup_rpc.rpc(row[0] as Vector3, device.get_path(), Vector3(0.0, float(row[1]), 0.0))
+		player_character.set_manager_from_path_rpc.rpc(String(self.get_path()))
 		if player_character.has_signal(&"emit_died") and not player_character.emit_died.is_connected(_on_player_died):
 			player_character.emit_died.connect(_on_player_died)
 		elif player_character.has_signal(&"died") and not player_character.died.is_connected(_on_player_died):
@@ -353,6 +425,13 @@ func zz_mpgm_device_reset_rpc() -> void:
 		d.attached_to = null
 		d.is_attached = false
 		d.breaking_spine = false
+		d.deactivated = false
+		d.active = false
+		if "_mpgm_stuck_attached_t" in d:
+			d._mpgm_stuck_attached_t = 0.0
+			d._mpgm_invalid_attached_t = 0.0
+			d._mpgm_break_hang_t = 0.0
+			d._mpgm_idle_stall_t = 0.0
 		d.players_in_proximity.clear()
 		if d.activation_timer != null:
 			d.activation_timer.stop()
@@ -362,6 +441,7 @@ func zz_mpgm_device_reset_rpc() -> void:
 		if i >= _mpgm_active_device_count:
 			if "mpgm_retired" in d:
 				d.mpgm_retired = true
+			d.attached_to = null
 			d.can_kick = false
 			d.can_proximity_target = false
 			d.can_proximity_attach = false
@@ -369,10 +449,18 @@ func zz_mpgm_device_reset_rpc() -> void:
 			d.global_position = Vector3(0.0, -100.0, 0.0)
 			if "velocity" in d:
 				d.velocity = Vector3.ZERO
-			d.set_collision_layer_value(1, false)
-			d.set_collision_mask_value(1, false)
-			if multiplayer.is_server() and d.state_machine != null:
-				d.state_machine.transition_to(&"Idle")
+			d.call_deferred(&"set_collision_layer_value", 1, false)
+			d.call_deferred(&"set_collision_mask_value", 1, false)
+			if "player_attach_area" in d and d.player_attach_area != null:
+				d.player_attach_area.set_deferred(&"monitoring", false)
+			if "player_proximity_area" in d and d.player_proximity_area != null:
+				d.player_proximity_area.set_deferred(&"monitoring", false)
+			if d.state_machine != null:
+				if multiplayer.is_server():
+					d.state_machine.call_deferred(&"transition_to", &"Idle")
+				else:
+					d.state_machine.set_process(false)
+					d.state_machine.set_physics_process(false)
 			continue
 
 		if "mpgm_retired" in d:
@@ -383,8 +471,13 @@ func zz_mpgm_device_reset_rpc() -> void:
 		d.visible = true
 		d.set_collision_layer_value(1, true)
 		d.set_collision_mask_value(1, true)
-		if multiplayer.is_server() and d.state_machine != null:
-			d.state_machine.transition_to(&"Idle")
+		if multiplayer.is_server():
+			if "player_attach_area" in d and d.player_attach_area != null:
+				d.player_attach_area.set_deferred(&"monitoring", true)
+			if "player_proximity_area" in d and d.player_proximity_area != null:
+				d.player_proximity_area.set_deferred(&"monitoring", true)
+			if d.state_machine != null:
+				d.state_machine.transition_to(&"Idle")
 
 
 func _mpgm_hunting(d) -> SpineBreakerPlayer:
@@ -573,40 +666,64 @@ func mpgm_claim_retire(victim = null) -> bool:
 			_mpgm_counted_victims.append(vid)
 
 	_mpgm_kills_started += 1
-	var total_devs := clampi(_mpgm_active_device_count, 1, _mpgm_devices.size())
-	if total_devs < 2 or _mpgm_retired_count >= total_devs - 1:
-		return false
-
-	var rem_after: int = 0
-	for nid in active_players.keys():
-		var p = active_players[nid]
-		if p == null or not is_instance_valid(p) or not p.active:
-			continue
-		if not _mpgm_counted_victims.has(int(nid)):
-			rem_after += 1
-	if total_devs == 2:
-		if rem_after <= 2:
-			_mpgm_retired_count += 1
-			return true
-		return false
-
-	# 3-device endgame: retire 1st at <= 6 survivors (3->2), 2nd at <= 2 survivors (2->1).
-	if _mpgm_retired_count == 0 and rem_after <= 6:
-		_mpgm_retired_count += 1
-		return true
-	if _mpgm_retired_count == 1 and rem_after <= 2:
+	var active_devs: int = _mpgm_unretired_devices().size()
+	var rem_after: int = _mpgm_count_alive_uncounted()
+	var cap: int = mini(clampi(_mpgm_active_device_count, 1, _mpgm_devices.size()), _max_devices_for_survivors(rem_after))
+	if active_devs > cap and active_devs > 1:
 		_mpgm_retired_count += 1
 		return true
 	return false
 
 
+func mpgm_enforce_device_cap() -> void:
+	if not multiplayer.is_server() or finished:
+		return
+	var alive: int = _mpgm_count_alive_uncounted()
+	var cap: int = mini(clampi(_mpgm_active_device_count, 1, _mpgm_devices.size()), _max_devices_for_survivors(alive))
+	cap = maxi(1, cap)
+	for _step in range(_mpgm_devices.size()):
+		var live: Array = _mpgm_unretired_devices()
+		if live.size() <= cap or live.size() <= 1:
+			break
+		var best = null
+		var best_prio: int = 99
+		var best_idx: int = -1
+		for d in live:
+			if d.attached_to != null and is_instance_valid(d.attached_to):
+				continue
+			var sname: String = ""
+			if d.state_machine != null and d.state_machine.current_state != null:
+				sname = String(d.state_machine.current_state.name)
+			if sname == "BreakSpine" or sname == "Attached":
+				continue
+			var prio: int = 3
+			if sname == "Idle":
+				prio = 0
+			elif sname == "Follow":
+				prio = 1
+			elif sname == "Thrown":
+				prio = 2
+			var idx: int = int(d.mpgm_index) if ("mpgm_index" in d) else 0
+			if prio < best_prio or (prio == best_prio and idx > best_idx):
+				best = d
+				best_prio = prio
+				best_idx = idx
+		if best == null:
+			break
+		if "mpgm_retired" in best:
+			best.mpgm_retired = true
+		_mpgm_retired_count += 1
+		best.zz_mpgm_retire_quiet_rpc.rpc(NodePath(""))
+
+
 func player_disconnected(_network_id: int):
 	remove_player_rpc.rpc(_network_id)
+	mpgm_enforce_device_cap()
 	var tree: SceneTree = get_tree()
 	if tree == null or not is_inside_tree():
 		return
 	await tree.create_timer(1.0).timeout
-	if not is_inside_tree() or not is_all_player_loaded:
+	if not is_inside_tree() or (not is_all_player_loaded and not playing and players.is_empty()):
 		return
 	check_game_end()
 
@@ -659,6 +776,8 @@ func check_game_end():
 		return
 	set_minigame_sfx_linear_volume_rpc.rpc(0.0)
 	state_machine.transition_to_rpc.rpc(&"Finished")
+	if has_method(&"set_effects_visibility_rpc"):
+		set_effects_visibility_rpc.rpc(false)
 
 
 @rpc("any_peer", "call_local", "reliable")

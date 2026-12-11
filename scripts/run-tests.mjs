@@ -95,4 +95,23 @@ test("UI i18n dictionary has zh-CN, zh-TW, and en parity", async () => {
   assert.deepEqual(Object.keys(MESSAGES["en"].errors).sort(), baseErrorKeys);
 });
 
+test("player/dynamic-authority entity overrides never declare @rpc(\"authority\")", () => {
+  const officialDir = path.join(REPO_ROOT, "core", "mpgm-multiplayer", "official_games");
+  const entityFiles = fs
+    .readdirSync(officialDir)
+    .filter((f) => /^override_.*_(player|hunter|duck|device)\.gd$/.test(f))
+    .sort();
+  assert.ok(entityFiles.length > 0, "Expected entity override scripts in official_games");
+  for (const file of entityFiles) {
+    const src = fs.readFileSync(path.join(officialDir, file), "utf8");
+    const lines = src.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      assert.ok(
+        !/@rpc\s*\([^)]*["']authority["']/.test(lines[i]),
+        `${file}:${i + 1} uses @rpc("authority") on a per-player/dynamic-authority node; use @rpc("any_peer", ...) with a get_remote_sender_id() > 1 guard so remote clients do not drop server RPCs`
+      );
+    }
+  }
+});
+
 console.log(`\nAll ${passed} contract tests passed!`);

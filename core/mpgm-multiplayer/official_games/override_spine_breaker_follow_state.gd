@@ -18,20 +18,68 @@ var _mpgm_dodge_left: float = 0.0
 var _mpgm_dodge_dir: Vector3 = Vector3.ZERO
 var _mpgm_dodge_sign: float = 1.0
 var _mpgm_deadend_cd: float = 0.0
+var _mpgm_pending_attach: bool = false
+var _mpgm_enter_gen: int = 0
 
 
 func enter(_msg: Dictionary = {}) -> void:
+	if ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
+	_mpgm_enter_gen += 1
 	_mpgm_stuck = 0.0
 	_mpgm_stuck_total = 0.0
 	_mpgm_good_time = 0.0
 	_mpgm_dodge_left = 0.0
 	_mpgm_dodge_sign = 1.0
 	_mpgm_deadend_cd = 0.0
-	if not owner.mpgm_retired and not owner.breaking_spine and owner.attached_to == null:
-		owner.visible = true
+	_mpgm_pending_attach = false
+	if multiplayer.is_server() and not ("mpgm_retired" in owner and owner.mpgm_retired) \
+			and not owner.breaking_spine and owner.attached_to == null:
+		if owner.global_position.y < -2.0 or owner.global_position.y > 2.5:
+			if owner.has_method(&"mpgm_snap_to_navmesh"):
+				owner.mpgm_snap_to_navmesh()
+		if not owner.visible:
+			owner.set_visibility_rpc.rpc(true)
+		if owner.is_attached:
+			owner.set_is_attached_rpc.rpc(false)
+		owner.can_proximity_target = true
+		owner.can_proximity_attach = true
 		owner.set_collision_layer_value(1, true)
 		owner.set_collision_mask_value(1, true)
-	super.enter(_msg)
+
+	var fixed_msg: Dictionary = _msg
+	var candidate = _msg.get("target", null)
+	if candidate == null or not is_instance_valid(candidate) or not (candidate is SpineBreakerPlayer) or not candidate.active:
+		var gi = owner.game_instance
+		var alt = gi.mpgm_pick_nearest_prey(owner, owner.global_position, false) if (gi != null and gi.has_method("mpgm_pick_nearest_prey")) else null
+		if alt != null:
+			fixed_msg = _msg.duplicate()
+			fixed_msg["target"] = alt
+		else:
+			call_deferred(&"_mpgm_deferred_transition", &"Idle", {"after_break": true}, _mpgm_enter_gen)
+			return
+	super.enter(fixed_msg)
+
+
+func exit(_msg: Dictionary = {}) -> void:
+	_mpgm_pending_attach = false
+	_mpgm_enter_gen += 1
+	super.exit(_msg)
+
+
+func _mpgm_deferred_transition(next_state: StringName, msg: Dictionary, gen: int) -> void:
+	if not is_instance_valid(self) or not active or _mpgm_enter_gen != gen:
+		return
+	if state_machine == null or state_machine.current_state != self:
+		return
+	if owner == null or not is_instance_valid(owner):
+		return
+	if ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
+	if next_state == &"Attached" and not _mpgm_can_take(msg.get("target")):
+		_mpgm_pending_attach = false
+		return
+	state_machine.transition_to(next_state, msg)
 
 
 func set_target(_target: SpineBreakerPlayer, new_target: bool):
@@ -86,6 +134,8 @@ func _mpgm_should_yield_target(p) -> bool:
 
 
 func update_physics(_delta: float) -> void:
+	if owner.mpgm_retired or owner.deactivated:
+		return
 	_mpgm_check_dead_end(_delta)
 	if not active:
 		return
@@ -117,6 +167,19 @@ func update_physics(_delta: float) -> void:
 	if not active:
 		return
 	var move_dir: Vector3 = Vector3(owner.velocity.x, 0.0, owner.velocity.z)
+	if move_dir.length() < 0.2 and target != null and is_instance_valid(target) and _mpgm_can_take(target):
+		if owner.navigation_update_timer != null and owner.navigation_update_timer.is_stopped():
+			owner.navigation_update_timer.start(owner.navigation_update_interval)
+		var to_t := Vector3(target.global_position.x - owner.global_position.x, 0.0, target.global_position.z - owner.global_position.z)
+		if to_t.length() > 0.5:
+			var steer := to_t.normalized()
+			var spd: float = maxf(owner.speed, owner.default_speed)
+			owner.velocity = Vector3(steer.x * spd, owner.velocity.y, steer.z * spd)
+			owner.move_and_slide()
+			update_proximity_check()
+			if not active:
+				return
+			move_dir = Vector3(owner.velocity.x, 0.0, owner.velocity.z)
 	if move_dir.length() > 0.01:
 		_mpgm_check_stuck(_delta, before, move_dir.normalized())
 
@@ -198,6 +261,8 @@ func _mpgm_pick_dodge(dir: Vector3) -> Vector3:
 
 
 func update_proximity_check():
+	if not active or _mpgm_pending_attach or ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
 	var dev_pos: Vector3 = owner.global_position
 	var target_distance: float = INF
 	if target != null and is_instance_valid(target) and _mpgm_can_take(target) and not _mpgm_should_yield_target(target):
@@ -221,6 +286,7 @@ func update_proximity_check():
 			continue
 		var distance: float = Vector2(pp.x - dev_pos.x, pp.z - dev_pos.z).length()
 		if distance < 1.45:
+			_mpgm_pending_attach = true
 			state_machine.transition_to(&"Attached", {
 				"target": p
 			})
@@ -235,8 +301,10 @@ func update_proximity_check():
 
 
 func _on_player_attach_entered(body):
-	if not active:
+	if not multiplayer.is_server() or not active or _mpgm_pending_attach \
+			or ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
 		return
 	if not _mpgm_can_take(body):
 		return
-	super._on_player_attach_entered(body)
+	_mpgm_pending_attach = true
+	call_deferred(&"_mpgm_deferred_transition", &"Attached", {"target": body}, _mpgm_enter_gen)

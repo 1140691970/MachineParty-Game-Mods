@@ -71,8 +71,10 @@ func set_player_presence_rpc(_network_id: int):
 		_force_bot_authority(self)
 
 
-@rpc("authority", "call_local", "reliable")
+@rpc("any_peer", "call_local", "reliable")
 func zz_mpgm_style_seat_rpc(death_anim: String, bleacher_mode: bool, _seat_idx: int, finish_anim: String = "", is_upper: bool = false) -> void:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.get_remote_sender_id() > 1:
+		return
 	mpgm_death_anim = death_anim
 	mpgm_finish_anim = finish_anim
 	if not bleacher_mode:

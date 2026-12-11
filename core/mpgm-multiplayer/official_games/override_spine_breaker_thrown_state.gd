@@ -7,12 +7,60 @@ extends "res://minigames/spine_breaker/components/device/states/thrown_state.gd"
 
 var _mpgm_air_time: float = 0.0
 var _mpgm_stall_time: float = 0.0
+var _mpgm_throw_gen: int = 0
+var _mpgm_pending_attach: bool = false
+
+const MPGM_THROWER_IMMUNE_SECS: float = 0.45
 
 
 func enter(_msg: Dictionary = {}) -> void:
+	if ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
+	_mpgm_throw_gen += 1
 	_mpgm_air_time = 0.0
 	_mpgm_stall_time = 0.0
+	_mpgm_pending_attach = false
+	if multiplayer.is_server():
+		if owner.is_attached:
+			owner.set_is_attached_rpc.rpc(false)
+		owner.can_proximity_target = true
+		owner.can_proximity_attach = true
 	super.enter(_msg)
+	if owner != null and thrower != null and is_instance_valid(thrower):
+		if not owner.thrown_collision_exceptions.has(thrower):
+			owner.thrown_collision_exceptions.append(thrower)
+
+
+func exit(_msg: Dictionary = {}) -> void:
+	_mpgm_pending_attach = false
+	_mpgm_throw_gen += 1
+	super.exit(_msg)
+
+
+func _mpgm_deferred_transition(next_state: StringName, msg: Dictionary, gen: int) -> void:
+	if not is_instance_valid(self) or not active or _mpgm_throw_gen != gen:
+		return
+	if state_machine == null or state_machine.current_state != self:
+		return
+	if owner == null or not is_instance_valid(owner):
+		return
+	if ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
+	if next_state == &"Attached" and not _mpgm_can_attach(msg.get("target")):
+		_mpgm_pending_attach = false
+		return
+	state_machine.transition_to(next_state, msg)
+
+
+func clear_thrower_exception(delay):
+	var my_gen: int = _mpgm_throw_gen
+	var tree: SceneTree = get_tree()
+	if tree != null and is_inside_tree():
+		await tree.create_timer(float(delay)).timeout
+	if not is_instance_valid(self) or _mpgm_throw_gen != my_gen:
+		return
+	if owner != null and is_instance_valid(owner):
+		owner.thrown_collision_exceptions.clear()
 
 
 func _mpgm_can_attach(p) -> bool:
@@ -32,23 +80,32 @@ func _mpgm_can_attach(p) -> bool:
 
 
 func update_physics(_delta: float) -> void:
+	if ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
+		return
 	if active and multiplayer.is_server():
 		_mpgm_air_time += _delta
-		var dev_pos: Vector3 = owner.global_position
-		var gi = owner.game_instance
-		if gi != null and "active_players" in gi and gi.active_players is Dictionary:
-			for p in gi.active_players.values():
-				if not _mpgm_can_attach(p) or owner.thrown_collision_exceptions.has(p):
-					continue
-				var pp: Vector3 = p.global_position
-				if absf(pp.y - dev_pos.y) < 1.6 and Vector2(pp.x - dev_pos.x, pp.z - dev_pos.z).length() < 1.25:
-					state_machine.transition_to(&"Attached", {"target": p})
-					return
+		if not _mpgm_pending_attach:
+			var dev_pos: Vector3 = owner.global_position
+			var gi = owner.game_instance
+			if gi != null and "active_players" in gi and gi.active_players is Dictionary:
+				for p in gi.active_players.values():
+					if not _mpgm_can_attach(p) or owner.thrown_collision_exceptions.has(p):
+						continue
+					if p == thrower and _mpgm_air_time < MPGM_THROWER_IMMUNE_SECS:
+						continue
+					var pp: Vector3 = p.global_position
+					if absf(pp.y - dev_pos.y) < 1.6 and Vector2(pp.x - dev_pos.x, pp.z - dev_pos.z).length() < 1.25:
+						_mpgm_pending_attach = true
+						state_machine.transition_to(&"Attached", {"target": p})
+						return
 		var hspeed: float = Vector2(owner.velocity.x, owner.velocity.z).length()
 		if hspeed < 0.35:
 			_mpgm_stall_time += _delta
 		else:
 			_mpgm_stall_time = 0.0
+
+	if _mpgm_pending_attach:
+		return
 
 	super.update_physics(_delta)
 
@@ -84,20 +141,27 @@ func update_physics(_delta: float) -> void:
 
 
 func _on_player_attach_entered(body):
-	if not active:
+	if not multiplayer.is_server() or not active or _mpgm_pending_attach \
+			or ("mpgm_retired" in owner and owner.mpgm_retired) or owner.deactivated:
 		return
 	if body is not SpineBreakerPlayer:
 		return
 	if owner.thrown_collision_exceptions.has(body):
+		return
+	if body == thrower and _mpgm_air_time < MPGM_THROWER_IMMUNE_SECS:
 		return
 	if not _mpgm_can_attach(body):
 		var next_prey = null
 		var gi = owner.game_instance
 		if gi != null and gi.has_method("mpgm_pick_nearest_prey"):
 			next_prey = gi.mpgm_pick_nearest_prey(owner, owner.global_position)
+		_mpgm_pending_attach = true
 		if next_prey != null:
-			state_machine.transition_to(&"Follow", {"target": next_prey})
+			call_deferred(&"_mpgm_deferred_transition", &"Follow", {"target": next_prey}, _mpgm_throw_gen)
+		elif body.active:
+			call_deferred(&"_mpgm_deferred_transition", &"Follow", {"target": body}, _mpgm_throw_gen)
 		else:
-			state_machine.transition_to(&"Follow", {"target": body})
+			call_deferred(&"_mpgm_deferred_transition", &"Idle", {"after_break": true}, _mpgm_throw_gen)
 		return
-	super._on_player_attach_entered(body)
+	_mpgm_pending_attach = true
+	call_deferred(&"_mpgm_deferred_transition", &"Attached", {"target": body}, _mpgm_throw_gen)

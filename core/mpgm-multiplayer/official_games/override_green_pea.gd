@@ -548,6 +548,8 @@ func _deploy_dual_coaches(
 
 			if coach_handler.has_method("mpgm_rebind_independent"):
 				coach_handler.call("mpgm_rebind_independent", coach_1, seats_t0)
+			if coach_handler.has_method("mpgm_apply_dual_balance"):
+				coach_handler.call("mpgm_apply_dual_balance")
 
 			var ch_2 := coach_handler.duplicate() as GreenPeaCoachHandler
 			if ch_2 != null:
@@ -560,6 +562,8 @@ func _deploy_dual_coaches(
 				coach_handler.get_parent().add_child(ch_2)
 				if ch_2.has_method("mpgm_rebind_independent"):
 					ch_2.call("mpgm_rebind_independent", coach_2, seats_t1)
+				if ch_2.has_method("mpgm_apply_dual_balance"):
+					ch_2.call("mpgm_apply_dual_balance")
 				coach_handler.set("mpgm_peer_handler", ch_2)
 				_mpgm_coach_handler_2 = ch_2
 
@@ -742,6 +746,12 @@ func _on_countdown_started():
 	super()
 	if _mpgm_coach_handler_2 != null and multiplayer.is_server():
 		_mpgm_coach_handler_2.start_reading_rpc.rpc()
+
+
+func _on_countdown_tick(time_left: int):
+	super(time_left)
+	if time_left == 1 and _mpgm_coach_handler_2 != null and multiplayer.is_server():
+		_mpgm_coach_handler_2.stop_reading_fakeout_rpc.rpc()
 
 
 func _on_countdown_expired():

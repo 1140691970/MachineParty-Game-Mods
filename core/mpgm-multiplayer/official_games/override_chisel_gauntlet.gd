@@ -40,6 +40,7 @@ var _seats_expanded: bool = false
 var _mpgm_want: int = 4
 var _mpgm_delta_r: float = 0.0
 var _mpgm_scale_xz: float = 1.0
+var _mpgm_jumbotron_lifted: bool = false
 var _mpgm_shotgun_b: ChiselGauntletShotgunHandler = null
 var _mpgm_shotgun_b_vis: Node3D = null
 
@@ -76,12 +77,12 @@ func _ready() -> void:
 		_setup_second_shotgun()
 
 
-func _setup_seats() -> void:
+func _setup_seats(force_want: int = -1) -> void:
 	if _seats_expanded:
 		return
 	_seats_expanded = true
 
-	var want: int = _target_count()
+	var want: int = clampi(force_want, 2, 12) if force_want > 0 else _target_count()
 	_mpgm_want = want
 	if want <= 4:
 		return
@@ -354,6 +355,9 @@ func _expand_lighting(r_n: float, scale_xz: float) -> void:
 
 
 func _lift_jumbotron_preview() -> void:
+	if _mpgm_jumbotron_lifted:
+		return
+	_mpgm_jumbotron_lifted = true
 	# Lift preview subviewport nodes + backdrop cleanly above expanded walls (max_y ~50m) without altering layers/masks/colors.
 	var vp := get_node_or_null("SubViewport_jumbotron feed") as Node
 	if vp != null:
@@ -454,6 +458,19 @@ func zz_mpgm_set_shotgun_b_visible_rpc(vis: bool) -> void:
 		_mpgm_shotgun_b_vis.visible = vis
 
 
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_sync_arena_rpc(want: int) -> void:
+	var target: int = clampi(want, 2, 12)
+	if _seats_expanded and _mpgm_want == target:
+		return
+	if _mpgm_want <= 4 and target > 4:
+		_seats_expanded = false
+		_setup_seats(target)
+		if _mpgm_want > 8:
+			_lift_jumbotron_preview()
+			_setup_second_shotgun()
+
+
 func _clone_group_rotated(parent: Node3D, sources: Array[Node3D], delta_deg: float, suffix: String) -> void:
 	if parent == null or sources.is_empty():
 		return
@@ -484,6 +501,8 @@ func _wrap360(a: float) -> float:
 
 
 func spawn_players():
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		zz_mpgm_sync_arena_rpc.rpc(_mpgm_want)
 	var need: int = _target_count()
 	if spectate_positions.size() > 0 and spectate_positions.size() < need:
 		var orig: Array = spectate_positions.duplicate()

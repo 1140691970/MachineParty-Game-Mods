@@ -15,6 +15,8 @@ const _BOT_SHOT_MIN_MSEC: int = 650
 var _mpgm_is_bot: bool = false
 var _mpgm_reloading: bool = false
 var _mpgm_last_bot_shot_msec: int = 0
+var _mpgm_balanced_mag: int = -1
+var _mpgm_balanced_cycle: float = -1.0
 
 
 static func _is_bot_id(nid: int) -> bool:
@@ -99,11 +101,37 @@ func shoot():
 	await super()
 
 
+@rpc("any_peer", "call_local", "reliable")
+func zz_mpgm_set_hunter_balance_rpc(hunter_cnt: int, duck_cnt: int) -> void:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.get_remote_sender_id() > 1:
+		return
+	if hunter_cnt <= 1:
+		_mpgm_balanced_mag = -1
+		_mpgm_balanced_cycle = -1.0
+		return
+	if hunter_cnt == 2:
+		_mpgm_balanced_mag = 6 if duck_cnt <= 5 else 7
+		_mpgm_balanced_cycle = 1.00
+	else:
+		_mpgm_balanced_mag = 5 if duck_cnt <= 5 else 6
+		_mpgm_balanced_cycle = 1.20
+	magazine_capacity = _mpgm_balanced_mag
+	num_of_current_rounds_in_magazine = _mpgm_balanced_mag
+	magazine_capacity_by_duck_count[duck_cnt] = _mpgm_balanced_mag
+	reload_speed_by_duck_count[duck_cnt] = _mpgm_balanced_cycle
+	if duck_count != duck_cnt:
+		magazine_capacity_by_duck_count[duck_count] = _mpgm_balanced_mag
+		reload_speed_by_duck_count[duck_count] = _mpgm_balanced_cycle
+
+
 func reload():
 	if not is_inside_tree() or not active or _mpgm_reloading:
 		return
 	_mpgm_reloading = true
 	await super()
+	if _mpgm_balanced_mag > 0:
+		magazine_capacity = _mpgm_balanced_mag
+		num_of_current_rounds_in_magazine = _mpgm_balanced_mag
 	_mpgm_reloading = false
 
 

@@ -36,6 +36,7 @@ var _mpgm_round_play_elapsed: float = 0.0
 var _mpgm_bot_only_elapsed: float = 0.0
 var _mpgm_round_timeout_triggered: bool = false
 var _mpgm_bot_duck_progress: Dictionary = {} # nid -> [best_z, stall_t]
+var _mpgm_rounds_left: int = 0
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -98,14 +99,36 @@ func _enable_all_hunters_aim() -> void:
 			h.set_can_aim_rpc.rpc(true)
 
 
-func _hunter_count(total_players: int) -> int:
-	if total_players <= 5:
+func _mpgm_plan_round_hunters(total_players: int) -> int:
+	if possible_hunters.is_empty() and int(current_round) == 0:
+		for raw_id in PlayerManager.player_presences.keys():
+			var pid: int = int(raw_id)
+			if not possible_hunters.has(pid):
+				possible_hunters.append(pid)
+	var rem: int = 0
+	for raw_id in possible_hunters:
+		if PlayerManager.player_presences.has(int(raw_id)):
+			rem += 1
+	if rem <= 0:
 		return 1
-	if total_players <= 8:
-		return 2
-	if total_players <= 12:
-		return 3
-	return clampi(4, 1, maxi(total_players - 1, 1))
+	if int(current_round) == 0 or _mpgm_rounds_left <= 0:
+		if total_players <= 5:
+			_mpgm_rounds_left = rem
+		elif total_players <= 7:
+			_mpgm_rounds_left = 3
+		else:
+			_mpgm_rounds_left = 4
+	if total_players <= 5 and _mpgm_rounds_left >= rem:
+		_mpgm_rounds_left = maxi(rem - 1, 0)
+		return 1
+	if rem >= 2:
+		_mpgm_rounds_left = clampi(_mpgm_rounds_left, 1, maxi(1, int(floor(float(rem) / 2.0))))
+	else:
+		_mpgm_rounds_left = 1
+	var want: int = int(floor(float(rem) / float(maxi(_mpgm_rounds_left, 1))))
+	want = clampi(want, 1, mini(4, maxi(total_players - 1, 1)))
+	_mpgm_rounds_left = maxi(0, _mpgm_rounds_left - 1)
+	return want
 
 
 func _hunter_axes() -> Dictionary:
@@ -282,7 +305,7 @@ func spawn_players():
 	for pid in PlayerManager.player_presences.keys():
 		local_game_players_order[int(pid)] = null
 
-	var hunter_want: int = _hunter_count(total)
+	var hunter_want: int = _mpgm_plan_round_hunters(total)
 	var hunter_ids: Array[int] = _pick_hunters_preferring_humans(hunter_want)
 	var hunter_names: Array[String] = []
 	for hid in hunter_ids:
@@ -342,6 +365,7 @@ func spawn_players():
 		if hi >= 2:
 			stool_bases.append(Vector3(h_pos.x, base_y, h_pos.z))
 		hp.setup_rpc.rpc(h_pos, duck_player_count)
+		hp.zz_mpgm_set_hunter_balance_rpc.rpc(hunter_ids.size(), duck_player_count)
 		hp.initialize_hunter_rpc.rpc(delay)
 		local_game_players_order[hid] = hp
 		_hunter_players.append(hp)

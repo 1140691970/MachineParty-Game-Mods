@@ -102,8 +102,10 @@ func setup_local_visuals(player_index: int):
 			mesh.layers = 1 << (body_layer - 1)
 
 
-@rpc("authority", "call_local", "reliable")
+@rpc("any_peer", "call_local", "reliable")
 func zz_mpgm_set_radial_offset_rpc(delta_r: float) -> void:
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.get_remote_sender_id() > 1:
+		return
 	var target_r: float = maxf(delta_r, 0.0)
 	var diff: float = target_r - _mpgm_delta_r
 	_mpgm_delta_r = target_r
@@ -119,6 +121,10 @@ func zz_mpgm_set_radial_offset_rpc(delta_r: float) -> void:
 func teleport_rpc(_position: Vector3, _rotation: Vector3):
 	super(_position, _rotation)
 	_mpgm_set_seat_yaw(_rotation.y)
+	if _mpgm_delta_r <= 0.001 and game_instance != null and is_instance_valid(game_instance):
+		var game_dr = game_instance.get("_mpgm_delta_r")
+		if game_dr != null and float(game_dr) > 0.001:
+			_mpgm_delta_r = float(game_dr)
 	if _mpgm_delta_r > 0.001:
 		scale = Vector3.ONE
 		global_position += global_transform.basis * Vector3(0.0, 0.0, -_mpgm_delta_r)

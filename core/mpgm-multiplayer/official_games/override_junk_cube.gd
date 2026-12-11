@@ -17,6 +17,10 @@ func set_held_rpc(held: bool, _held_by: NodePath):
 
 @rpc("any_peer", "call_local", "reliable")
 func reset_rpc():
+	if held_by_player != null and is_instance_valid(held_by_player):
+		remove_collision_exception_with(held_by_player)
+	held_by = null
+	held_by_player = null
 	if drop_shadow != null:
 		drop_shadow.visible = false
 	super()

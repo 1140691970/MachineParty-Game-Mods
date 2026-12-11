@@ -23,6 +23,18 @@ func _physics_process(_delta: float) -> void:
 
 func set_active(_active: bool):
 	_mpgm_idle_time.clear()
+	if _active and multiplayer.is_server():
+		var pcount: int = spawn_points.size()
+		if pcount <= 0 and PlayerManager != null and PlayerManager.player_presences != null:
+			pcount = PlayerManager.player_presences.size()
+		if pcount > 8:
+			spawn_interval = 4.2
+			min_spawn_interval = 2.3
+		else:
+			spawn_interval = 3.8
+			min_spawn_interval = 2.0
+		time_to_spawn_interval_limit = 35.0
+		elapsed = 0.0
 	super(_active)
 
 
@@ -39,7 +51,7 @@ func _mpgm_recycle_stuck_junk(delta: float) -> void:
 		if not junk.active:
 			_mpgm_idle_time[k] = 0.0
 			continue
-		if junk.held_by != null:
+		if junk.held_by != null or junk.held_by_player != null:
 			_mpgm_idle_time[k] = 0.0
 			continue
 		if junk.linear_velocity.length() > mpgm_stuck_speed_threshold:
