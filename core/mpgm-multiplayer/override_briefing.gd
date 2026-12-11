@@ -67,6 +67,49 @@ func show_score_nodes():
 func show_briefing_screen():
 	super()
 	_mpgm_apply_briefing_layout(true)
+	var next_slot: int = _mpgm_resolve_next_slot_id()
+	if _mpgm_is_custom_slot(next_slot):
+		if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+			zz_mpgm_preload_custom_minigame_rpc.rpc(next_slot)
+		else:
+			_mpgm_trigger_local_preload(next_slot)
+
+
+func _mpgm_resolve_next_slot_id() -> int:
+	if intermission_manager != null and "game" in intermission_manager:
+		var g = intermission_manager.get("game")
+		if g != null and "session_next_minigame_identifier" in g:
+			var next_id: int = int(g.get("session_next_minigame_identifier"))
+			if next_id >= 0:
+				return next_id
+	var globals_node = get_node_or_null("/root/Globals")
+	if globals_node != null and "current_minigame_identifier" in globals_node:
+		return int(globals_node.get("current_minigame_identifier"))
+	return -1
+
+
+func _mpgm_is_custom_slot(slot_id: int) -> bool:
+	if slot_id < 0 or not Engine.has_meta("_mpm_custom_minigames"):
+		return false
+	var raw = Engine.get_meta("_mpm_custom_minigames")
+	return raw is Dictionary and (raw as Dictionary).has(slot_id)
+
+
+func _mpgm_trigger_local_preload(slot_id: int) -> void:
+	if not _mpgm_is_custom_slot(slot_id):
+		return
+	if not Engine.has_meta(&"mpgm_multiplayer"):
+		return
+	var mp = Engine.get_meta(&"mpgm_multiplayer")
+	if mp is Dictionary:
+		var fn = (mp as Dictionary).get("request_custom_preload", null)
+		if fn is Callable and (fn as Callable).is_valid():
+			(fn as Callable).call(slot_id)
+
+
+@rpc("authority", "call_local", "reliable")
+func zz_mpgm_preload_custom_minigame_rpc(slot_id: int) -> void:
+	_mpgm_trigger_local_preload(slot_id)
 
 
 static func _mpgm_reresolve_children_2d(src: Node, dup: Node) -> void:

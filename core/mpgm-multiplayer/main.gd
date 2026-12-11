@@ -89,6 +89,8 @@ var _net_perf: GDScript = null
 var _remote_smoother_script: GDScript = null
 var _remote_smoother = null
 var _score_balancer: GDScript = null
+var _custom_preloader_script: GDScript = null
+var _custom_preloader = null
 var max_players: int = DEFAULT_MAX_PLAYERS
 var allowed_presets: Array = [12]
 
@@ -135,6 +137,7 @@ func _mod_init(loader) -> void:
 	_load_net_perf()
 	_load_remote_smoother()
 	_load_score_balancer()
+	_load_custom_preloader()
 	_publish_meta(loader)
 	_install_ui_overrides(loader)
 	if loader.has_method("on_scene_script"):
@@ -387,6 +390,28 @@ func _load_score_balancer() -> void:
 		Engine.set_meta(&"mpgm_score_balancer", _score_balancer)
 
 
+func _load_custom_preloader() -> void:
+	if _mod_dir.is_empty():
+		return
+	var p: String = _mod_dir.path_join("custom_minigame_preloader.gd")
+	if not FileAccess.file_exists(p):
+		return
+	var src: String = FileAccess.get_file_as_string(p)
+	if src.is_empty():
+		return
+	var script := GDScript.new()
+	script.source_code = src
+	if script.reload() == OK:
+		_custom_preloader_script = script
+		_custom_preloader = _custom_preloader_script.new()
+
+
+func request_custom_preload(slot_id: int) -> bool:
+	if _custom_preloader == null:
+		return false
+	return bool(_custom_preloader.call("request_preload", slot_id, _loader, get_tree()))
+
+
 func get_snapshot_interval(base_interval: float = 0.05) -> float:
 	if _net_perf != null:
 		return float(_net_perf.call("get_snapshot_interval", base_interval))
@@ -408,6 +433,8 @@ func _publish_meta(loader = null) -> void:
 		"net_perf": _net_perf,
 		"remote_smoother": _remote_smoother,
 		"score_balancer": _score_balancer,
+		"custom_preloader": _custom_preloader,
+		"request_custom_preload": Callable(self, "request_custom_preload"),
 		"get_max_players": Callable(self, "get_max_players"),
 		"set_max_players": Callable(self, "set_max_players"),
 		"get_snapshot_interval": Callable(self, "get_snapshot_interval"),
@@ -532,6 +559,8 @@ func _desired_visual_seats(requested_min: int = 0) -> int:
 func _process(delta: float) -> void:
 	if _remote_smoother != null:
 		_remote_smoother.call("step", delta)
+	if _custom_preloader != null:
+		_custom_preloader.call("tick", delta)
 	if _active_minigame != null and is_instance_valid(_active_minigame) and _active_minigame.is_inside_tree():
 		if _net_perf != null and _net_perf.has_method("sample_fps_and_adapt"):
 			_net_perf.call("sample_fps_and_adapt", _active_minigame, delta)
@@ -677,6 +706,8 @@ func _on_lobby_entered(lobby: Node) -> void:
 	_lobby = lobby
 	if _remote_smoother != null:
 		_remote_smoother.call("clear")
+	if _custom_preloader != null:
+		_custom_preloader.call("cancel_all")
 	_seats_synced_target = 0
 	_syncing_seats = false
 	_extra_players.clear()
