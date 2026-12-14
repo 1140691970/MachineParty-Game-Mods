@@ -328,30 +328,30 @@
       }
     },
     {
-      "id": "furnace-tug",
-      "version": "0.0.2",
-      "category": "party",
-      "sourceDir": "games/furnace-tug",
-      "cover": "covers/furnace-tug.png",
+      "id": "mingle-doors",
+      "version": "0.0.1",
+      "category": "survival",
+      "sourceDir": "games/mingle-doors",
+      "cover": "covers/mingle-doors.png",
       "author": "kk",
       "authorUrl": "https://github.com/1140691970/MachineParty-Game-Mods",
       "minPlayers": 2,
       "maxPlayers": 12,
-      "tags": ["party", "brawl", "tug-of-war", "8p", "12p", "bots"],
+      "tags": ["survival", "party", "mingle", "8p", "12p", "bots"],
       "name": {
-        "zh-CN": "熔炉拔河",
-        "zh-TW": "熔爐拔河",
-        "en": "Furnace Tug-of-War"
+        "zh-CN": "绝命抢房",
+        "zh-TW": "絕命搶房",
+        "en": "Mingle Doors"
       },
       "summary": {
-        "zh-CN": "12人环形熔炉废料坑绞盘拔河混战：瞄准旋涡熔渣流发射抓钩争夺黄金核心与巨型金核，多人同勾即刻触发拼手速拔河，小心钢缆纠缠、绞盘过热断缆与红油桶拦截爆破！",
-        "zh-TW": "12人環形熔爐廢料坑絞盤拔河混戰：瞄準漩渦熔渣流發射抓鉤爭奪黃金核心與巨型金核，多人同鉤即刻觸發拚手速拔河，小心鋼纜糾纏、絞盤過熱斷纜與紅油桶攔截爆破！",
-        "en": "12-player circular furnace pit winch brawl: fire grappling hooks into the swirling molten slag pit to pull Golden & Mega Cores, clash in multi-hook Tug-of-War duels, and avoid tangled cables, winch overheat snaps & explosive red barrels!"
+        "zh-CN": "2–12人环形转盘与数字安全门生存淘汰战：倒计时内抢进亮灯防爆门使房内人数正好等于门上数字，多余、不足或滞留门外将被激光炮淘汰，存活后需在5秒内撤离回大厅！",
+        "zh-TW": "2–12人環形轉盤與數字安全門生存淘汰戰：倒數內搶進亮燈防爆門使房內人數正好等於門上數字，多餘、不足或滯留門外將被雷射砲淘汰，存活後須在5秒內撤離回大廳！",
+        "en": "2-12 player circular carousel & numbered blast-door survival elimination: rush into lit blast doors so the room headcount exactly matches the door number before time runs out, avoid laser turret execution, and evacuate back to the central hall within 5s!"
       },
       "controls": {
-        "zh-CN": "鼠标 / A / D 瞄准，左键 / Space 发射抓钩与狂按拔河，右键 / E 松钩油桶",
-        "zh-TW": "滑鼠 / A / D 瞄準，左鍵 / Space 發射抓鉤與狂按拔河，右鍵 / E 鬆鉤油桶",
-        "en": "Mouse / A / D aim winch, LMB / Space fire hook & mash tug-of-war, RMB / E release barrel"
+        "zh-CN": "WASD 移动，鼠标 360° 环顾，左键 / E / F 推人，Space 跳跃/观战，ESC 释放鼠标",
+        "zh-TW": "WASD 移動，滑鼠 360° 環顧，左鍵 / E / F 推人，Space 跳躍/觀戰，ESC 釋放滑鼠",
+        "en": "WASD move, Mouse 360° look, LMB / E / F shove, Space jump / spectate, ESC release mouse"
       }
     }
   ]

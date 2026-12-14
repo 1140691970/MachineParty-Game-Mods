@@ -1,6 +1,6 @@
 extends Minigame
 
-## 《熔炉拔河 / Furnace Tug-of-War》官方 Minigame 生命周期包装。
+## 《绝命抢房 / Mingle Doors》官方 Minigame 生命周期包装。
 ## 匹配机械狂欢 Minigame + StateMachine + Stage 契约，支持 2–12 人联机与内置人机。
 
 

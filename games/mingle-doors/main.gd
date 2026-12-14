@@ -1,10 +1,10 @@
 extends Node
 
-## 《熔炉拔河 / Furnace Tug-of-War》模组入口
+## 《绝命抢房 / Mingle Doors》模组入口
 ## 基于 MPM Core v0.2.0 (`register_minigame`, Hub v3)，支持 2–12 人联机与内置人机。
 
-const MOD_ID := "furnace-tug"
-const REG_RES_DIR := "res://mods_furnace_tug/"
+const MOD_ID := "mingle-doors"
+const REG_RES_DIR := "res://mods_mingle_doors/"
 const DEFAULT_ROUNDS := 1
 
 var _loader = null
@@ -24,36 +24,36 @@ static func _pick_loc(cn: String, tw: String, en: String) -> String:
 
 
 static func _display_name() -> String:
-	return _pick_loc("熔炉拔河", "熔爐拔河", "FURNACE TUG-OF-WAR")
+	return _pick_loc("绝命抢房", "絕命搶房", "MINGLE DOORS")
 
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"12人环形熔炉废料坑绞盘拔河混战！用鼠标或 [A/D] 瞄准旋转熔渣流中的黄金核心、巨型金核与生锈齿轮，[左键/Space] 发射抓钩；多人勾中同一核心即刻触发【拼手速拔河】，小心钢缆纠缠、绞盘过热与红油桶爆破！",
-		"12人環形熔爐廢料坑絞盤拔河混戰！用滑鼠或 [A/D] 瞄準旋轉熔渣流中的黃金核心、巨型金核與生鏽齒輪，[左鍵/Space] 發射抓鉤；多人勾中同一核心即刻觸發【拚手速拔河】，小心鋼纜糾纏、絞盤過熱與紅油桶爆破！",
-		"12-player circular furnace pit winch brawl! Aim with Mouse or [A/D] into the swirling molten slag pit and press [LMB / Space] to fire your grappling hook. Multi-hook clashes trigger a frantic Tug-of-War—watch out for tangled cables, winch overheat, and explosive red barrels!"
+		"2–12人环形转盘与数字安全门生存淘汰战！鼠标 360° 环顾四周查看亮灯防爆门上的允许人数，倒计时结束前抢进房间或推开对手，使房内人数【正好等于门上数字】；多出、不足或滞留门外将被顶部激光炮淘汰！存活后须在 5 秒内撤离回中央圆盘，循环博弈直至决出最后幸存者！",
+		"2–12人環形轉盤與數字安全門生存淘汰戰！滑鼠 360° 環顧四周查看亮燈防爆門上的允許人數，倒數結束前搶進房間或推開對手，使房內人數【正好等於門上數字】；多出、不足或滯留門外將被頂部雷射砲淘汰！存活後須在 5 秒內撤離回中央圓盤，循環博弈直至決出最後倖存者！",
+		"2–12 player circular carousel & numbered blast-door survival elimination! Look 360° with Mouse to check each lit door's target headcount, rush inside and shove rivals before time runs out so the room count EXACTLY matches the door number—over, under, or outside gets eliminated by the overhead laser turret! Evacuate back to the central disc within 5s after each round until one survivor remains."
 	)
 
 
 static func _controls_data() -> Array:
 	return [
 		{
-			"control_text": _pick_loc("瞄准绞盘方向 [鼠标 / A / D]", "瞄準絞盤方向 [滑鼠 / A / D]", "AIM WINCH [MOUSE / A / D]"),
-			"controller_text": "AIM",
+			"control_text": _pick_loc("移动 [WASD / 方向键]", "移動 [WASD / 方向鍵]", "MOVE [WASD / ARROWS]"),
+			"controller_text": "MOVE",
 			"keyboard_icons": ["KeyboardWASD"],
 			"controller_icons": ["ControllerAnalog"],
 		},
 		{
-			"control_text": _pick_loc("发射抓钩 / 狂按拔河 [左键 / Space]", "發射抓鉤 / 狂按拔河 [左鍵 / Space]", "FIRE HOOK / MASH TUG [LMB / SPACE]"),
-			"controller_text": "GRAPPLE",
+			"control_text": _pick_loc("360° 环顾 [鼠标] / 推人 [左键 / E / F]", "360° 環顧 [滑鼠] / 推人 [左鍵 / E / F]", "LOOK [MOUSE] / SHOVE [LMB / E / F]"),
+			"controller_text": "SHOVE",
 			"keyboard_icons": ["MouseLeft"],
-			"controller_icons": ["ControllerFaceSouth"],
+			"controller_icons": ["ControllerFaceEast"],
 		},
 		{
-			"control_text": _pick_loc("松钩抛弃危险油桶 [右键 / E]", "鬆鉤拋棄危險油桶 [右鍵 / E]", "RELEASE BARREL [RMB / E]"),
-			"controller_text": "RELEASE",
-			"keyboard_icons": ["MouseRight"],
-			"controller_icons": ["ControllerFaceEast"],
+			"control_text": _pick_loc("跳跃 / 淘汰后切观战 [Space]", "跳躍 / 淘汰後切觀戰 [Space]", "JUMP / SPECTATE [SPACE]"),
+			"controller_text": "JUMP",
+			"keyboard_icons": ["KeyboardSpace"],
+			"controller_icons": ["ControllerFaceSouth"],
 		},
 	]
 
@@ -61,27 +61,25 @@ static func _controls_data() -> Array:
 func _build_icon() -> Texture2D:
 	if _icon_texture != null:
 		return _icon_texture
-	# 256x256 官方 CRT 单色工业剪影图标（环形熔炉 + 反应核心 + 双侧拔河抓钩）
+	# 256x256 官方 CRT 单色工业剪影图标（环形转盘 + 外圈防爆安全门 + 门牌数字徽章）
 	var img := Image.new()
 	var err: int = img.load_svg_from_string("""
 	<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
 	  <rect width="256" height="256" fill="#000"/>
-	  <g fill="none" stroke="#e5e5e5" stroke-width="10" stroke-linecap="round" stroke-linejoin="round">
-	    <circle cx="128" cy="128" r="96"/>
-	    <circle cx="128" cy="128" r="72" stroke-dasharray="18 12" stroke-width="7"/>
-	    <line x1="28" y1="68" x2="92" y2="108" stroke-width="9"/>
-	    <line x1="228" y1="188" x2="164" y2="148" stroke-width="9"/>
-	    <path d="M84 92 L104 114 L78 122" stroke-width="9"/>
-	    <path d="M172 164 L152 142 L178 134" stroke-width="9"/>
+	  <g fill="none" stroke="#e5e5e5" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+	    <circle cx="128" cy="144" r="78" stroke-dasharray="18 12"/>
+	    <circle cx="128" cy="144" r="44"/>
+	    <rect x="86" y="24" width="84" height="92" rx="6" fill="#000" stroke-width="10"/>
+	    <line x1="128" y1="54" x2="128" y2="116" stroke-width="6"/>
 	  </g>
 	  <g fill="#e5e5e5">
-	    <circle cx="128" cy="128" r="34"/>
-	    <circle cx="128" cy="128" r="16" fill="#000"/>
-	    <circle cx="128" cy="128" r="7" fill="#e5e5e5"/>
-	    <rect x="118" y="82" width="20" height="14" rx="2"/>
-	    <rect x="118" y="160" width="20" height="14" rx="2"/>
-	    <rect x="82" y="118" width="14" height="20" rx="2"/>
-	    <rect x="160" y="118" width="14" height="20" rx="2"/>
+	    <rect x="104" y="10" width="48" height="26" rx="4"/>
+	    <circle cx="128" cy="144" r="14"/>
+	    <circle cx="72" cy="164" r="10"/>
+	    <circle cx="184" cy="164" r="10"/>
+	  </g>
+	  <g fill="#000">
+	    <rect x="124" y="15" width="8" height="16" rx="2"/>
 	  </g>
 	</svg>""")
 	if err == OK and not img.is_empty():
@@ -105,7 +103,7 @@ func _build_packed_scene() -> PackedScene:
 	game_script.take_over_path(REG_RES_DIR + "game.gd")
 
 	var root: Node = official_script.new()
-	root.name = "FurnaceTug"
+	root.name = "MingleDoors"
 	var stage: Node3D = game_script.new()
 	stage.name = "Stage"
 	root.add_child(stage)
@@ -145,8 +143,8 @@ func _register_into_hub(loader) -> void:
 	var core: Dictionary = Engine.get_meta(&"mpm_core") as Dictionary
 	var spec := {
 		"mod_id": MOD_ID,
-		"category": "party",
-		"tags": ["party", "brawl", "tug-of-war", "8p", "12p"],
+		"category": "survival",
+		"tags": ["survival", "party", "mingle", "8p", "12p"],
 		"min_players": 2,
 		"max_players": 12,
 		"default_rounds": DEFAULT_ROUNDS,

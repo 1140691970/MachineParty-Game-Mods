@@ -181,9 +181,9 @@ const MAX_GEAR_SPARKS := 200
 const PENDULUM_PIVOT_Y := 6.65
 const PENDULUM_ARM_LEN := 5.45
 
-const TP_CAM_DIST := 5.3
-const TP_CAM_HEIGHT := 2.75
-const TP_CAM_PITCH := -0.36
+const TP_CAM_DIST := 6.2
+const TP_CAM_HEIGHT := 3.35
+const TP_CAM_PITCH := -0.42
 
 const MODE_STANDARD := 0
 const MODE_EXPANDED := 1
@@ -311,6 +311,10 @@ var _ch_ticks: Array = []
 var _ch_dot: ColorRect = null
 var _ch_reload_bg: ColorRect = null
 var _ch_reload_fill: ColorRect = null
+var _score_list_panel: PanelContainer = null
+var _score_list_vbox: VBoxContainer = null
+var _score_list_rows: Array = []
+var _score_list_sig: String = ""
 
 
 # ---------------------------------------------------------------------------
@@ -453,19 +457,23 @@ func _input(event: InputEvent) -> void:
 # 程序化 PBR 纹理与 GLSL 逼真熔岩着色器
 # ---------------------------------------------------------------------------
 func _make_noise_tex(seed_val: int, freq: float, as_normal: bool = false, bump: float = 4.0) -> NoiseTexture2D:
+	var key: String = "noise_%d_%d_%s_%d" % [seed_val, int(round(freq * 100.0)), "n" if as_normal else "r", int(round(bump * 10.0))]
+	if _mat_cache.has(key):
+		return _mat_cache[key] as NoiseTexture2D
 	var fn := FastNoiseLite.new()
 	fn.seed = seed_val
 	fn.noise_type = FastNoiseLite.TYPE_SIMPLEX_SMOOTH
-	fn.fractal_octaves = 3
+	fn.fractal_octaves = 2
 	fn.frequency = freq
 	var tex := NoiseTexture2D.new()
-	tex.width = 128
-	tex.height = 128
+	tex.width = 64
+	tex.height = 64
 	tex.seamless = true
 	tex.as_normal_map = as_normal
 	if as_normal:
 		tex.bump_strength = bump
 	tex.noise = fn
+	_mat_cache[key] = tex
 	return tex
 
 
@@ -513,10 +521,13 @@ func _load_local_concrete_wall_mat(tint: Color = Color(0.72, 0.72, 0.74), rough:
 			if FileAccess.file_exists(cand3):
 				tex_path = cand3
 	if not tex_path.is_empty():
-		var img := Image.load_from_file(tex_path)
-		if img != null and not img.is_empty():
-			img.generate_mipmaps()
-			mat.albedo_texture = ImageTexture.create_from_image(img)
+		if not _mat_cache.has("concrete_wall_img_tex"):
+			var img := Image.load_from_file(tex_path)
+			if img != null and not img.is_empty():
+				img.generate_mipmaps()
+				_mat_cache["concrete_wall_img_tex"] = ImageTexture.create_from_image(img)
+		if _mat_cache.has("concrete_wall_img_tex"):
+			mat.albedo_texture = _mat_cache["concrete_wall_img_tex"] as Texture2D
 			mat.texture_filter = BaseMaterial3D.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS_ANISOTROPIC
 	else:
 		var fb = _mp_opt(MP_TEX_FLOOR)
@@ -550,72 +561,55 @@ func _mp_tex_mat(tex_path: String, fallback_col: Color, rough: float, metal: flo
 
 
 func _create_lava_shader_mat() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_lava_fast"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
-render_mode cull_back;
+render_mode unshaded, cull_back;
 
 uniform float u_time = 0.0;
 
-vec2 hash2(vec2 p) {
-	p = vec2(dot(p, vec2(127.1, 311.7)), dot(p, vec2(269.5, 183.3)));
-	return fract(sin(p) * 43758.5453123);
+float hash21(vec2 p) {
+	p = fract(p * vec2(127.1, 311.7));
+	p += dot(p, p + 34.23);
+	return fract(p.x * p.y);
 }
 
-// Voronoi 熔岩龟裂玄武岩壳 + 炽热岩浆缝隙
-float voronoi_cracks(vec2 x, float t) {
-	vec2 n = floor(x);
-	vec2 f = fract(x);
-	float md1 = 8.0;
-	float md2 = 8.0;
-	for (int j = -1; j <= 1; j++) {
-		for (int i = -1; i <= 1; i++) {
-			vec2 g = vec2(float(i), float(j));
-			vec2 o = hash2(n + g);
-			o = 0.5 + 0.42 * sin(t * 0.7 + 6.2831 * o);
-			vec2 r = g + o - f;
-			float d = dot(r, r);
-			if (d < md1) {
-				md2 = md1;
-				md1 = d;
-			} else if (d < md2) {
-				md2 = d;
-			}
-		}
-	}
-	return sqrt(md2) - sqrt(md1);
+float vnoise(vec2 p) {
+	vec2 i = floor(p);
+	vec2 f = fract(p);
+	f = f * f * (3.0 - 2.0 * f);
+	return mix(mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+	           mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x), f.y);
 }
 
 void vertex() {
-	float wave = sin(VERTEX.x * 1.3 + u_time * 1.9) * cos(VERTEX.z * 1.1 - u_time * 1.5);
-	VERTEX.y += wave * 0.16;
+	float wave = sin(VERTEX.x * 0.6 + u_time * 1.6) * cos(VERTEX.z * 0.5 - u_time * 1.2);
+	VERTEX.y += wave * 0.14;
 }
 
 void fragment() {
-	vec2 uv = UV * vec2(7.0, 11.0);
-	uv.y -= u_time * 0.18;
-	uv.x += sin(uv.y * 0.8 + u_time * 0.5) * 0.25;
+	vec2 uv = UV * vec2(7.5, 11.5);
+	uv.y -= u_time * 0.16;
+	float n1 = vnoise(uv + vec2(sin(uv.y * 0.6 + u_time * 0.4) * 0.35, 0.0));
+	float n2 = vnoise(uv * 2.3 + vec2(3.1, -u_time * 0.22));
+	float ridge = 1.0 - abs(n1 * 2.0 - 1.0);
+	float ridge2 = 1.0 - abs(n2 * 2.0 - 1.0);
+	float heat = pow(ridge, 3.2) * 0.85 + pow(ridge2, 3.6) * 0.45;
+	heat = clamp(heat + 0.05 * sin(u_time * 2.0 + uv.x * 1.4), 0.0, 1.05);
 
-	float crack1 = voronoi_cracks(uv, u_time * 0.65);
-	float crack2 = voronoi_cracks(uv * 2.4 + vec2(3.1, -u_time * 0.18), u_time * 0.9);
-	float heat = smoothstep(0.17, 0.015, crack1) * 0.82 + smoothstep(0.14, 0.015, crack2) * 0.38;
-	heat = clamp(heat + 0.04 * sin(u_time * 2.2 + uv.x * 1.6), 0.0, 1.05);
+	vec3 crust_col = vec3(0.14, 0.10, 0.09);
+	vec3 red_magma = vec3(0.86, 0.24, 0.04);
+	vec3 ember_core = vec3(1.0, 0.62, 0.16);
 
-	vec3 crust_col = vec3(0.055, 0.042, 0.038);
-	vec3 red_magma = vec3(0.68, 0.13, 0.02);
-	vec3 ember_core = vec3(0.96, 0.44, 0.07);
-
-	vec3 col = mix(crust_col, red_magma, smoothstep(0.15, 0.60, heat));
+	vec3 col = mix(crust_col, red_magma, smoothstep(0.18, 0.60, heat));
 	col = mix(col, ember_core, smoothstep(0.62, 1.0, heat));
-
-	ALBEDO = col;
-	ROUGHNESS = mix(0.94, 0.35, smoothstep(0.15, 0.75, heat));
-	METALLIC = 0.04;
-	EMISSION = col * (heat * 1.45);
+	ALBEDO = col * (1.0 + heat * 0.55);
 }
 """
+		_mat_cache["sh_lava_fast"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_lava_fast"] as Shader
 	return sm
 
 
@@ -626,6 +620,8 @@ func _box(parent: Node, size: Vector3, pos: Vector3, mat: Material, node_name: S
 	mi.mesh = b
 	mi.material_override = mat
 	mi.position = pos
+	if maxf(size.x, maxf(size.y, size.z)) < 0.48 or minf(size.x, minf(size.y, size.z)) < 0.08:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if not node_name.is_empty():
 		mi.name = node_name
 	parent.add_child(mi)
@@ -638,10 +634,12 @@ func _cyl(parent: Node, r_top: float, r_bot: float, h: float, pos: Vector3, mat:
 	cm.top_radius = r_top
 	cm.bottom_radius = r_bot
 	cm.height = h
-	cm.radial_segments = segs
+	cm.radial_segments = mini(segs, 14)
 	mi.mesh = cm
 	mi.material_override = mat
 	mi.position = pos
+	if maxf(maxf(r_top, r_bot) * 2.0, h) < 0.50:
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	if not node_name.is_empty():
 		mi.name = node_name
 	parent.add_child(mi)
@@ -655,54 +653,59 @@ func _cyl(parent: Node, r_top: float, r_bot: float, h: float, pos: Vector3, mat:
 func _build_env() -> void:
 	var world := WorldEnvironment.new()
 	var env := Environment.new()
-	# 高空暮色悬崖峡谷天空 + 远景深谷薄雾
+	# 明亮通透的高空晴日峡谷天光 + 极轻远景薄雾（彻底消除暗沉压抑与死黑阴影）
 	env.background_mode = Environment.BG_SKY
 	var sky := Sky.new()
 	var sky_mat := ProceduralSkyMaterial.new()
-	sky_mat.sky_top_color = Color(0.11, 0.14, 0.22)
-	sky_mat.sky_horizon_color = Color(0.56, 0.34, 0.24)
-	sky_mat.ground_bottom_color = Color(0.06, 0.04, 0.04)
-	sky_mat.ground_horizon_color = Color(0.28, 0.15, 0.12)
-	sky_mat.sun_angle_max = 18.0
+	sky_mat.sky_top_color = Color(0.36, 0.56, 0.80)
+	sky_mat.sky_horizon_color = Color(0.82, 0.86, 0.92)
+	sky_mat.ground_bottom_color = Color(0.28, 0.26, 0.25)
+	sky_mat.ground_horizon_color = Color(0.64, 0.61, 0.58)
+	sky_mat.sun_angle_max = 14.0
 	sky.sky_material = sky_mat
 	env.sky = sky
 
-	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
-	env.ambient_light_color = Color(0.42, 0.32, 0.28)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
+	env.ambient_light_sky_contribution = 0.85
+	env.ambient_light_color = Color(0.88, 0.90, 0.95)
+	env.ambient_light_energy = 1.18
 
 	env.fog_enabled = true
-	env.fog_light_color = Color(0.22, 0.14, 0.12)
-	env.fog_density = 0.0085
+	env.fog_light_color = Color(0.78, 0.82, 0.88)
+	env.fog_light_energy = 1.0
+	env.fog_density = 0.0018
 
-	env.ssao_enabled = true
-	env.ssao_radius = 1.1
-	env.ssao_intensity = 1.3
-
-	env.tonemap_mode = Environment.TONE_MAPPER_ACES
-	env.glow_enabled = true
-	env.glow_intensity = 0.28
-	env.glow_bloom = 0.12
+	env.ssao_enabled = false
+	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.tonemap_exposure = 1.12
+	env.glow_enabled = false
+	env.adjustment_enabled = true
+	env.adjustment_brightness = 1.05
+	env.adjustment_contrast = 1.04
+	env.adjustment_saturation = 1.02
 	world.environment = env
 	add_child(world)
 
 	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-42.0, -32.0, 0.0)
-	sun.light_color = Color(1.0, 0.84, 0.64)
-	sun.light_energy = 1.35
+	sun.rotation_degrees = Vector3(-46.0, -32.0, 0.0)
+	sun.light_color = Color(1.0, 0.96, 0.90)
+	sun.light_energy = 1.75
 	sun.shadow_enabled = true
+	sun.shadow_blur = 1.15
+	sun.directional_shadow_max_distance = 64.0
 	add_child(sun)
 
 	var rim := DirectionalLight3D.new()
-	rim.rotation_degrees = Vector3(-28.0, 145.0, 0.0)
-	rim.light_color = Color(0.62, 0.72, 0.90)
-	rim.light_energy = 0.45
+	rim.rotation_degrees = Vector3(-34.0, 145.0, 0.0)
+	rim.light_color = Color(0.78, 0.86, 1.0)
+	rim.light_energy = 0.85
 	add_child(rim)
 
 	_cam = Camera3D.new()
 	_cam.name = "ThirdPersonCamera"
-	_cam.fov = 72.0
-	_cam.near = 0.08
+	_cam.fov = 62.0
+	_cam.near = 0.12
+	_cam.far = 115.0
 	_cam.current = true
 	add_child(_cam)
 	_cam.position = Vector3(0.0, 2.8, -2.5)
@@ -896,75 +899,65 @@ func _build_hud() -> void:
 	_timer_label.text = "02:00"
 	_timer_panel.add_child(_timer_label)
 
-	# 顶部轻量化工业事件横幅（带左侧色条与平滑淡出）
-	_alert_panel = PanelContainer.new()
-	_alert_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	_alert_panel.offset_left = -220
-	_alert_panel.offset_right = 220
-	_alert_panel.offset_top = 74
-	_alert_panel.offset_bottom = 112
-	_alert_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_alert_panel.visible = false
-	_alert_panel.modulate.a = 0.0
+	# 顶部事件文字横幅已按需求统一关闭，不再创建显示
+	_alert_panel = null
+	_banner_accent = null
+	_banner_label = null
 
-	var banner_style := StyleBoxFlat.new()
-	banner_style.bg_color = Color(0.08, 0.09, 0.12, 0.84)
-	banner_style.border_color = Color(0.28, 0.32, 0.38, 0.82)
-	banner_style.border_width_left = 1
-	banner_style.border_width_right = 1
-	banner_style.border_width_top = 1
-	banner_style.border_width_bottom = 2
-	banner_style.corner_radius_top_left = 5
-	banner_style.corner_radius_top_right = 5
-	banner_style.corner_radius_bottom_left = 5
-	banner_style.corner_radius_bottom_right = 5
-	banner_style.content_margin_left = 10
-	banner_style.content_margin_right = 14
-	banner_style.content_margin_top = 5
-	banner_style.content_margin_bottom = 5
-	banner_style.shadow_size = 6
-	banner_style.shadow_color = Color(0.0, 0.0, 0.0, 0.40)
-	_alert_panel.add_theme_stylebox_override("panel", banner_style)
-	root_ctrl.add_child(_alert_panel)
+	# 左上角小字排列玩家分数榜（轻量化半透明暗钢面板，仅分数变化时刷新）
+	_score_list_panel = PanelContainer.new()
+	_score_list_panel.set_anchors_preset(Control.PRESET_TOP_LEFT)
+	_score_list_panel.offset_left = 14
+	_score_list_panel.offset_top = 14
+	_score_list_panel.offset_right = 14
+	_score_list_panel.offset_bottom = 14
+	_score_list_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_list_panel.visible = false
 
-	var banner_hbox := HBoxContainer.new()
-	banner_hbox.alignment = BoxContainer.ALIGNMENT_CENTER
-	banner_hbox.add_theme_constant_override("separation", 10)
-	banner_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_alert_panel.add_child(banner_hbox)
+	var score_style := StyleBoxFlat.new()
+	score_style.bg_color = Color(0.08, 0.09, 0.11, 0.72)
+	score_style.border_color = Color(0.32, 0.36, 0.42, 0.78)
+	score_style.border_width_left = 1
+	score_style.border_width_right = 1
+	score_style.border_width_top = 1
+	score_style.border_width_bottom = 2
+	score_style.corner_radius_top_left = 5
+	score_style.corner_radius_top_right = 5
+	score_style.corner_radius_bottom_left = 5
+	score_style.corner_radius_bottom_right = 5
+	score_style.content_margin_left = 10
+	score_style.content_margin_right = 10
+	score_style.content_margin_top = 6
+	score_style.content_margin_bottom = 6
+	score_style.shadow_size = 5
+	score_style.shadow_color = Color(0.0, 0.0, 0.0, 0.35)
+	_score_list_panel.add_theme_stylebox_override("panel", score_style)
+	root_ctrl.add_child(_score_list_panel)
 
-	_banner_accent = ColorRect.new()
-	_banner_accent.custom_minimum_size = Vector2(4.0, 22.0)
-	_banner_accent.color = Color("#ffaa44")
-	_banner_accent.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	banner_hbox.add_child(_banner_accent)
+	_score_list_vbox = VBoxContainer.new()
+	_score_list_vbox.add_theme_constant_override("separation", 2)
+	_score_list_vbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_list_panel.add_child(_score_list_vbox)
 
-	_banner_label = Label.new()
-	_banner_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_banner_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_banner_label.add_theme_font_size_override("font_size", 17)
-	_banner_label.add_theme_color_override("font_color", Color("#f5efe6"))
-	_banner_label.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.95))
-	_banner_label.add_theme_constant_override("outline_size", 4)
-	_banner_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	banner_hbox.add_child(_banner_label)
+	var score_title := Label.new()
+	score_title.text = "玩家分数"
+	score_title.add_theme_font_size_override("font_size", 12)
+	score_title.add_theme_color_override("font_color", Color("#a9b8cc"))
+	score_title.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.92))
+	score_title.add_theme_constant_override("outline_size", 3)
+	score_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_score_list_vbox.add_child(score_title)
 
 	_hud_label = null
 	_coaster_hud_label = null
 	_gadget_label = null
 
 
-func _show_banner(msg: String, tint: Color = Color("#ffe2b8"), duration: float = 2.0) -> void:
-	if _alert_panel == null or _banner_label == null:
-		return
-	_banner_label.text = msg
-	_banner_label.add_theme_color_override("font_color", tint.lerp(Color.WHITE, 0.35))
-	if _banner_accent != null:
-		_banner_accent.color = tint
-	_banner_timer = maxf(0.5, duration)
-	_banner_max_dur = _banner_timer
-	_alert_panel.visible = true
-	_alert_panel.modulate.a = 1.0
+func _show_banner(_msg: String, _tint: Color = Color("#ffe2b8"), _duration: float = 2.0) -> void:
+	# 统一隐藏顶部文字提示横幅
+	_banner_timer = 0.0
+	if _alert_panel != null:
+		_alert_panel.visible = false
 
 
 # ---------------------------------------------------------------------------
@@ -1024,11 +1017,11 @@ func _build_level() -> void:
 	var cx_abs: float = _coaster_x_abs()
 	var deck_half: float = cx_abs + 0.95
 
-	var ground_mat := _mp_tex_mat(MP_TEX_FLOOR, Color(0.28, 0.25, 0.22), 0.86, 0.10, Vector3(0.28, 0.28, 0.28))
-	var concrete_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.32, 0.30, 0.28), 0.72, 0.28, Vector3(0.32, 0.32, 0.32))
-	var cliff_rock_mat := _pbr_mat(Color(0.18, 0.14, 0.13), 0.92, 0.05, 404, 0.09, 5.5)
-	var cliff_dark_mat := _pbr_mat(Color(0.11, 0.09, 0.09), 0.95, 0.04, 515, 0.07, 4.5)
-	var girder_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.24, 0.16, 0.12), 0.56, 0.75, Vector3(0.35, 0.35, 0.35))
+	var ground_mat := _mp_tex_mat(MP_TEX_FLOOR, Color(0.64, 0.62, 0.59), 0.84, 0.08, Vector3(0.28, 0.28, 0.28))
+	var concrete_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.70, 0.68, 0.65), 0.72, 0.22, Vector3(0.32, 0.32, 0.32))
+	var cliff_rock_mat := _pbr_mat(Color(0.44, 0.40, 0.38), 0.90, 0.04, 404, 0.09, 4.0)
+	var cliff_dark_mat := _pbr_mat(Color(0.32, 0.29, 0.28), 0.92, 0.04, 515, 0.07, 3.5)
+	var girder_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.56, 0.44, 0.36), 0.56, 0.55, Vector3(0.35, 0.35, 0.35))
 	var hazard_mat := _pbr_mat(Color(0.88, 0.60, 0.12), 0.52, 0.20)
 	var gold_strip_mat := _pbr_mat(Color(1.0, 0.55, 0.14), 0.38, 0.30, 0, 0.1, 1.0, Color(0.95, 0.46, 0.10), 1.1)
 
@@ -1049,9 +1042,9 @@ func _build_level() -> void:
 
 	# 2. 重工业写实混凝土峡谷护墙（加载高清无缝 concrete_wall.png PBR 贴图 + 扶壁柱 + 钢横梁，已移除路灯）
 	var cliff_nodes: Array = []
-	var wall_main_mat := _load_local_concrete_wall_mat(Color(0.76, 0.76, 0.78), 0.86, 0.16)
-	var wall_dark_mat := _load_local_concrete_wall_mat(Color(0.54, 0.54, 0.56), 0.90, 0.14)
-	var wall_trim_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.44, 0.84, Vector3(0.4, 0.4, 0.4))
+	var wall_main_mat := _load_local_concrete_wall_mat(Color(0.88, 0.89, 0.91), 0.84, 0.16)
+	var wall_dark_mat := _load_local_concrete_wall_mat(Color(0.72, 0.74, 0.77), 0.88, 0.14)
+	var wall_trim_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.44, 0.47, 0.51), 0.48, 0.62, Vector3(0.4, 0.4, 0.4))
 
 	# 起点与远端混凝土基座 + 中段跑道混凝土桥墩
 	cliff_nodes.append(_box(self, Vector3(deck_half * 1.98, 18.0, 6.8), Vector3(0.0, -9.8, 3.0), wall_dark_mat))
@@ -1263,7 +1256,7 @@ func _build_start_zone() -> void:
 	var rw_half: float = _runway_half_w()
 	var nodes: Array = []
 
-	var plate_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.27, 0.26), 0.52, 0.65, Vector3(0.35, 0.35, 0.35))
+	var plate_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.60, 0.60, 0.62), 0.54, 0.45, Vector3(0.35, 0.35, 0.35))
 	var yellow_mat := _pbr_mat(Color(0.92, 0.68, 0.10), 0.48, 0.20)
 	var black_mat := _pbr_mat(Color(0.08, 0.08, 0.09), 0.55, 0.25)
 
@@ -1464,6 +1457,8 @@ func _build_covers_and_props() -> void:
 
 
 func _create_boost_pad_shader() -> Shader:
+	if _mat_cache.has("sh_boost_pad"):
+		return _mat_cache["sh_boost_pad"] as Shader
 	var sh := Shader.new()
 	sh.code = """
 shader_type spatial;
@@ -1479,9 +1474,9 @@ void fragment() {
 	float side_rail = smoothstep(0.06, 0.10, uv.x) * smoothstep(0.94, 0.90, uv.x);
 	vec3 metal_base = mix(vec3(0.07, 0.08, 0.09), vec3(0.14, 0.16, 0.18), slat);
 
-	// 沿 +Z（跑道前进方向）流动的克制青绿工业双箭头
+	// 沿 +Z（跑道前进方向）尖端朝前流动的青绿加速箭头（+cx 使中轴尖端指向 +Z 前方）
 	float cx = abs(uv.x - 0.5) * 2.0;
-	float flow = fract(uv.y * 3.0 - u_time * 1.45 - cx * 0.48);
+	float flow = fract(uv.y * 3.0 - u_time * 1.45 + cx * 0.48);
 	float chev = smoothstep(0.08, 0.18, flow) * (1.0 - smoothstep(0.32, 0.44, flow));
 	chev *= smoothstep(0.92, 0.72, cx) * side_rail;
 
@@ -1496,6 +1491,7 @@ void fragment() {
 	EMISSION = cyan_col * chev * grate_mask * (1.15 * pulse);
 }
 """
+	_mat_cache["sh_boost_pad"] = sh
 	return sh
 
 
@@ -1566,33 +1562,33 @@ func _build_bridges_and_lava() -> void:
 	_lava_mat = _create_lava_shader_mat()
 	var lava_mesh := PlaneMesh.new()
 	lava_mesh.size = Vector2(96.0, 110.0)
-	lava_mesh.subdivide_width = 36
-	lava_mesh.subdivide_depth = 48
+	lava_mesh.subdivide_width = 10
+	lava_mesh.subdivide_depth = 14
 	var lava_mi := MeshInstance3D.new()
 	lava_mi.name = "MoltenLavaLake"
 	lava_mi.mesh = lava_mesh
 	lava_mi.material_override = _lava_mat
+	lava_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	lava_mi.position = Vector3(0.0, -12.0, 18.0)
 	add_child(lava_mi)
 	_scene["lava"] = lava_mi
 
 	var lava_lights: Array = []
-	for lz in [14.0, mid_z, 38.0]:
-		var ol := OmniLight3D.new()
-		ol.position = Vector3(0.0, -5.5, float(lz))
-		ol.light_color = Color(1.0, 0.36, 0.08)
-		ol.light_energy = 4.2
-		ol.omni_range = 20.0
-		ol.shadow_enabled = false
-		add_child(ol)
-		lava_lights.append(ol)
+	var ol := OmniLight3D.new()
+	ol.position = Vector3(0.0, -5.5, mid_z)
+	ol.light_color = Color(1.0, 0.60, 0.30)
+	ol.light_energy = 1.8
+	ol.omni_range = 18.0
+	ol.shadow_enabled = false
+	add_child(ol)
+	lava_lights.append(ol)
 	_scene["lava_lights"] = lava_lights
 
 	# 尽头前 12m（Z: 26~38）：3 条无缝衔接的横向工业传送带平台，无需跳跃，站上去会持续往左/右岩浆悬崖边推移！
-	var belt_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.18, 0.19, 0.21), 0.52, 0.72, Vector3(0.50, 0.50, 0.50))
-	var frame_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.28, 0.27, 0.26), 0.44, 0.84, Vector3(0.4, 0.4, 0.4))
-	var edge_mat := _pbr_mat(Color(0.90, 0.56, 0.12), 0.46, 0.32)
-	var rust_pillar_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.34, 0.20, 0.14), 0.58, 0.76, Vector3(0.4, 0.4, 0.4))
+	var belt_mat := _mp_tex_mat(MP_TEX_DARK_METAL, Color(0.44, 0.48, 0.53), 0.54, 0.48, Vector3(0.50, 0.50, 0.50))
+	var frame_mat := _mp_tex_mat(MP_TEX_METAL_PLATE, Color(0.62, 0.64, 0.68), 0.48, 0.55, Vector3(0.4, 0.4, 0.4))
+	var edge_mat := _pbr_mat(Color(0.96, 0.68, 0.16), 0.42, 0.25)
+	var rust_pillar_mat := _mp_tex_mat(MP_TEX_HEAVY_RUST, Color(0.58, 0.42, 0.34), 0.58, 0.56, Vector3(0.4, 0.4, 0.4))
 	var bridges: Array = []
 
 	var strip_w: float = rw_half * 2.0
@@ -1978,6 +1974,7 @@ func start_round(roster: Array) -> void:
 		_scores[pid] = 0
 		_meta[pid] = {
 			"id": i,
+			"nickname": nick,
 			"spawn_x": float(pt["x"]),
 			"spawn_z": float(pt["z"]),
 			"x": float(pt["x"]),
@@ -2036,6 +2033,8 @@ func start_round(roster: Array) -> void:
 			"bot_jump_cd": 0.0,
 		}
 
+	_score_list_sig = ""
+	_update_score_list_hud()
 	_spawn_airdrop_crates()
 	_show_banner("小心悬崖、大摆锤与空投大齿轮！看清红色警示列横向换道，乘过山车可发射炮弹！", Color("#ffcf70"), 4.2)
 
@@ -2467,12 +2466,7 @@ func _build_detailed_cannonball_parts(parent: Node3D, scale_mult: float = 1.0) -
 	ember.material_override = _mat_cache["cannonball_ember"]
 	fuse_tip.add_child(ember)
 
-	var ember_light := OmniLight3D.new()
-	ember_light.light_color = Color(1.0, 0.56, 0.18)
-	ember_light.light_energy = 1.25
-	ember_light.omni_range = 2.4
-	ember_light.shadow_enabled = false
-	fuse_tip.add_child(ember_light)
+	# 引信火点已自带高自发光，不再为每颗炮弹叠加动态 OmniLight3D 以防多人炮战掉帧
 
 	return {"holder": holder, "ember": ember, "fuse_tip": fuse_tip}
 
@@ -2944,6 +2938,114 @@ func _complete_coaster_trip(pid: int, coaster_idx: int) -> void:
 		_show_banner("成功乘过山车回到起点！累计完成 %d 趟，继续前进！" % int(m["deliveries"]), Color("#6effa8"), 2.8)
 
 
+func _update_score_list_hud() -> void:
+	if _score_list_panel == null or _score_list_vbox == null:
+		return
+	var pids: Array = _meta.keys()
+	if pids.is_empty():
+		_score_list_panel.visible = false
+		return
+
+	# 零 Lambda 插入排序：按得分降序 -> 达成顺序升序 -> 初始编号升序（平分时顺序稳定不闪烁）
+	var ordered: Array = []
+	for pid in pids:
+		ordered.append(pid)
+	for i in range(1, ordered.size()):
+		var key_pid = ordered[i]
+		var km: Dictionary = _meta[key_pid]
+		var kd: int = int(km.get("deliveries", 0))
+		var ko: int = int(km.get("last_delivery_order", 999999))
+		var ki: int = int(km.get("id", 0))
+		var j: int = i - 1
+		while j >= 0:
+			var jm: Dictionary = _meta[ordered[j]]
+			var jd: int = int(jm.get("deliveries", 0))
+			var jo: int = int(jm.get("last_delivery_order", 999999))
+			var ji: int = int(jm.get("id", 0))
+			var should_swap := false
+			if kd != jd:
+				should_swap = kd > jd
+			elif ko != jo:
+				should_swap = ko < jo
+			else:
+				should_swap = ki < ji
+			if should_swap:
+				ordered[j + 1] = ordered[j]
+				j -= 1
+			else:
+				break
+		ordered[j + 1] = key_pid
+
+	# 仅当排名、分数或离线状态变化时才更新 UI 文本，避免每帧重排字体
+	var sig := ""
+	for pid in ordered:
+		var m: Dictionary = _meta[pid]
+		sig += "%d:%d:%d|" % [int(pid), int(m.get("deliveries", 0)), 1 if bool(m.get("disconnected", false)) else 0]
+	if sig == _score_list_sig and _score_list_panel.visible:
+		return
+	_score_list_sig = sig
+	_score_list_panel.visible = true
+
+	while _score_list_rows.size() < ordered.size():
+		var row_hbox := HBoxContainer.new()
+		row_hbox.add_theme_constant_override("separation", 8)
+		row_hbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+		var name_lbl := Label.new()
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		name_lbl.custom_minimum_size = Vector2(118.0, 0.0)
+		name_lbl.clip_text = true
+		name_lbl.add_theme_font_size_override("font_size", 13)
+		name_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.94))
+		name_lbl.add_theme_constant_override("outline_size", 3)
+		name_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_hbox.add_child(name_lbl)
+
+		var pts_lbl := Label.new()
+		pts_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+		pts_lbl.custom_minimum_size = Vector2(36.0, 0.0)
+		pts_lbl.add_theme_font_size_override("font_size", 13)
+		pts_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.94))
+		pts_lbl.add_theme_constant_override("outline_size", 3)
+		pts_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row_hbox.add_child(pts_lbl)
+
+		_score_list_vbox.add_child(row_hbox)
+		_score_list_rows.append({"row": row_hbox, "name": name_lbl, "pts": pts_lbl})
+
+	for idx in range(_score_list_rows.size()):
+		var entry: Dictionary = _score_list_rows[idx] as Dictionary
+		var row_hbox := entry["row"] as HBoxContainer
+		if idx >= ordered.size():
+			row_hbox.visible = false
+			continue
+		row_hbox.visible = true
+		var pid = ordered[idx]
+		var m: Dictionary = _meta[pid]
+		var nick: String = str(m.get("nickname", "P%d" % (int(m.get("id", idx)) + 1)))
+		var pts: int = int(m.get("deliveries", 0))
+		var is_loc: bool = bool(m.get("is_local", false))
+		var is_dc: bool = bool(m.get("disconnected", false))
+
+		var name_lbl := entry["name"] as Label
+		var pts_lbl := entry["pts"] as Label
+		name_lbl.text = "%d. %s" % [idx + 1, nick]
+		pts_lbl.text = "%d分" % pts
+
+		if is_dc:
+			name_lbl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.72))
+			pts_lbl.add_theme_color_override("font_color", Color(0.55, 0.58, 0.64, 0.72))
+		elif is_loc:
+			name_lbl.add_theme_color_override("font_color", Color("#ffe07a"))
+			pts_lbl.add_theme_color_override("font_color", Color("#ffe07a"))
+		elif idx == 0 and pts > 0:
+			name_lbl.add_theme_color_override("font_color", Color("#eef4fa"))
+			pts_lbl.add_theme_color_override("font_color", Color("#7affb4"))
+		else:
+			name_lbl.add_theme_color_override("font_color", Color("#dce4ee"))
+			pts_lbl.add_theme_color_override("font_color", Color("#b8c8dc"))
+
+
 func _update_hud(delta: float) -> void:
 	var rem_secs := maxi(0, int(ceil(_time_left)))
 	var mins := rem_secs / 60
@@ -2969,6 +3071,8 @@ func _update_hud(delta: float) -> void:
 			_alert_panel.modulate.a = clampf(_banner_timer / 0.45, 0.0, 1.0)
 		else:
 			_alert_panel.modulate.a = 1.0
+
+	_update_score_list_hud()
 
 	var local_m: Dictionary = {}
 	for pid in _meta:
@@ -3085,7 +3189,7 @@ func _update_hud(delta: float) -> void:
 			target_tint = Color(0.95, 0.72, 0.25, 1.0)
 		_danger_strength = lerpf(_danger_strength, target_str, clampf(delta * 10.0, 0.0, 1.0))
 		_danger_tint = _danger_tint.lerp(target_tint, clampf(delta * 10.0, 0.0, 1.0))
-		_danger_vignette_mat.set_shader_parameter("u_strength", _danger_strength)
+		_danger_vignette_mat.set_shader_parameter("u_strength", _danger_strength * 0.45)
 		_danger_vignette_mat.set_shader_parameter("u_tint", _danger_tint)
 
 
@@ -3840,13 +3944,8 @@ func _create_gear_obstacle_visual(obs_id: int, lane_x: float, base_speed: float,
 	ring_mi.position = Vector3(lane_x, 0.032, OBS_SPAWN_Z)
 	warn_root.add_child(ring_mi)
 
-	var warn_light := OmniLight3D.new()
-	warn_light.position = Vector3(lane_x, 0.95, OBS_SPAWN_Z)
-	warn_light.light_color = Color(1.0, 0.34, 0.14)
-	warn_light.light_energy = 1.0
-	warn_light.omni_range = 5.5
-	warn_light.shadow_enabled = false
-	warn_root.add_child(warn_light)
+	# 滚轮齿轮已有高亮加色地面警戒带与收缩环，移除每颗齿轮的动态 OmniLight3D 降低光照负载
+	var warn_light: OmniLight3D = null
 
 	var g_shadow := _make_soft_shadow_quad(1.95)
 	g_shadow.position = Vector3(lane_x, 0.024, OBS_SPAWN_Z)
@@ -4436,8 +4535,6 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 func _do_shove(pid: int, m: Dictionary) -> void:
 	m["shove_cd"] = SHOVE_COOLDOWN
 	m["shove_anim_t"] = 0.36
-	if bool(m["is_local"]) and _sfx_shove != null:
-		_sfx_shove.play()
 
 	var sx: float = float(m["x"])
 	var sz: float = float(m["z"])
@@ -4660,7 +4757,7 @@ func _update_tp_camera(delta: float) -> void:
 	_shake_trauma = maxf(0.0, _shake_trauma - delta * 1.45)
 	var shake := Vector3.ZERO
 	if _shake_trauma > 0.0:
-		var mag := _shake_trauma * _shake_trauma * 0.34
+		var mag := _shake_trauma * _shake_trauma * 0.14
 		shake = Vector3(randf_range(-mag, mag), randf_range(-mag, mag), 0.0)
 
 	var rc: int = int(local_m.get("riding_coaster", -1))
@@ -4813,12 +4910,12 @@ func _update_visual(pid: int, delta: float) -> void:
 						if sk_c != null:
 							var smod_c := sk_c.get_node_or_null("ShoveArmModifier") as _ShoveArmModifier
 							if smod_c != null and smod_c.has_hand_mid:
-								carry_node.global_position = smod_c.hand_mid_world + Vector3(0.0, -0.14, 0.0)
+								carry_node.global_position = smod_c.hand_mid_world + Vector3(0.0, 0.04, 0.0)
 								placed_by_bone = true
 				if not placed_by_bone:
 					var bob: float = sin(_elapsed * 8.0 + float(pid)) * 0.02 if (m.get("dir", Vector2.ZERO) as Vector2).length_squared() > 0.02 else 0.0
-					carry_node.position = Vector3(sin(f_yaw) * 0.30, (0.58 if is_crouching else 0.90) + bob, cos(f_yaw) * 0.30)
-				carry_node.rotation = Vector3(deg_to_rad(8.0), f_yaw, 0.0)
+					carry_node.position = Vector3(sin(f_yaw) * 0.30, (0.76 if is_crouching else 1.08) + bob, cos(f_yaw) * 0.30)
+				carry_node.rotation = Vector3(0.0, f_yaw, 0.0)
 
 	var tag := m["tag"] as Label3D
 	if tag != null:
@@ -4848,8 +4945,9 @@ func _spawn_tracer(from_p: Vector3, to_p: Vector3, col: Color) -> void:
 
 
 func _create_gear_warn_strip_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_gear_warn_strip"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
 
@@ -4857,14 +4955,11 @@ uniform float u_alpha = 0.65;
 
 void fragment() {
 	float ex = abs(UV.x - 0.5) * 2.0;
-	// 边缘柔和羽化 + 两侧微弱激光导轨线
 	float edge_fade = 1.0 - smoothstep(0.68, 1.0, ex);
 	float rail_line = exp(-pow((ex - 0.78) * 14.0, 2.0)) * 0.85;
-	// 沿滚行方向 (-Z) 流动的工业斜纹箭头 (Chevrons)
 	float chev = fract(UV.y * 18.0 + ex * 0.45 + TIME * 2.6);
 	float stripe = smoothstep(0.18, 0.28, chev) * (1.0 - smoothstep(0.46, 0.58, chev));
 	float center_mask = 1.0 - smoothstep(0.42, 0.78, ex);
-	// 首尾长度淡出
 	float end_fade = smoothstep(0.0, 0.05, UV.y) * (1.0 - smoothstep(0.95, 1.0, UV.y));
 
 	float pattern = (stripe * center_mask * 0.65 + rail_line + edge_fade * 0.14) * end_fade;
@@ -4873,14 +4968,16 @@ void fragment() {
 	ALPHA = clamp(pattern * u_alpha, 0.0, 0.92);
 }
 """
+		_mat_cache["sh_gear_warn_strip"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_gear_warn_strip"] as Shader
 	return sm
 
 
 func _create_gear_warn_ring_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_gear_warn_ring"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
 
@@ -4892,13 +4989,10 @@ void fragment() {
 	float r = length(p);
 	float ang = atan(p.y, p.x);
 
-	// 外圈缓慢旋转工业虚线环
 	float outer_ring = exp(-pow((r - 0.84) * 26.0, 2.0));
 	float dashes = smoothstep(-0.15, 0.25, sin(ang * 12.0 - TIME * 4.5));
-	// 内圈随坠落/蓄力向圆心收缩的倒计时环
 	float target_r = mix(0.76, 0.24, clamp(u_progress, 0.0, 1.0));
 	float inner_ring = exp(-pow((r - target_r) * 22.0, 2.0));
-	// 十字细刻度线
 	float cross_h = exp(-pow(p.y * 36.0, 2.0)) * smoothstep(0.28, 0.36, r) * (1.0 - smoothstep(0.68, 0.76, r));
 	float cross_v = exp(-pow(p.x * 36.0, 2.0)) * smoothstep(0.28, 0.36, r) * (1.0 - smoothstep(0.68, 0.76, r));
 
@@ -4908,14 +5002,16 @@ void fragment() {
 	ALPHA = clamp(mask * u_alpha, 0.0, 0.95);
 }
 """
+		_mat_cache["sh_gear_warn_ring"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_gear_warn_ring"] as Shader
 	return sm
 
 
 func _create_soft_shadow_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_soft_shadow"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
 
@@ -4928,24 +5024,29 @@ void fragment() {
 	ALPHA = clamp(a * u_alpha, 0.0, 0.85);
 }
 """
+		_mat_cache["sh_soft_shadow"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_soft_shadow"] as Shader
 	return sm
 
 
 func _make_soft_shadow_quad(size_xz: float) -> MeshInstance3D:
+	if not _gear_mesh_cache.has("fx_unit_plane"):
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(1.0, 1.0)
+		_gear_mesh_cache["fx_unit_plane"] = pm
 	var mi := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
-	pm.size = Vector2(size_xz, size_xz)
-	mi.mesh = pm
+	mi.mesh = _gear_mesh_cache["fx_unit_plane"] as Mesh
+	mi.scale = Vector3(size_xz, 1.0, size_xz)
 	mi.material_override = _create_soft_shadow_shader()
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	return mi
 
 
 func _create_soft_smoke_shader(col: Color) -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_soft_smoke"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
 
@@ -4973,16 +5074,18 @@ void fragment() {
 	ALPHA = clamp(puff * u_color.a * u_alpha, 0.0, 0.88);
 }
 """
+		_mat_cache["sh_soft_smoke"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_soft_smoke"] as Shader
 	sm.set_shader_parameter("u_color", col)
 	sm.set_shader_parameter("u_seed", randf() * 31.4)
 	return sm
 
 
 func _create_blast_wave_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_blast_wave"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
 
@@ -4995,14 +5098,16 @@ void fragment() {
 	ALPHA = clamp((0.18 + fres * 0.92) * u_alpha, 0.0, 0.95);
 }
 """
+		_mat_cache["sh_blast_wave"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_blast_wave"] as Shader
 	return sm
 
 
 func _create_scorch_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_scorch"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_mix, cull_disabled, depth_draw_never;
 
@@ -5019,15 +5124,17 @@ void fragment() {
 	ALPHA = clamp(core * core * u_alpha, 0.0, 0.82);
 }
 """
+		_mat_cache["sh_scorch"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_scorch"] as Shader
 	sm.set_shader_parameter("u_seed", randf() * 50.0)
 	return sm
 
 
 func _create_pickup_ring_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_pickup_ring"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode unshaded, blend_add, cull_disabled, depth_draw_never;
 
@@ -5043,14 +5150,16 @@ void fragment() {
 	ALPHA = clamp((ring1 * dash + glow) * breath, 0.0, 0.90);
 }
 """
+		_mat_cache["sh_pickup_ring"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_pickup_ring"] as Shader
 	return sm
 
 
 func _create_blood_splat_shader() -> ShaderMaterial:
-	var sh := Shader.new()
-	sh.code = """
+	if not _mat_cache.has("sh_blood_splat"):
+		var sh := Shader.new()
+		sh.code = """
 shader_type spatial;
 render_mode blend_mix, cull_disabled, depth_draw_never;
 
@@ -5072,18 +5181,21 @@ void fragment() {
 	ALPHA = m * 0.80;
 }
 """
+		_mat_cache["sh_blood_splat"] = sh
 	var sm := ShaderMaterial.new()
-	sm.shader = sh
+	sm.shader = _mat_cache["sh_blood_splat"] as Shader
 	return sm
 
 
 func _spawn_soft_puff(pos: Vector3, vel: Vector3, start_sc: float, end_sc: float, col: Color, max_life: float) -> void:
-	if _fx_root == null or _soft_puffs.size() >= 48:
+	if _fx_root == null or _soft_puffs.size() >= 20:
 		return
+	if not _gear_mesh_cache.has("fx_puff_quad"):
+		var qm := QuadMesh.new()
+		qm.size = Vector2(1.0, 1.0)
+		_gear_mesh_cache["fx_puff_quad"] = qm
 	var mi := MeshInstance3D.new()
-	var qm := QuadMesh.new()
-	qm.size = Vector2(1.0, 1.0)
-	mi.mesh = qm
+	mi.mesh = _gear_mesh_cache["fx_puff_quad"] as Mesh
 	var smat: ShaderMaterial = _create_soft_smoke_shader(col)
 	mi.material_override = smat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -5102,15 +5214,17 @@ func _spawn_soft_puff(pos: Vector3, vel: Vector3, start_sc: float, end_sc: float
 
 
 func _spawn_blast_wave(pos: Vector3, start_sc: float, end_sc: float, max_life: float) -> void:
-	if _fx_root == null or _blast_waves.size() >= 8:
+	if _fx_root == null or _blast_waves.size() >= 4:
 		return
+	if not _gear_mesh_cache.has("fx_blast_sphere"):
+		var sm := SphereMesh.new()
+		sm.radius = 0.5
+		sm.height = 1.0
+		sm.radial_segments = 10
+		sm.rings = 6
+		_gear_mesh_cache["fx_blast_sphere"] = sm
 	var mi := MeshInstance3D.new()
-	var sm := SphereMesh.new()
-	sm.radius = 0.5
-	sm.height = 1.0
-	sm.radial_segments = 16
-	sm.rings = 10
-	mi.mesh = sm
+	mi.mesh = _gear_mesh_cache["fx_blast_sphere"] as Mesh
 	var smat: ShaderMaterial = _create_blast_wave_shader()
 	mi.material_override = smat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -5128,7 +5242,7 @@ func _spawn_blast_wave(pos: Vector3, start_sc: float, end_sc: float, max_life: f
 
 
 func _spawn_flash_light(pos: Vector3, col: Color, energy: float, rng: float, max_life: float) -> void:
-	if _fx_root == null or _flash_lights.size() >= 6:
+	if _fx_root == null or _flash_lights.size() >= 2:
 		return
 	var ol := OmniLight3D.new()
 	ol.position = pos
@@ -5143,16 +5257,19 @@ func _spawn_flash_light(pos: Vector3, col: Color, energy: float, rng: float, max
 func _spawn_scorch_mark(sx: float, sz: float) -> void:
 	if _fx_root == null:
 		return
-	while _scorch_marks.size() >= 14:
+	while _scorch_marks.size() >= 8:
 		var old: Dictionary = _scorch_marks[0]
 		if is_instance_valid(old["node"]):
 			(old["node"] as Node).queue_free()
 		_scorch_marks.remove_at(0)
+	if not _gear_mesh_cache.has("fx_unit_plane"):
+		var pm := PlaneMesh.new()
+		pm.size = Vector2(1.0, 1.0)
+		_gear_mesh_cache["fx_unit_plane"] = pm
 	var mi := MeshInstance3D.new()
-	var pm := PlaneMesh.new()
+	mi.mesh = _gear_mesh_cache["fx_unit_plane"] as Mesh
 	var d: float = randf_range(1.45, 1.95)
-	pm.size = Vector2(d, d)
-	mi.mesh = pm
+	mi.scale = Vector3(d, 1.0, d)
 	var smat: ShaderMaterial = _create_scorch_shader()
 	mi.material_override = smat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
@@ -5312,7 +5429,7 @@ func _rankings() -> Array:
 	)
 	var out: Array = []
 	var n: int = pids.size()
-	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
+	var sb = Engine.get_meta(&"mpgm_score_balancer") if Engine.has_meta(&"mpgm_score_balancer") else null
 	var cur_rank: int = 1
 	for i in range(n):
 		var pid = pids[i]

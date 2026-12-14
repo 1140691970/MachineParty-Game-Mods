@@ -58,7 +58,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `core/mpgm-multiplayer` | `v0.0.2` | k        | 12P adaptive multiplayer (with 8P scene layout adaptation under MIT from `MachineParty-Overtime`) |
 | `core/mpgm-bots`        | `v0.0.2` | k        | 2–12P multi-difficulty lobby bots & auto-fill                                                     |
 
-### Minigames (9)
+### Minigames (10)
 
 | Minigame          | Version   | Author   | Category | Description                                                                    |
 | ----------------- | --------- | -------- | -------- | ------------------------------------------------------------------------------ |
@@ -71,6 +71,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `voltage-greed`   | `v0.1.3`  | JamesGZM | Survival | 3-round electric-chair push-your-luck with voltage sabotage                    |
 | `bonus-standoff`  | `v0.1.3`  | JamesGZM | Party    | 5-round vault round-table showdown (pure mouse controls)                       |
 | `cut-off-chaos`   | `v0.0.2`  | k        | Race     | 1200m industrial highway motorcycle brawl: weave roadblocks, punch rivals & drop banana peels |
+| `mingle-doors`    | `v0.0.1`  | kk       | Survival | 2–12P circular carousel & numbered blast-door survival elimination with 5s evacuation |
 
 ## Quick Start
 
