@@ -9,7 +9,7 @@
 自动识别本机 Steam [《Machine Party》](https://store.steampowered.com/app/4108000/Machine_Party/) 副本，支持一键安装模组套件、无损校验还原纯净版，并提供面向海量自研及社区小游戏的按需懒加载架构。
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.4-C99A49?style=flat-square" height="24" alt="Release: v0.0.4"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.5-C99A49?style=flat-square" height="24" alt="Release: v0.0.5"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-64748B?style=flat-square" height="24" alt="License: GPL-3.0-only"></a>
 </p>
 
@@ -50,12 +50,12 @@
 | `games/cut-off-chaos/`                   | 原创 1200m 工业高架暴力摩托竞速小游戏（别车大乱斗，含官方 GLB 人物模型与 1–12 人动态扩容）                            |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
 | `apps/desktop/`                          | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库）                                                      |
-| `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.4`）                                                                     |
+| `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.5`）                                                                     |
 | `scripts/`                               | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架                                                                |
 
 ## 内置核心模块与小游戏
 
-清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.4`**）：
+清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.5`**）：
 
 ### 核心模块（3 个）
 
@@ -105,8 +105,8 @@ npm run build:release
 
 产出目录（构建产物均被 `.gitignore` 忽略，不会误提交至代码仓）：
 
-- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.4/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
-- `dist/production/MachineParty-Game-Mods-Prod-v0.0.4.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
+- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.5/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
+- `dist/production/MachineParty-Game-Mods-Prod-v0.0.5.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
 - `dist/production/packages/*.zip` — **单游戏确定性生产包**
 
 ### 4. 快速新增或调试小游戏

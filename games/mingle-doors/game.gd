@@ -119,7 +119,6 @@ const WIND_EVAC_SPEED := 14.5     # 撤离阶段风扇强力吹风速度（直�
 
 # 移动与推人手感
 const MOVE_SPEED := 8.4
-const JUMP_VEL := 8.8
 const GRAVITY := 25.0
 const SHOVE_RANGE := 1.85
 const SHOVE_LAT_MAX := 0.72
@@ -146,7 +145,6 @@ const MP_TEX_PIPES := "res://minigames/forklift_certified/models/forklift certif
 
 const MP_SFX_SHOVE := "res://audio/unique/disco dodge/dd shove.ogg"
 const MP_SFX_SCORE := "res://audio/sfx/ding.wav"
-const MP_SFX_JUMP := "res://audio/sfx/click4.ogg"
 const MP_SFX_GEAR := "res://audio/sfx/manufacture_gun_pickup_gear.ogg"
 
 const MP_CHAR_GLB := "res://minigames/exploding_collar_race/models/main character2/main character2.glb"
@@ -225,7 +223,6 @@ var _cjk_font: Font = null
 var _sfx_shove: AudioStreamPlayer = null
 var _sfx_score: AudioStreamPlayer = null
 var _sfx_gear: AudioStreamPlayer = null
-var _sfx_jump: AudioStreamPlayer = null
 var _sfx_laser: AudioStreamPlayer = null
 
 # 对局状态
@@ -282,7 +279,6 @@ var _laser_beam_from: Vector3 = Vector3.ZERO
 var _laser_beam_to: Vector3 = Vector3.ZERO
 
 # 输入缓冲
-var _pending_jump: bool = false
 var _pending_shove: bool = false
 var _remote_inputs: Dictionary = {}
 
@@ -318,7 +314,7 @@ func _teardown_game() -> void:
 	if _cam != null and is_instance_valid(_cam):
 		_cam.current = false
 	_clear_dynamic_nodes()
-	for n in [_disc_node, _arena_root, _hud_layer, _players_root, _props_root, _fx_root, _sfx_shove, _sfx_score, _sfx_jump, _sfx_gear]:
+	for n in [_disc_node, _arena_root, _hud_layer, _players_root, _props_root, _fx_root, _sfx_shove, _sfx_score, _sfx_gear, _sfx_laser]:
 		if n != null and is_instance_valid(n):
 			(n as Node).queue_free()
 	_disc_node = null
@@ -350,8 +346,8 @@ func _teardown_game() -> void:
 	_danger_vignette_mat = null
 	_sfx_shove = null
 	_sfx_score = null
-	_sfx_jump = null
 	_sfx_gear = null
+	_sfx_laser = null
 	_rooms.clear()
 	_score_rows.clear()
 	_remote_inputs.clear()
@@ -1096,7 +1092,6 @@ func _build_audio() -> void:
 	_sfx_shove = _make_sfx(MP_SFX_SHOVE, -4.0)
 	_sfx_score = _make_sfx(MP_SFX_SCORE, -6.0)
 	_sfx_gear = _make_sfx(MP_SFX_GEAR, -5.0)
-	_sfx_jump = _make_sfx(MP_SFX_JUMP, -10.0)
 	_sfx_laser = AudioStreamPlayer.new()
 	_sfx_laser.stream = _make_laser_wav()
 	_sfx_laser.volume_db = -3.0
@@ -1260,34 +1255,48 @@ func _mp_apply_body_materials(cm: MeshInstance3D, idx: int, customization: Array
 	var has_custom: bool = not customization.is_empty()
 	var suit = null
 	var suit_tint := Color.WHITE
+	var suit_key := ""
 	if has_custom and customization.size() >= 3:
 		var suit_name: String = str(customization[2]).strip_edges().to_lower()
 		if MP_SUIT_COLOR_NAMES.has(suit_name):
+			suit_key = "name:" + suit_name
 			suit = _mp_opt("res://modules/character_customization/character_customization_textures/main character painted %s.png" % suit_name)
 	if suit == null:
-		suit = _mp_opt(MP_SUIT_TEX[idx % MP_SUIT_TEX.size()])
-		suit_tint = MP_SUIT_TINTS[idx % MP_SUIT_TINTS.size()]
+		var fallback_idx: int = idx % MP_SUIT_TEX.size()
+		suit_key = "idx:%d" % fallback_idx
+		suit = _mp_opt(MP_SUIT_TEX[fallback_idx])
+		suit_tint = MP_SUIT_TINTS[fallback_idx]
 	if suit is Texture2D:
-		var sm := StandardMaterial3D.new()
-		sm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		sm.albedo_texture = suit as Texture2D
-		sm.albedo_color = suit_tint
-		sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		var skey := "char_suit_" + suit_key
+		var sm := _mat_cache.get(skey) as StandardMaterial3D
+		if sm == null:
+			sm = StandardMaterial3D.new()
+			sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			sm.albedo_texture = suit as Texture2D
+			sm.albedo_color = suit_tint
+			sm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			_mat_cache[skey] = sm
 		cm.set_surface_override_material(0, sm)
 	var hands = _mp_opt(MP_HANDS_TEX)
 	if hands is Texture2D:
-		var hm := StandardMaterial3D.new()
-		hm.cull_mode = BaseMaterial3D.CULL_DISABLED
-		hm.albedo_texture = hands as Texture2D
-		hm.roughness = 0.76
-		hm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		var hm := _mat_cache.get("char_hands") as StandardMaterial3D
+		if hm == null:
+			hm = StandardMaterial3D.new()
+			hm.cull_mode = BaseMaterial3D.CULL_DISABLED
+			hm.albedo_texture = hands as Texture2D
+			hm.roughness = 0.76
+			hm.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			_mat_cache["char_hands"] = hm
 		cm.set_surface_override_material(1, hm)
 	var eyes = _mp_opt(MP_EYES_TEX)
 	if eyes is Texture2D:
-		var em := StandardMaterial3D.new()
-		em.cull_mode = BaseMaterial3D.CULL_DISABLED
-		em.albedo_texture = eyes as Texture2D
-		em.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+		var em := _mat_cache.get("char_eyes") as StandardMaterial3D
+		if em == null:
+			em = StandardMaterial3D.new()
+			em.cull_mode = BaseMaterial3D.CULL_DISABLED
+			em.albedo_texture = eyes as Texture2D
+			em.texture_filter = BaseMaterial3D.TEXTURE_FILTER_NEAREST
+			_mat_cache["char_eyes"] = em
 		cm.set_surface_override_material(2, em)
 
 
@@ -1486,6 +1495,12 @@ func _spawn_fx_ring(pos: Vector3, col: Color, max_scale: float = 3.0) -> void:
 
 
 func _spawn_popup(msg: String, pos: Vector3, col: Color) -> void:
+	if _fx_root == null or not is_instance_valid(_fx_root):
+		return
+	while _popups.size() >= 12:
+		var oldest: Dictionary = _popups.pop_front() as Dictionary
+		if is_instance_valid(oldest.get("label")):
+			(oldest["label"] as Node).queue_free()
 	var lbl := Label3D.new()
 	lbl.text = msg
 	lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -1572,7 +1587,8 @@ func start_round(roster: Array) -> void:
 	_laser_beam_t = 0.0
 	if _laser_beam != null:
 		_laser_beam.visible = false
-	_pending_jump = false
+	if _cam != null and is_instance_valid(_cam):
+		_cam.current = true
 	_pending_shove = false
 	_remote_inputs.clear()
 	_score_sig = ""
@@ -1600,6 +1616,8 @@ func start_round(roster: Array) -> void:
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
 	if roster.is_empty():
+		if _is_server_sim:
+			_finish_round()
 		return
 	var n: int = maxi(1, roster.size())
 	for i in range(roster.size()):
@@ -1643,6 +1661,7 @@ func start_round(roster: Array) -> void:
 			"room_stay_t": 0.0,
 			"fall_prog": 0.0,
 			"fall_dir": 1.0 if (i % 2 == 0) else -1.0,
+			"dead_lbl_set": false,
 			"visual": built["visual"],
 			"anim": built["anim"],
 			"shove_mod": built["shove_mod"],
@@ -1715,9 +1734,6 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif ek.keycode == KEY_SPACE:
 				if not _is_local_alive():
 					_cycle_spectate_target()
-			elif ek.keycode == KEY_E or ek.keycode == KEY_F:
-				if _is_local_alive():
-					_pending_shove = true
 
 
 func _read_local_move_dir() -> Vector2:
@@ -1740,23 +1756,43 @@ func _read_local_move_dir() -> Vector2:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _rpc_client_input(dx: float, dz: float, cam_yaw: float, jump: bool, shove: bool) -> void:
-	if not _is_server_sim:
+func _rpc_client_input(dx: float, dz: float, cam_yaw: float) -> void:
+	if not _is_server_sim or not _active or _ended:
+		return
+	if not (is_finite(dx) and is_finite(dz) and is_finite(cam_yaw)):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not _players.has(sender):
 		return
-	var prev: Dictionary = _remote_inputs.get(sender, {"dir": Vector2.ZERO, "cam_yaw": 0.0, "jump": false, "shove": false})
+	var prev: Dictionary = _remote_inputs.get(sender, {"dir": Vector2.ZERO, "cam_yaw": 0.0, "shove": false})
 	_remote_inputs[sender] = {
 		"dir": Vector2(clampf(dx, -1.0, 1.0), clampf(dz, -1.0, 1.0)),
 		"cam_yaw": wrapf(cam_yaw, -PI, PI),
-		"jump": false,
-		"shove": bool(prev["shove"]) or shove,
+		"shove": bool(prev.get("shove", false)),
+	}
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func _rpc_client_shove(cam_yaw: float) -> void:
+	if not _is_server_sim or not _active or _ended:
+		return
+	if not is_finite(cam_yaw):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _players.has(sender):
+		return
+	var prev: Dictionary = _remote_inputs.get(sender, {"dir": Vector2.ZERO, "cam_yaw": 0.0, "shove": false})
+	_remote_inputs[sender] = {
+		"dir": prev.get("dir", Vector2.ZERO),
+		"cam_yaw": wrapf(cam_yaw, -PI, PI),
+		"shove": true,
 	}
 
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_event_fx(kind: String, pos: Vector3, col: Color, msg: String, from_pos: Vector3 = Vector3.INF) -> void:
+	if not _active or _ended:
+		return
 	if kind == "shove":
 		_play_sfx(_sfx_shove, randf_range(0.94, 1.08))
 	elif kind == "laser_kill":
@@ -1942,6 +1978,8 @@ func _configure_scramble_round() -> void:
 
 
 func _start_spin_phase() -> void:
+	if _check_match_end():
+		return
 	_phase = Phase.SPIN
 	_phase_t = SPIN_DURATION
 	_disc_ang_vel = (1.15 if _round_idx % 2 == 1 else -1.15) * (1.0 + float(mini(_round_idx - 1, 4)) * 0.12)
@@ -2288,24 +2326,30 @@ func _step_execution(delta: float) -> void:
 							_exec_aim_pos = ((_players[fpid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
 		elif stage == "shoot":
 			var victims: Array = _exec_cur_step["victims"] as Array
+			while not victims.is_empty():
+				var chk_pid: int = int((victims[0] as Dictionary)["pid"])
+				if _players.has(chk_pid) and bool((_players[chk_pid] as Dictionary)["alive"]) and not bool((_players[chk_pid] as Dictionary).get("disconnected", false)):
+					break
+				victims.pop_front()
 			if not victims.is_empty():
 				var front: Dictionary = victims[0]
 				var fpid: int = int(front["pid"])
-				if _players.has(fpid):
-					_exec_aim_pos = ((_players[fpid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
+				_exec_aim_pos = ((_players[fpid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
 				_exec_shot_timer -= delta
 				if _exec_shot_timer <= 0.0:
 					victims.pop_front()
-					if _players.has(fpid):
-						var vp: Dictionary = _players[fpid]
-						vp["alive"] = false
-						vp["vel"] = Vector3.ZERO
-						var muzzle_p: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
-						_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p)
-					if not victims.is_empty():
+					var vp: Dictionary = _players[fpid]
+					vp["alive"] = false
+					vp["vel"] = Vector3.ZERO
+					var muzzle_p: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
+					_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p)
+					while not victims.is_empty():
 						var npid: int = int((victims[0] as Dictionary)["pid"])
-						if _players.has(npid):
+						if _players.has(npid) and bool((_players[npid] as Dictionary)["alive"]) and not bool((_players[npid] as Dictionary).get("disconnected", false)):
 							_exec_aim_pos = ((_players[npid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
+							break
+						victims.pop_front()
+					if not victims.is_empty():
 						_exec_shot_timer = _exec_shot_interval
 					else:
 						_exec_cur_step["stage"] = "post"
@@ -2320,24 +2364,30 @@ func _step_execution(delta: float) -> void:
 	else:
 		# 门外 / 未回圆盘玩家处决（顶部激光枪视角）
 		var victims: Array = _exec_cur_step["victims"] as Array
+		while not victims.is_empty():
+			var chk_pid2: int = int((victims[0] as Dictionary)["pid"])
+			if _players.has(chk_pid2) and bool((_players[chk_pid2] as Dictionary)["alive"]) and not bool((_players[chk_pid2] as Dictionary).get("disconnected", false)):
+				break
+			victims.pop_front()
 		if not victims.is_empty():
 			var front: Dictionary = victims[0]
 			var fpid: int = int(front["pid"])
-			if _players.has(fpid):
-				_exec_aim_pos = ((_players[fpid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
+			_exec_aim_pos = ((_players[fpid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
 			_exec_shot_timer -= delta
 			if _exec_shot_timer <= 0.0:
 				victims.pop_front()
-				if _players.has(fpid):
-					var vp: Dictionary = _players[fpid]
-					vp["alive"] = false
-					vp["vel"] = Vector3.ZERO
-					var muzzle_p2: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
-					_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p2)
-				if not victims.is_empty():
+				var vp: Dictionary = _players[fpid]
+				vp["alive"] = false
+				vp["vel"] = Vector3.ZERO
+				var muzzle_p2: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
+				_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p2)
+				while not victims.is_empty():
 					var npid: int = int((victims[0] as Dictionary)["pid"])
-					if _players.has(npid):
+					if _players.has(npid) and bool((_players[npid] as Dictionary)["alive"]) and not bool((_players[npid] as Dictionary).get("disconnected", false)):
 						_exec_aim_pos = ((_players[npid] as Dictionary)["pos"] as Vector3) + Vector3(0.0, 0.95, 0.0)
+						break
+					victims.pop_front()
+				if not victims.is_empty():
 					_exec_shot_timer = _exec_shot_interval
 				else:
 					_advance_exec_step()
@@ -2395,7 +2445,7 @@ func _do_shove(attacker_pid: int) -> void:
 
 func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 	if not bool(p["alive"]):
-		return {"dir": Vector2.ZERO, "jump": false, "shove": false}
+		return {"dir": Vector2.ZERO, "shove": false}
 
 	var pos: Vector3 = p["pos"] as Vector3
 	var shove := false
@@ -2405,7 +2455,7 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 		# 5 秒撤离阶段：AI 先对准门框中心离开房间，再冲回中央圆盘（R_DISC 内）！
 		var my_ri := int(p["room_idx"])
 		var cur_xz := Vector2(pos.x, pos.z)
-		if my_ri >= 0:
+		if my_ri >= 0 and my_ri < _rooms.size():
 			var rm_e: Dictionary = _rooms[my_ri]
 			var rdir: Vector2 = rm_e["dir"] as Vector2
 			var side_e: float = absf(cur_xz.dot(rm_e["right"] as Vector2))
@@ -2430,10 +2480,11 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 	elif _phase == Phase.SCRAMBLE:
 		var my_ri := int(p["room_idx"])
 		var cur_xz_s := Vector2(pos.x, pos.z)
-		if my_ri >= 0 and (not bool(_rooms[my_ri]["is_open"]) or (cur_xz_s.dot(_rooms[my_ri]["dir"] as Vector2) > R_WALL - 0.4 and absf(cur_xz_s.dot(_rooms[my_ri]["right"] as Vector2)) > DOOR_HALF_W - 0.55 and int(_rooms[my_ri]["status"]) == 3)):
+		var in_valid_room: bool = my_ri >= 0 and my_ri < _rooms.size()
+		if in_valid_room and (not bool(_rooms[my_ri]["is_open"]) or (cur_xz_s.dot(_rooms[my_ri]["dir"] as Vector2) > R_WALL - 0.4 and absf(cur_xz_s.dot(_rooms[my_ri]["right"] as Vector2)) > DOOR_HALF_W - 0.55 and int(_rooms[my_ri]["status"]) == 3)):
 			var rm_cur: Dictionary = _rooms[my_ri]
 			target_xz = (rm_cur["dir"] as Vector2) * (R_WALL - 1.8)
-		elif my_ri >= 0 and bool(_rooms[my_ri]["is_open"]):
+		elif in_valid_room and bool(_rooms[my_ri]["is_open"]):
 			var rm: Dictionary = _rooms[my_ri]
 			var st := int(rm["status"])
 			var rdir: Vector2 = rm["dir"] as Vector2
@@ -2443,7 +2494,7 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 				var nearest_enemy := Vector3.ZERO
 				var nd := 9999.0
 				for opid in (rm["occupants"] as Array):
-					if int(opid) == pid:
+					if int(opid) == pid or not _players.has(opid):
 						continue
 					var opos: Vector3 = (_players[opid] as Dictionary)["pos"] as Vector3
 					var d := pos.distance_to(opos)
@@ -2500,7 +2551,7 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 			if tang.dot(dir) < 0.0:
 				tang = -tang
 			dir = (dir + tang * 1.15).normalized()
-	return {"dir": dir, "jump": false, "shove": shove}
+	return {"dir": dir, "shove": shove}
 
 
 func _check_match_end() -> bool:
@@ -2568,22 +2619,19 @@ func _step_server(delta: float) -> void:
 		p["shove_anim"] = maxf(0.0, float(p["shove_anim"]) - delta)
 		p["stun"] = maxf(0.0, float(p["stun"]) - delta)
 
-		var inp := {"dir": Vector2.ZERO, "jump": false, "shove": false}
+		var inp := {"dir": Vector2.ZERO, "shove": false}
 		if bool(p["is_local"]) and not _is_pause_menu_open():
 			inp["dir"] = _read_local_move_dir()
 			inp["cam_yaw"] = _cam_yaw
-			inp["jump"] = _pending_jump
 			inp["shove"] = _pending_shove
-			_pending_jump = false
 			_pending_shove = false
 		elif bool(p["is_local"]):
-			_pending_jump = false
 			_pending_shove = false
 		elif bool(p["is_bot"]):
 			inp = _bot_decide(int(pid), p, delta)
 		elif _remote_inputs.has(pid):
 			inp = _remote_inputs[pid]
-			_remote_inputs[pid] = {"dir": inp["dir"], "cam_yaw": float(inp.get("cam_yaw", p["yaw"])), "jump": false, "shove": false}
+			_remote_inputs[pid] = {"dir": inp["dir"], "cam_yaw": float(inp.get("cam_yaw", p["yaw"])), "shove": false}
 
 		if not bool(p["alive"]):
 			# 倒在中央圆盘上的玩家尸体随圆盘同步旋转
@@ -2802,11 +2850,20 @@ func _finish_round() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func _rpc_round_over(final_scores: Dictionary) -> void:
+	_active = false
 	_ended = true
 	_phase = Phase.ENDED
-	var emit_scores: bool = _is_server_sim
-	_teardown_game()
-	if emit_scores:
+	_disc_ang_vel = 0.0
+	set_physics_process(false)
+	set_process_unhandled_input(false)
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _guide_arrow != null and is_instance_valid(_guide_arrow):
+		_guide_arrow.visible = false
+	if _top_lbl != null and is_instance_valid(_top_lbl):
+		var alive_n := _alive_pids().size()
+		_top_lbl.text = "唯一幸存者" if alive_n == 1 else "全员出局"
+	if _is_server_sim:
 		round_finished.emit(final_scores)
 
 
@@ -2819,7 +2876,7 @@ func _build_snapshot() -> Dictionary:
 		plist.append([
 			int(pid), p["pos"], float(p["yaw"]), bool(p["alive"]),
 			float(p["stun"]), float(p["shove_anim"]), int(_scores.get(pid, 0)),
-			int(p["room_idx"]), spd,
+			int(p["room_idx"]), spd, bool(p.get("disconnected", false)),
 		])
 	var rlist: Array = []
 	for rm in _rooms:
@@ -2837,7 +2894,7 @@ func _build_snapshot() -> Dictionary:
 
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _rpc_sync_snapshot(snap: Dictionary) -> void:
-	if _is_server_sim:
+	if _is_server_sim or not _active or _ended:
 		return
 	_phase = int(snap.get("ph", _phase))
 	_phase_t = float(snap.get("pt", _phase_t))
@@ -2865,6 +2922,8 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 			p["room_idx"] = int(row[7])
 			if row.size() > 8:
 				p["net_speed"] = float(row[8])
+			if row.size() > 9:
+				p["disconnected"] = bool(row[9])
 	var rlist: Array = snap.get("r", [])
 	for i in range(mini(rlist.size(), _rooms.size())):
 		var rr: Array = rlist[i]
@@ -2896,17 +2955,19 @@ func _physics_process(delta: float) -> void:
 		for rm in _rooms:
 			rm["door_open_frac"] = lerpf(float(rm["door_open_frac"]), float(rm.get("net_door_frac", rm["door_open_frac"])), clampf(step_dt * 14.0, 0.0, 1.0))
 		if _is_pause_menu_open():
-			_pending_jump = false
 			_pending_shove = false
 			return
-		_input_send_acc += step_dt
-		var dir := _read_local_move_dir()
-		if _pending_jump or _pending_shove or _input_send_acc >= 0.033:
-			_input_send_acc = 0.0
-			if multiplayer != null and multiplayer.has_multiplayer_peer():
-				_rpc_client_input.rpc_id(1, dir.x, dir.y, _cam_yaw, false, _pending_shove)
-			_pending_jump = false
+		var can_act := _is_local_alive() and _phase != Phase.EXECUTION and _phase != Phase.ENDED
+		if _pending_shove:
+			if can_act and multiplayer != null and multiplayer.has_multiplayer_peer():
+				_rpc_client_shove.rpc_id(1, _cam_yaw)
 			_pending_shove = false
+		_input_send_acc += step_dt
+		if _input_send_acc >= 0.033:
+			_input_send_acc = 0.0
+			if can_act and multiplayer != null and multiplayer.has_multiplayer_peer():
+				var dir := _read_local_move_dir()
+				_rpc_client_input.rpc_id(1, dir.x, dir.y, _cam_yaw)
 
 
 func _process(raw_delta: float) -> void:
@@ -3008,10 +3069,18 @@ func _clip_tp_camera(focus: Vector3, desired: Vector3, room_idx: int) -> Vector3
 	return desired
 
 
-func _update_tp_camera(delta: float) -> void:
-	if _cam == null or not _players.has(_local_pid):
+func _safe_cam_look_at(focus: Vector3) -> void:
+	if _cam == null or not is_instance_valid(_cam):
 		return
-	var lp: Dictionary = _players[_local_pid]
+	var to_f := focus - _cam.position
+	if to_f.length() > 0.15 and absf(to_f.normalized().dot(Vector3.UP)) < 0.998:
+		_cam.look_at(focus, Vector3.UP)
+
+
+func _update_tp_camera(delta: float) -> void:
+	if _cam == null:
+		return
+	var lp: Dictionary = _players.get(_local_pid, {}) as Dictionary
 	_shake_trauma = maxf(0.0, _shake_trauma - delta * 1.6)
 	var shake := Vector3.ZERO
 	if _shake_trauma > 0.0:
@@ -3037,8 +3106,7 @@ func _update_tp_camera(delta: float) -> void:
 			var cam_r := Vector3(cam_xz.x, 6.00, cam_xz.y)
 			var focus_r := Vector3(foc_xz.x, 0.40, foc_xz.y)
 			_cam.position = _cam.position.lerp(cam_r, clampf(delta * 10.0, 0.0, 1.0)) + shake
-			if _cam.position.distance_to(focus_r) > 0.20:
-				_cam.look_at(focus_r, Vector3.UP)
+			_safe_cam_look_at(focus_r)
 			return
 		else:
 			# 顶部激光轨道内侧下方 180° 俯射视角（避开中控悬吊环与顶部圆环轨道），零遮挡覆盖整个半区，最多只切换 2 次！
@@ -3046,13 +3114,12 @@ func _update_tp_camera(delta: float) -> void:
 			var cam_top := Vector3(-hdir.x * 9.8, 9.4, -hdir.y * 9.8)
 			var focus_top := Vector3(hdir.x * 6.5, 0.6, hdir.y * 6.5)
 			_cam.position = _cam.position.lerp(cam_top, clampf(delta * 8.0, 0.0, 1.0)) + shake
-			if _cam.position.distance_to(focus_top) > 0.25:
-				_cam.look_at(focus_top, Vector3.UP)
+			_safe_cam_look_at(focus_top)
 			return
 
 	var cam_fwd := Vector2(sin(_cam_yaw), cos(_cam_yaw))
 	var follow_p: Dictionary = {}
-	if bool(lp["alive"]):
+	if not lp.is_empty() and bool(lp.get("alive", false)):
 		_spectate_pid = -1
 		follow_p = lp
 	else:
@@ -3085,14 +3152,12 @@ func _update_tp_camera(delta: float) -> void:
 		)
 		desired = _clip_tp_camera(pivot, desired, ri)
 		_cam.position = _cam.position.lerp(desired, clampf(delta * 14.0, 0.0, 1.0)) + shake
-		if _cam.position.distance_to(focus) > 0.15:
-			_cam.look_at(focus, Vector3.UP)
+		_safe_cam_look_at(focus)
 	else:
 		var desired_o := Vector3(-cam_fwd.x * 15.5, 11.5, -cam_fwd.y * 15.5)
 		var focus_o := Vector3(0.0, 1.2, 0.0)
 		_cam.position = _cam.position.lerp(desired_o, clampf(delta * 8.0, 0.0, 1.0)) + shake
-		if _cam.position.distance_to(focus_o) > 0.15:
-			_cam.look_at(focus_o, Vector3.UP)
+		_safe_cam_look_at(focus_o)
 
 
 func _update_visuals(delta: float) -> void:
@@ -3318,23 +3383,29 @@ func _update_visuals(delta: float) -> void:
 		var want_side_a: float = 0.20 if is_my_room else 1.0
 		var want_outer_a: float = 0.12 if is_adj_outer_wall else 1.0
 		var fade_step := clampf(delta * 12.0, 0.0, 1.0)
-		var fa: float = lerpf(float(rm.get("alpha_front", 1.0)), want_front_a, fade_step)
-		var sa: float = lerpf(float(rm.get("alpha_left", 1.0)), want_side_a, fade_step)
-		var oa: float = lerpf(float(rm.get("alpha_outer", 1.0)), want_outer_a, fade_step)
+		var prev_fa: float = float(rm.get("alpha_front", 1.0))
+		var prev_sa: float = float(rm.get("alpha_left", 1.0))
+		var prev_oa: float = float(rm.get("alpha_outer", 1.0))
+		var fa: float = lerpf(prev_fa, want_front_a, fade_step)
+		var sa: float = lerpf(prev_sa, want_side_a, fade_step)
+		var oa: float = lerpf(prev_oa, want_outer_a, fade_step)
 		if absf(fa - want_front_a) < 0.01:
 			fa = want_front_a
 		if absf(sa - want_side_a) < 0.01:
 			sa = want_side_a
 		if absf(oa - want_outer_a) < 0.01:
 			oa = want_outer_a
-		rm["alpha_front"] = fa
-		rm["alpha_left"] = sa
-		rm["alpha_right"] = sa
-		rm["alpha_outer"] = oa
-		_apply_mat_group_alpha(rm["front_mats"] as Array, fa)
-		_apply_mat_group_alpha(rm["left_mats"] as Array, sa)
-		_apply_mat_group_alpha(rm["right_mats"] as Array, sa)
-		_apply_mat_group_alpha(rm["outer_mats"] as Array, oa)
+		if absf(fa - prev_fa) > 0.0005:
+			rm["alpha_front"] = fa
+			_apply_mat_group_alpha(rm["front_mats"] as Array, fa)
+		if absf(sa - prev_sa) > 0.0005:
+			rm["alpha_left"] = sa
+			rm["alpha_right"] = sa
+			_apply_mat_group_alpha(rm["left_mats"] as Array, sa)
+			_apply_mat_group_alpha(rm["right_mats"] as Array, sa)
+		if absf(oa - prev_oa) > 0.0005:
+			rm["alpha_outer"] = oa
+			_apply_mat_group_alpha(rm["outer_mats"] as Array, oa)
 		var ftg := rm.get("front_top_group") as Node3D
 		if ftg != null:
 			ftg.visible = not is_my_room
@@ -3360,7 +3431,12 @@ func _update_visuals(delta: float) -> void:
 		actor.visible = not bool(p.get("disconnected", false))
 
 		if not _is_server_sim:
-			p["pos"] = (p["pos"] as Vector3).lerp(p["net_pos"] as Vector3, clampf(delta * 16.0, 0.0, 1.0))
+			var cur_p: Vector3 = p["pos"] as Vector3
+			var target_p: Vector3 = p["net_pos"] as Vector3
+			if cur_p.distance_squared_to(target_p) > 25.0:
+				p["pos"] = target_p
+			else:
+				p["pos"] = cur_p.lerp(target_p, clampf(delta * 16.0, 0.0, 1.0))
 			p["yaw"] = lerp_angle(float(p["yaw"]), float(p.get("net_yaw", p["yaw"])), clampf(delta * 16.0, 0.0, 1.0))
 		var pos: Vector3 = p["pos"] as Vector3
 		var prev_pos := actor.position
@@ -3369,21 +3445,33 @@ func _update_visuals(delta: float) -> void:
 
 		if not alive:
 			# 被激光枪射杀后平滑倒地并留在地面上
-			var fp: float = minf(1.0, float(p["fall_prog"]) + delta * 5.2)
-			p["fall_prog"] = fp
-			var ease_fp := 1.0 - pow(1.0 - fp, 2.0)
-			actor.position = Vector3(pos.x, lerpf(pos.y, 0.16, ease_fp), pos.z)
-			if vis != null:
-				vis.rotation.y = float(p["yaw"])
-				vis.rotation.x = lerpf(0.0, PI * 0.48, ease_fp)
-				vis.rotation.z = lerpf(0.0, 0.26 * float(p["fall_dir"]), ease_fp)
+			var prev_fp: float = float(p["fall_prog"])
+			if prev_fp < 1.0:
+				var fp: float = minf(1.0, prev_fp + delta * 5.2)
+				p["fall_prog"] = fp
+				var ease_fp := 1.0 - pow(1.0 - fp, 2.0)
+				actor.position = Vector3(pos.x, lerpf(pos.y, 0.16, ease_fp), pos.z)
+				if vis != null:
+					vis.rotation.y = float(p["yaw"])
+					vis.rotation.x = lerpf(0.0, PI * 0.48, ease_fp)
+					vis.rotation.z = lerpf(0.0, 0.26 * float(p["fall_dir"]), ease_fp)
+				var plbl := p.get("label") as Label3D
+				if plbl != null:
+					plbl.position.y = lerpf(2.38, 0.85, ease_fp)
+			else:
+				var target_dead_pos := Vector3(pos.x, 0.16, pos.z)
+				if actor.position.distance_squared_to(target_dead_pos) > 0.0001:
+					actor.position = target_dead_pos
+				if vis != null and absf(vis.rotation.y - float(p["yaw"])) > 0.002:
+					vis.rotation.y = float(p["yaw"])
 			if ap != null and ap.is_playing():
 				ap.stop()
-			var plbl := p.get("label") as Label3D
-			if plbl != null:
-				plbl.text = "✕ " + str(p["nick"])
-				plbl.modulate = Color(0.75, 0.26, 0.34, 0.60)
-				plbl.position.y = lerpf(2.38, 0.85, ease_fp)
+			if not bool(p.get("dead_lbl_set", false)):
+				p["dead_lbl_set"] = true
+				var plbl2 := p.get("label") as Label3D
+				if plbl2 != null:
+					plbl2.text = "✕ " + str(p["nick"])
+					plbl2.modulate = Color(0.75, 0.26, 0.34, 0.60)
 			continue
 
 		actor.position = pos
@@ -3487,9 +3575,9 @@ func _update_hud(delta: float) -> void:
 		if bool(lp_v["alive"]):
 			var my_ri := int(lp_v["room_idx"])
 			if _phase == Phase.SCRAMBLE:
-				if my_ri >= 0 and int(_rooms[my_ri]["status"]) == 3:
+				if my_ri >= 0 and my_ri < _rooms.size() and int(_rooms[my_ri]["status"]) == 3:
 					target_vig = 0.42 + 0.16 * sin(_sim_time * 14.0)
-				elif _phase_t <= 2.5 and (my_ri < 0 or int(_rooms[my_ri]["status"]) != 2):
+				elif _phase_t <= 2.5 and (my_ri < 0 or my_ri >= _rooms.size() or int(_rooms[my_ri]["status"]) != 2):
 					target_vig = 0.36
 			elif _phase == Phase.EVACUATE and (my_ri >= 0 or Vector2((lp_v["pos"] as Vector3).x, (lp_v["pos"] as Vector3).z).length() > R_DISC + 0.15):
 				target_vig = 0.38 + 0.16 * sin(_sim_time * 16.0)

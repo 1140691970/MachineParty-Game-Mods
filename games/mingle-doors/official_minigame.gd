@@ -83,7 +83,7 @@ func all_players_loaded() -> void:
 		var presence = PlayerManager.player_presences[id]
 		if presence != null and bool(presence.get("debug_player")):
 			continue
-		if not players_loaded.has(id):
+		if not players_loaded.has(nid):
 			return
 	is_all_player_loaded = true
 	minigame_ready.emit(1)
@@ -92,17 +92,26 @@ func all_players_loaded() -> void:
 func initialize(current_round: int, rounds: int, _scores: Dictionary = {}) -> void:
 	round_number = current_round
 	total_rounds = rounds
+	var bot_ids: Dictionary = _mpgm_bot_ids()
+	var is_online: bool = multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+	var active_peers := {1: true}
+	if is_online:
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
 	var roster: Array = []
 	var ids: Array = PlayerManager.player_presences.keys()
 	ids.sort()
 	for id in ids:
 		var presence = PlayerManager.player_presences[id]
-		if presence != null and bool(presence.get("debug_player")):
+		if presence == null or bool(presence.get("debug_player")):
+			continue
+		var nid: int = int(id)
+		if is_online and not bot_ids.has(nid) and nid < 2147480000 and nid >= 0 and not active_peers.has(nid):
 			continue
 		var cust = presence.get("customization")
 		roster.append({
 			"id": roster.size(),
-			"network_id": int(id),
+			"network_id": nid,
 			"nickname": str(presence.network_name),
 			"customization": cust.duplicate() if cust is Array else [],
 		})

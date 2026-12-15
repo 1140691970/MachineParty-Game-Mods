@@ -44,14 +44,14 @@ static func _controls_data() -> Array:
 			"controller_icons": ["ControllerAnalog"],
 		},
 		{
-			"control_text": _pick_loc("360° 环顾 [鼠标] / 推人 [左键 / E / F]", "360° 環顧 [滑鼠] / 推人 [左鍵 / E / F]", "LOOK [MOUSE] / SHOVE [LMB / E / F]"),
+			"control_text": _pick_loc("360° 环顾 [鼠标] / 推人 [鼠标左键]", "360° 環顧 [滑鼠] / 推人 [滑鼠左鍵]", "LOOK [MOUSE] / SHOVE [LMB]"),
 			"controller_text": "SHOVE",
 			"keyboard_icons": ["MouseLeft"],
 			"controller_icons": ["ControllerFaceEast"],
 		},
 		{
-			"control_text": _pick_loc("跳跃 / 淘汰后切观战 [Space]", "跳躍 / 淘汰後切觀戰 [Space]", "JUMP / SPECTATE [SPACE]"),
-			"controller_text": "JUMP",
+			"control_text": _pick_loc("淘汰后切换观战 [Space]", "淘汰後切換觀戰 [Space]", "SPECTATE [SPACE]"),
+			"controller_text": "SPECTATE",
 			"keyboard_icons": ["KeyboardSpace"],
 			"controller_icons": ["ControllerFaceSouth"],
 		},

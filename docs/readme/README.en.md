@@ -9,7 +9,7 @@
 Automatically detects your local Steam copy of [Machine Party](https://store.steampowered.com/app/4108000/Machine_Party/), installs the suite with verified SHA-256 backups, and cleanly restores the vanilla game at any time.
 
 <p align="center">
-  <a href="../../CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.4-C99A49?style=flat-square" height="24" alt="Release: v0.0.4"></a>
+  <a href="../../CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.5-C99A49?style=flat-square" height="24" alt="Release: v0.0.5"></a>
   <a href="../../LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-64748B?style=flat-square" height="24" alt="License: GPL-3.0-only"></a>
 </p>
 
@@ -45,7 +45,7 @@ Automatically detects your local Steam copy of [Machine Party](https://store.ste
 | `games/cut-off-chaos/`        | Original 1200m industrial highway motorcycle brawl minigame (`Cut-Off Chaos`, 8/12P dynamic scaling)              |
 | `games/roller-carnival/` etc. | 7 integrated `GPL-3.0-only` community minigames by `JamesGZM` (listed below)                                      |
 | `apps/desktop/`               | Standalone desktop installer (Rust + Tauri 2 + native ES modules + cover assets)                                  |
-| `catalog/games.json`          | Single source of truth for modules and minigames (suite `v0.0.4`)                                                 |
+| `catalog/games.json`          | Single source of truth for modules and minigames (suite `v0.0.5`)                                                 |
 | `scripts/`                    | Deterministic packager, release builder, contract tests, local debug runner, and scaffold tool                    |
 
 ## Built-in Modules & Minigames

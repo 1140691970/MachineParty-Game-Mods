@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "suiteVersion": "0.0.4",
+  "suiteVersion": "0.0.5",
   "brand": {
     "en": "MachineParty Game Mods",
     "zh-CN": "机械狂欢游戏模组中心",
@@ -30,7 +30,7 @@
     },
     {
       "id": "mpgm-multiplayer",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "required": true,
       "sourceDir": "core/mpgm-multiplayer",
       "author": "kk",
@@ -48,7 +48,7 @@
     },
     {
       "id": "mpgm-bots",
-      "version": "0.0.4",
+      "version": "0.0.5",
       "required": false,
       "sourceDir": "core/mpgm-bots",
       "author": "kk",
@@ -349,9 +349,9 @@
         "en": "2-12 player circular carousel & numbered blast-door survival elimination: rush into lit blast doors so the room headcount exactly matches the door number before time runs out, avoid laser turret execution, and evacuate back to the central hall within 5s!"
       },
       "controls": {
-        "zh-CN": "WASD 移动，鼠标 360° 环顾，左键 / E / F 推人，Space 跳跃/观战，ESC 释放鼠标",
-        "zh-TW": "WASD 移動，滑鼠 360° 環顧，左鍵 / E / F 推人，Space 跳躍/觀戰，ESC 釋放滑鼠",
-        "en": "WASD move, Mouse 360° look, LMB / E / F shove, Space jump / spectate, ESC release mouse"
+        "zh-CN": "WASD 移动，鼠标 360° 环顾，鼠标左键推人，淘汰后 Space 切换观战，ESC 释放鼠标",
+        "zh-TW": "WASD 移動，滑鼠 360° 環顧，滑鼠左鍵推人，淘汰後 Space 切換觀戰，ESC 釋放滑鼠",
+        "en": "WASD move, Mouse 360° look, LMB shove, Space switch spectate when eliminated, ESC release mouse"
       }
     }
   ]

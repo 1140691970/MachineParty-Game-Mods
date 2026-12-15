@@ -10,7 +10,7 @@ extends Node
 ##   render cleanly on both the loading/briefing screen and the 3D scoreboard!
 
 const MOD_ID := "mpgm-multiplayer"
-const MOD_VERSION := "0.0.4"
+const MOD_VERSION := "0.0.5"
 const META_KEY := &"mpgm_multiplayer"
 const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
 
