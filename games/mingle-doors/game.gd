@@ -97,20 +97,36 @@ const MOUSE_SENS := 0.0032
 
 # 场地几何参数（严格解析碰撞，零穿墙零卡角）
 const R_DISC := 8.6
+const R_HUB := 1.96       # 转盘中心机械底座半径（不可穿过）
 const R_WALL := 13.4
 const R_ROOM_BACK := 18.4
 const ROOM_COUNT := 8
 const ROOM_HALF_W := 2.25
 const DOOR_HALF_W := 1.32
 const PLAYER_R := 0.44
+const BODY_MIN_DIST := 0.88      # 角色实体最小水平间距（严禁重叠）
+const BODY_HEIGHT_GAP := 1.45    # 跳跃高度差超过此值时空中不互相阻挡
+const CROWD_NUDGE_FACTOR := 0.30 # 挤人时传递给被挤玩家的柔和速度比例（参考扫雷挤人手感）
+const CROWD_NUDGE_MAX := 2.6     # 单次挤人最大附加挪动速度（避免把人直接撞飞）
+
+# 房内风扇风力参数（防止长期贴后墙龟缩，同时照顾刚进房的新人更容易冲入推人）
+const WIND_BASE_SPEED := 4.35    # 基础向外吹风速度（低于跑步速度 8.4，按住前进仍可顶风深入）
+const WIND_ENTRY_RAMP := 2.20    # 刚进房间时的风力缓升时长（秒）：前 2.2s 风劲由弱渐强
+const WIND_ENTRY_MIN_MULT := 0.22 # 刚进门瞬间仅受 22% 风劲，方便后来者顺畅冲入推人
+const WIND_DEPTH_MIN_MULT := 0.65 # 靠近门口处的风力倍率
+const WIND_DEPTH_MAX_MULT := 1.55 # 紧贴后墙风扇口处的强风倍率（杜绝贴最内层龟缩）
+const WIND_EVAC_SPEED := 14.5     # 撤离阶段风扇强力吹风速度（直接把房内存活玩家吹出房间门）
 
 # 移动与推人手感
 const MOVE_SPEED := 8.4
 const JUMP_VEL := 8.8
 const GRAVITY := 25.0
-const SHOVE_RANGE := 2.40
+const SHOVE_RANGE := 1.85
+const SHOVE_LAT_MAX := 0.72
+const SHOVE_MIN_DOT := 0.72
+const SHOVE_MAX_DY := 1.25
 const SHOVE_COOLDOWN := 0.68
-const SHOVE_IMPULSE := 14.2
+const SHOVE_IMPULSE := 13.6
 const STUN_TIME := 0.55
 
 # 积分常量（按存活轮数 + 最终胜者精准排名）
@@ -134,7 +150,9 @@ const MP_SFX_JUMP := "res://audio/sfx/click4.ogg"
 const MP_SFX_GEAR := "res://audio/sfx/manufacture_gun_pickup_gear.ogg"
 
 const MP_CHAR_GLB := "res://minigames/exploding_collar_race/models/main character2/main character2.glb"
+const MP_GLB_FAN := "res://minigames/smoke_break/models/smoke break fan1/smoke break fan1.glb"
 const MP_IDLE := "res://animations/standing_idle_dynamic.res"
+const MP_RUN_FALLBACK := "res://minigames/knife_at_the_office/animations/infected_running.res"
 const MP_FONT := "res://fonts/Terminal F4.ttf"
 const MP_HANDS_TEX := "res://minigames/exploding_collar_race/models/main character2/main character2_main character hands boots.png"
 const MP_EYES_TEX := "res://minigames/exploding_collar_race/models/main character2/main character2_main character eye open.png"
@@ -187,6 +205,9 @@ var _center_gantry: Node3D = null
 var _center_sign_num: Label3D = null
 var _guide_arrow: Node3D = null
 var _disc_rim_mat: StandardMaterial3D = null
+var _disc_barrier: MeshInstance3D = null
+var _disc_barrier_mat: ShaderMaterial = null
+var _disc_barrier_frac: float = 1.0
 var _turret_carriage: Node3D = null
 var _turret_head: Node3D = null
 var _turret_muzzle: Node3D = null
@@ -233,11 +254,16 @@ var _net_sync_acc: float = 0.0
 var _input_send_acc: float = 0.0
 var _last_top_lbl_txt: String = ""
 var _last_top_border_col: Color = Color.TRANSPARENT
+var _last_disc_rim_phase: int = -1
+var _score_hud_acc: float = 0.0
+var _fx_ring_mesh: TorusMesh = null
 var _last_center_txt: String = ""
 var _last_center_col: Color = Color.TRANSPARENT
 var _shake_trauma: float = 0.0
 var _cam_yaw: float = 0.0
 var _cam_pitch: float = TP_CAM_PITCH
+var _cam_eff_dist: float = TP_CAM_DIST
+var _cam_view_room_idx: int = -1
 var _spectate_pid: int = -1
 var _exec_steps: Array = []         # 逐房核查 + 门外处决步骤队列
 var _exec_cur_step: Dictionary = {} # 当前正在核查的房间或大厅处决步骤
@@ -280,10 +306,66 @@ func _ready() -> void:
 	_build_hud()
 
 
-func _exit_tree() -> void:
-	if DisplayServer.get_name() != "headless":
+func _teardown_game() -> void:
+	_active = false
+	_ended = true
+	_disc_ang_vel = 0.0
+	set_process(false)
+	set_physics_process(false)
+	set_process_unhandled_input(false)
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _cam != null and is_instance_valid(_cam):
+		_cam.current = false
 	_clear_dynamic_nodes()
+	for n in [_disc_node, _arena_root, _hud_layer, _players_root, _props_root, _fx_root, _sfx_shove, _sfx_score, _sfx_jump, _sfx_gear]:
+		if n != null and is_instance_valid(n):
+			(n as Node).queue_free()
+	_disc_node = null
+	_arena_root = null
+	_hud_layer = null
+	_players_root = null
+	_props_root = null
+	_fx_root = null
+	_cam = null
+	_center_gantry = null
+	_center_sign_num = null
+	_guide_arrow = null
+	_disc_rim_mat = null
+	_disc_barrier = null
+	_disc_barrier_mat = null
+	_disc_barrier_frac = 0.0
+	_turret_carriage = null
+	_turret_head = null
+	_turret_muzzle = null
+	_turret_beacon_mat = null
+	_laser_beam = null
+	_laser_muzzle_light = null
+	_laser_hit_light = null
+	_top_lbl = null
+	_top_style = null
+	_score_panel = null
+	_score_vbox = null
+	_danger_vignette = null
+	_danger_vignette_mat = null
+	_sfx_shove = null
+	_sfx_score = null
+	_sfx_jump = null
+	_sfx_gear = null
+	_rooms.clear()
+	_score_rows.clear()
+	_remote_inputs.clear()
+	_exec_steps.clear()
+	_exec_cur_step.clear()
+	_mat_cache.clear()
+	_res_cache.clear()
+	_fx_ring_mesh = null
+	_mp_char_scene_cache = null
+	_cjk_font = null
+
+
+func _exit_tree() -> void:
+	_teardown_game()
 
 
 # ---------------------------------------------------------------------------
@@ -558,6 +640,40 @@ void fragment() {
 	return sm
 
 
+func _strip_prop_collisions(node: Node) -> void:
+	if node == null:
+		return
+	for ch in node.get_children():
+		if ch is CollisionObject3D or ch is CollisionShape3D:
+			ch.queue_free()
+		else:
+			_strip_prop_collisions(ch)
+
+
+func _create_disc_barrier_shader() -> ShaderMaterial:
+	var sh := Shader.new()
+	sh.code = """
+shader_type spatial;
+render_mode unshaded, cull_disabled, blend_mix, depth_draw_never;
+uniform vec3 u_color : source_color = vec3(0.18, 0.90, 0.74);
+uniform float u_alpha = 0.42;
+void fragment() {
+	float y = 1.0 - UV.y;
+	float base_glow = smoothstep(0.28, 0.0, y);
+	float top_fade = smoothstep(1.0, 0.55, y);
+	float scan = 0.72 + 0.28 * sin(y * 34.0 - TIME * 4.5);
+	float diag = step(0.55, fract(UV.x * 24.0 + y * 2.2 - TIME * 0.25));
+	float stripe_band = smoothstep(0.22, 0.02, y) * diag * 0.45;
+	float alpha = (0.16 * top_fade * scan + base_glow * 0.36 + stripe_band) * u_alpha;
+	ALBEDO = u_color + vec3(0.18) * base_glow;
+	ALPHA = clamp(alpha, 0.0, 0.72);
+}
+"""
+	var m := ShaderMaterial.new()
+	m.shader = sh
+	return m
+
+
 func _build_environment() -> void:
 	_arena_root = Node3D.new()
 	_arena_root.name = "Arena"
@@ -598,6 +714,10 @@ func _build_environment() -> void:
 	env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	env.tonemap_exposure = 1.02
 	env.glow_enabled = false
+	env.ssr_enabled = false
+	env.ssao_enabled = false
+	env.ssil_enabled = false
+	env.sdfgi_enabled = false
 	env.adjustment_enabled = true
 	env.adjustment_brightness = 1.02
 	env.adjustment_contrast = 1.08
@@ -647,6 +767,24 @@ func _build_environment() -> void:
 	_add_cyl(_arena_root, R_WALL + 0.6, R_WALL + 1.2, 1.2, Vector3(0.0, -0.62, 0.0), floor_mat, 48, false)
 	_disc_rim_mat = _pbr_mat(Color("#2ce8b5"), 0.28, 0.35, 0, 0.1, 1.0, Color("#2ce8b5"), 0.25, 1.0, true)
 	_add_torus(_arena_root, R_DISC - 0.06, R_DISC + 0.30, Vector3(0.0, 0.03, 0.0), _disc_rim_mat, 48, 8)
+	# 倒计时封锁光幕护栏（单 Mesh + 极简透明 Shader，倒计时结束自动收起隐藏，游戏结束随 _arena_root 销毁）
+	_disc_barrier_mat = _create_disc_barrier_shader()
+	var bm := CylinderMesh.new()
+	bm.top_radius = R_DISC + 0.04
+	bm.bottom_radius = R_DISC + 0.04
+	bm.height = 2.55
+	bm.radial_segments = 48
+	bm.rings = 1
+	bm.cap_top = false
+	bm.cap_bottom = false
+	_disc_barrier = MeshInstance3D.new()
+	_disc_barrier.name = "DiscLockBarrier"
+	_disc_barrier.mesh = bm
+	_disc_barrier.material_override = _disc_barrier_mat
+	_disc_barrier.position = Vector3(0.0, 1.275, 0.0)
+	_disc_barrier.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_arena_root.add_child(_disc_barrier)
+	_disc_barrier_frac = 1.0
 	_add_torus(_arena_root, R_WALL - 0.18, R_WALL + 0.10, Vector3(0.0, 0.02, 0.0), hazard_yellow, 48, 8)
 
 	# 2. 中央机械旋转转盘
@@ -676,14 +814,15 @@ func _build_environment() -> void:
 		_add_box(gantry, Vector3(0.32, 0.18, 0.32), Vector3(cos(ca) * 2.5, 1.30, sin(ca) * 2.5), lamp_warm, false)
 
 	_center_sign_num = Label3D.new()
-	_center_sign_num.text = "○ △ □"
+	_center_sign_num.text = ""
+	_center_sign_num.visible = false
 	_center_sign_num.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	_center_sign_num.font_size = 76
-	_center_sign_num.pixel_size = 0.0112
-	_center_sign_num.outline_size = 14
+	_center_sign_num.font_size = 96
+	_center_sign_num.pixel_size = 0.012
+	_center_sign_num.outline_size = 16
 	_center_sign_num.outline_modulate = Color(0.04, 0.05, 0.08, 0.98)
-	_center_sign_num.modulate = Color("#ff4d88")
-	_center_sign_num.position = Vector3(0.0, 0.30, 0.0)
+	_center_sign_num.modulate = Color("#ffe066")
+	_center_sign_num.position = Vector3(0.0, -2.15, 0.0)
 	_center_sign_num.font = _get_font()
 	gantry.add_child(_center_sign_num)
 
@@ -750,7 +889,19 @@ func _build_environment() -> void:
 	_laser_hit_light.omni_range = 10.5
 	_arena_root.add_child(_laser_hit_light)
 
-	# 5. 外圈 8 扇液压工业防爆安全门（每扇门独立大号 LED 数字牌）
+	# 5. 外圈 8 扇液压工业防爆安全门（每扇门独立大号 LED 数字牌 + 后墙官方排风扇）
+	var fan_packed = _mp_opt(MP_GLB_FAN)
+	var fan_back_mesh := CylinderMesh.new()
+	fan_back_mesh.top_radius = 1.04
+	fan_back_mesh.bottom_radius = 1.04
+	fan_back_mesh.height = 0.06
+	fan_back_mesh.radial_segments = 20
+	var fan_back_mat := _pbr_mat(Color("#1a0e0e"), 0.92, 0.05)
+	var fan_rim_mesh := TorusMesh.new()
+	fan_rim_mesh.inner_radius = 0.96
+	fan_rim_mesh.outer_radius = 1.18
+	fan_rim_mesh.rings = 24
+	fan_rim_mesh.ring_segments = 10
 	_rooms.clear()
 	for ri in range(ROOM_COUNT):
 		var ang: float = float(ri) * TAU / float(ROOM_COUNT)
@@ -770,62 +921,131 @@ func _build_environment() -> void:
 		var thresh_mat := _pbr_mat(Color("#556677"), 0.32, 0.25, 0, 0.1, 1.0, Color("#556677"), 0.25, 1.0, true)
 		_add_box(rnode, Vector3(0.28, 0.07, DOOR_HALF_W * 2.0), Vector3(R_WALL + 0.12, 0.03, 0.0), thresh_mat, false)
 
-		_add_box(rnode, Vector3(room_depth, 3.10, 0.30), Vector3(rmid_x, 1.55, -ROOM_HALF_W - 0.15), wall_panel_mat, true)
-		_add_box(rnode, Vector3(room_depth, 3.10, 0.30), Vector3(rmid_x, 1.55, ROOM_HALF_W + 0.15), wall_panel_mat, true)
-		_add_box(rnode, Vector3(0.36, 3.25, ROOM_HALF_W * 2.0 + 0.60), Vector3(R_ROOM_BACK + 0.18, 1.62, 0.0), wall_brick_mat, true)
-		_add_box(rnode, Vector3(room_depth + 0.2, 0.24, 0.28), Vector3(rmid_x, 3.20, -ROOM_HALF_W), dark_steel, false)
-		_add_box(rnode, Vector3(room_depth + 0.2, 0.24, 0.28), Vector3(rmid_x, 3.20, ROOM_HALF_W), dark_steel, false)
+		# 每间房独立可透明材质组（仅在本地玩家进房/遮挡视线时开启半透明，平时保持不透明零额外开销）
+		var rm_left_wall_mat := wall_panel_mat.duplicate() as StandardMaterial3D
+		var rm_left_beam_mat := dark_steel.duplicate() as StandardMaterial3D
+		var rm_right_wall_mat := wall_panel_mat.duplicate() as StandardMaterial3D
+		var rm_right_beam_mat := dark_steel.duplicate() as StandardMaterial3D
+		var rm_back_wall_mat := wall_brick_mat.duplicate() as StandardMaterial3D
+		var rm_front_steel_mat := dark_steel.duplicate() as StandardMaterial3D
+		var rm_front_rust_mat := rust_steel.duplicate() as StandardMaterial3D
+		var rm_door_plate_mat := metal_plate.duplicate() as StandardMaterial3D
+		var rm_door_hazard_mat := hazard_yellow.duplicate() as StandardMaterial3D
+
+		_add_box(rnode, Vector3(room_depth, 3.10, 0.30), Vector3(rmid_x, 1.55, -ROOM_HALF_W - 0.15), rm_left_wall_mat, true)
+		_add_box(rnode, Vector3(room_depth, 3.10, 0.30), Vector3(rmid_x, 1.55, ROOM_HALF_W + 0.15), rm_right_wall_mat, true)
+		_add_box(rnode, Vector3(0.36, 3.25, ROOM_HALF_W * 2.0 + 0.60), Vector3(R_ROOM_BACK + 0.18, 1.62, 0.0), rm_back_wall_mat, true)
+
+		# 后墙正中安装官方抽烟小游戏工业风扇（深色风道底板 + 中空外圈 + 突出前侧的5叶扇叶）+ 轻量级风流条纹
+		var fan_back := MeshInstance3D.new()
+		fan_back.mesh = fan_back_mesh
+		fan_back.material_override = fan_back_mat
+		fan_back.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fan_back.rotation_degrees.z = 90.0
+		fan_back.position = Vector3(R_ROOM_BACK - 0.04, 1.56, 0.0)
+		rnode.add_child(fan_back)
+
+		var fan_rim := MeshInstance3D.new()
+		fan_rim.mesh = fan_rim_mesh
+		fan_rim.material_override = rust_steel
+		fan_rim.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		fan_rim.rotation_degrees.z = 90.0
+		fan_rim.position = Vector3(R_ROOM_BACK - 0.14, 1.56, 0.0)
+		rnode.add_child(fan_rim)
+
+		var fan_mount := Node3D.new()
+		fan_mount.position = Vector3(R_ROOM_BACK - 0.22, 1.56, 0.0)
+		fan_mount.rotation_degrees.y = 90.0
+		fan_mount.scale = Vector3(0.92, 0.92, 0.92)
+		rnode.add_child(fan_mount)
+
+		var fan_spinner: Node3D = null
+		if fan_packed is PackedScene:
+			var fan_inst := (fan_packed as PackedScene).instantiate() as Node3D
+			_strip_prop_collisions(fan_inst)
+			var fan_mesh := fan_inst.get_node_or_null("fan_002") as MeshInstance3D
+			if fan_mesh != null:
+				fan_mesh.position = Vector3(-0.034, 0.021, 0.0)
+			fan_mount.add_child(fan_inst)
+			fan_spinner = fan_inst
+		else:
+			var fb_fan := Node3D.new()
+			for bi in range(5):
+				var b := _add_box(fb_fan, Vector3(0.26, 0.88, 0.06), Vector3.ZERO, rust_steel, false)
+				b.rotation_degrees.z = float(bi) * 72.0
+			fan_mount.add_child(fb_fan)
+			fan_spinner = fb_fan
+
+		_add_box(rnode, Vector3(room_depth + 0.2, 0.24, 0.28), Vector3(rmid_x, 3.20, -ROOM_HALF_W), rm_left_beam_mat, false)
+		_add_box(rnode, Vector3(room_depth + 0.2, 0.24, 0.28), Vector3(rmid_x, 3.20, ROOM_HALF_W), rm_right_beam_mat, false)
 
 		# 液压门框 + 发光门楣灯箱
-		_add_box(rnode, Vector3(0.48, 3.30, 0.42), Vector3(R_WALL, 1.65, -DOOR_HALF_W - 0.21), dark_steel, true)
-		_add_box(rnode, Vector3(0.48, 3.30, 0.42), Vector3(R_WALL, 1.65, DOOR_HALF_W + 0.21), dark_steel, true)
-		_add_cyl(rnode, 0.12, 0.14, 3.10, Vector3(R_WALL - 0.18, 1.55, -DOOR_HALF_W - 0.36), rust_steel, 10, false)
-		_add_cyl(rnode, 0.12, 0.14, 3.10, Vector3(R_WALL - 0.18, 1.55, DOOR_HALF_W + 0.36), rust_steel, 10, false)
-		_add_box(rnode, Vector3(0.62, 0.56, DOOR_HALF_W * 2.0 + 0.96), Vector3(R_WALL, 3.36, 0.0), dark_steel, true)
+		_add_box(rnode, Vector3(0.48, 3.30, 0.42), Vector3(R_WALL, 1.65, -DOOR_HALF_W - 0.21), rm_front_steel_mat, true)
+		_add_box(rnode, Vector3(0.48, 3.30, 0.42), Vector3(R_WALL, 1.65, DOOR_HALF_W + 0.21), rm_front_steel_mat, true)
+		_add_cyl(rnode, 0.12, 0.14, 3.10, Vector3(R_WALL - 0.18, 1.55, -DOOR_HALF_W - 0.36), rm_front_rust_mat, 10, false)
+		_add_cyl(rnode, 0.12, 0.14, 3.10, Vector3(R_WALL - 0.18, 1.55, DOOR_HALF_W + 0.36), rm_front_rust_mat, 10, false)
+		var front_top_group := Node3D.new()
+		rnode.add_child(front_top_group)
+		_add_box(front_top_group, Vector3(0.62, 0.56, DOOR_HALF_W * 2.0 + 0.96), Vector3(R_WALL, 3.36, 0.0), rm_front_steel_mat, true)
 		var lintel_mat := _pbr_mat(Color("#445566"), 0.25, 0.20, 0, 0.1, 1.0, Color("#445566"), 0.25, 1.0, true)
-		_add_box(rnode, Vector3(0.68, 0.24, DOOR_HALF_W * 2.0 + 0.40), Vector3(R_WALL - 0.04, 3.14, 0.0), lintel_mat, false)
+		_add_box(front_top_group, Vector3(0.68, 0.24, DOOR_HALF_W * 2.0 + 0.40), Vector3(R_WALL - 0.04, 3.14, 0.0), lintel_mat, false)
 
 		var door_pivot := Node3D.new()
 		door_pivot.position = Vector3(R_WALL, 1.45, 0.0)
 		rnode.add_child(door_pivot)
-		_add_box(door_pivot, Vector3(0.22, 2.86, DOOR_HALF_W * 2.0), Vector3.ZERO, metal_plate, true)
-		_add_box(door_pivot, Vector3(0.28, 0.18, DOOR_HALF_W * 1.92), Vector3(0.0, -0.95, 0.0), hazard_yellow, false)
-		_add_box(door_pivot, Vector3(0.28, 0.14, DOOR_HALF_W * 1.92), Vector3(0.0, 0.0, 0.0), dark_steel, false)
-		_add_box(door_pivot, Vector3(0.28, 0.18, DOOR_HALF_W * 1.92), Vector3(0.0, 0.95, 0.0), hazard_yellow, false)
+		_add_box(door_pivot, Vector3(0.22, 2.86, DOOR_HALF_W * 2.0), Vector3.ZERO, rm_door_plate_mat, true)
+		_add_box(door_pivot, Vector3(0.28, 0.18, DOOR_HALF_W * 1.92), Vector3(0.0, -0.95, 0.0), rm_door_hazard_mat, false)
+		_add_box(door_pivot, Vector3(0.28, 0.14, DOOR_HALF_W * 1.92), Vector3(0.0, 0.0, 0.0), rm_front_steel_mat, false)
+		_add_box(door_pivot, Vector3(0.28, 0.18, DOOR_HALF_W * 1.92), Vector3(0.0, 0.95, 0.0), rm_door_hazard_mat, false)
 
-		# 超大高对比门顶独立数字牌（主号显示该房允许人数，副行显示当前人数状态）
+		# 超大高对比黑底 LED 门顶数字牌（独立 sign_group，进房后直接整块隐藏，出房恢复）
+		var sign_group := Node3D.new()
+		front_top_group.add_child(sign_group)
+		var sign_bg_mat := _pbr_mat(Color("#0c1018"), 0.85, 0.05, 0, 0.08, 2.8, Color.BLACK, 0.0, 1.0, true)
+		_add_box(sign_group, Vector3(0.14, 1.92, 2.76), Vector3(R_WALL - 0.42, 4.30, 0.0), sign_bg_mat, false)
+		_add_box(sign_group, Vector3(0.10, 2.04, 2.88), Vector3(R_WALL - 0.36, 4.30, 0.0), lintel_mat, false)
+
+		# 贴合黑底 LED 牌面朝向大厅（关闭 billboard 彻底杜绝斜角/仰视时文字穿进黑板被截断）
 		var num_lbl := Label3D.new()
 		num_lbl.text = "--"
-		num_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		num_lbl.font_size = 68
-		num_lbl.pixel_size = 0.0105
-		num_lbl.outline_size = 13
-		num_lbl.outline_modulate = Color(0.03, 0.04, 0.06, 0.98)
-		num_lbl.modulate = Color("#7a8a9c")
-		num_lbl.position = Vector3(R_WALL - 0.35, 4.45, 0.0)
+		num_lbl.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		num_lbl.double_sided = false
+		num_lbl.shaded = false
+		num_lbl.font_size = 138
+		num_lbl.pixel_size = 0.0135
+		num_lbl.outline_size = 22
+		num_lbl.outline_modulate = Color(0.02, 0.02, 0.04, 1.0)
+		num_lbl.modulate = Color("#5a6674")
+		num_lbl.position = Vector3(R_WALL - 0.55, 4.30, 0.0)
+		num_lbl.rotation_degrees.y = -90.0
 		num_lbl.font = _get_font()
-		rnode.add_child(num_lbl)
+		sign_group.add_child(num_lbl)
 
 		var sub_lbl := Label3D.new()
-		sub_lbl.text = "关闭"
-		sub_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-		sub_lbl.font_size = 32
-		sub_lbl.pixel_size = 0.0082
-		sub_lbl.outline_size = 9
-		sub_lbl.outline_modulate = Color(0.03, 0.04, 0.06, 0.96)
-		sub_lbl.modulate = Color("#7a8a9c")
-		sub_lbl.position = Vector3(R_WALL - 0.35, 3.72, 0.0)
+		sub_lbl.text = ""
+		sub_lbl.billboard = BaseMaterial3D.BILLBOARD_DISABLED
+		sub_lbl.double_sided = false
+		sub_lbl.shaded = false
+		sub_lbl.font_size = 44
+		sub_lbl.pixel_size = 0.0092
+		sub_lbl.outline_size = 12
+		sub_lbl.outline_modulate = Color(0.02, 0.02, 0.04, 1.0)
+		sub_lbl.modulate = Color("#5a6674")
+		sub_lbl.position = Vector3(R_WALL - 0.55, 3.60, 0.0)
+		sub_lbl.rotation_degrees.y = -90.0
 		sub_lbl.font = _get_font()
-		rnode.add_child(sub_lbl)
+		sign_group.add_child(sub_lbl)
 
 		var wall_a: float = ang + TAU / float(ROOM_COUNT * 2)
 		var wx: float = cos(wall_a) * (R_WALL + 0.20)
 		var wz: float = sin(wall_a) * (R_WALL + 0.20)
-		var wseg := _add_box(_arena_root, Vector3(0.45, 4.40, 7.2), Vector3(wx, 2.20, wz), wall_brick_mat, true)
+		var rm_outer_brick_mat := wall_brick_mat.duplicate() as StandardMaterial3D
+		var rm_outer_trim_mat := dark_steel.duplicate() as StandardMaterial3D
+		var wseg := _add_box(_arena_root, Vector3(0.45, 4.40, 7.2), Vector3(wx, 2.20, wz), rm_outer_brick_mat, true)
 		wseg.rotation.y = -wall_a
-		var wtrim := _add_box(_arena_root, Vector3(0.55, 0.28, 7.2), Vector3(wx, 4.46, wz), dark_steel, false)
+		var wtrim := _add_box(_arena_root, Vector3(0.55, 0.28, 7.2), Vector3(wx, 4.46, wz), rm_outer_trim_mat, false)
 		wtrim.rotation.y = -wall_a
-		var col_p := _add_box(_arena_root, Vector3(0.56, 6.40, 0.56), Vector3(cos(wall_a) * (R_WALL + 0.05), 3.20, sin(wall_a) * (R_WALL + 0.05)), dark_steel, true)
+		var col_p := _add_box(_arena_root, Vector3(0.56, 6.40, 0.56), Vector3(cos(wall_a) * (R_WALL + 0.05), 3.20, sin(wall_a) * (R_WALL + 0.05)), rm_outer_trim_mat, true)
 		col_p.rotation.y = -wall_a
 		_add_box(_arena_root, Vector3(0.55, 0.22, 0.72), Vector3(cos(wall_a) * (R_WALL - 0.25), 5.65, sin(wall_a) * (R_WALL - 0.25)), lamp_warm, false)
 
@@ -841,11 +1061,24 @@ func _build_environment() -> void:
 			"status": 0,              # 0=关, 1=缺人, 2=正好达标, 3=超员, 4=撤离中
 			"evac_open": false,       # 撤离阶段是否开启让存活者走出
 			"door_mesh": door_pivot,
+			"fan_spinner": fan_spinner,
 			"floor_mat": rfloor_mat,
 			"thresh_mat": thresh_mat,
 			"lintel_mat": lintel_mat,
+			"front_top_group": front_top_group,
+			"sign_group": sign_group,
 			"num_label": num_lbl,
 			"sub_label": sub_lbl,
+			"front_mats": [rm_front_steel_mat, rm_front_rust_mat, lintel_mat, rm_door_plate_mat, rm_door_hazard_mat, sign_bg_mat],
+			"left_mats": [rm_left_wall_mat, rm_left_beam_mat],
+			"right_mats": [rm_right_wall_mat, rm_right_beam_mat],
+			"back_mats": [rm_back_wall_mat],
+			"outer_mats": [rm_outer_brick_mat, rm_outer_trim_mat],
+			"alpha_front": 1.0,
+			"alpha_left": 1.0,
+			"alpha_right": 1.0,
+			"alpha_back": 1.0,
+			"alpha_outer": 1.0,
 		})
 
 	# 6. 本地玩家脚下 3D 指引箭头（抢房时指向最近亮灯缺人门；撤离时指向大厅中心！）
@@ -972,26 +1205,26 @@ func _build_hud() -> void:
 	_danger_vignette.material = _danger_vignette_mat
 	root_ctrl.add_child(_danger_vignette)
 
-	# 顶部中央：极简轮次与倒计时条（不遮挡视野）
+	# 顶部中央：高醒目关门倒计时横幅（无需抬头即可清晰看到）
 	var top_panel := PanelContainer.new()
 	top_panel.set_anchors_preset(Control.PRESET_CENTER_TOP)
-	top_panel.offset_left = -128
-	top_panel.offset_right = 128
-	top_panel.offset_top = 10
-	top_panel.offset_bottom = 48
+	top_panel.offset_left = -290
+	top_panel.offset_right = 290
+	top_panel.offset_top = 14
+	top_panel.offset_bottom = 78
 	top_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	_top_style = _make_panel_style(Color(0.08, 0.09, 0.11, 0.72), Color(0.36, 0.40, 0.48, 0.85), 6, 2, 12, 3)
+	_top_style = _make_panel_style(Color(0.06, 0.07, 0.10, 0.84), Color(0.36, 0.40, 0.48, 0.92), 10, 3, 18, 6)
 	top_panel.add_theme_stylebox_override("panel", _top_style)
 	root_ctrl.add_child(top_panel)
 
 	_top_lbl = Label.new()
-	_top_lbl.text = "第 1 轮 · 3s"
+	_top_lbl.text = "准备开始  3s"
 	_top_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_top_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-	_top_lbl.add_theme_font_size_override("font_size", 20)
-	_top_lbl.add_theme_color_override("font_color", Color("#f2f5f8"))
-	_top_lbl.add_theme_color_override("font_outline_color", Color(0.04, 0.05, 0.07, 0.95))
-	_top_lbl.add_theme_constant_override("outline_size", 4)
+	_top_lbl.add_theme_font_size_override("font_size", 34)
+	_top_lbl.add_theme_color_override("font_color", Color("#ffe066"))
+	_top_lbl.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.06, 0.98))
+	_top_lbl.add_theme_constant_override("outline_size", 7)
 	_top_lbl.add_theme_font_override("font", font)
 	top_panel.add_child(_top_lbl)
 
@@ -1117,6 +1350,8 @@ func _mp_customize(rig: Node3D, visual: Node3D, idx: int, customization: Array =
 func _mp_anim(rig: Node3D) -> AnimationPlayer:
 	var ap := rig.get_node_or_null("AnimationPlayer") as AnimationPlayer
 	if ap == null:
+		ap = rig.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if ap == null:
 		return null
 	var lib := AnimationLibrary.new()
 	var idle = _mp_opt(MP_IDLE)
@@ -1124,14 +1359,35 @@ func _mp_anim(rig: Node3D) -> AnimationPlayer:
 		var dup_idle: Animation = (idle as Animation).duplicate()
 		dup_idle.loop_mode = Animation.LOOP_LINEAR
 		lib.add_animation(&"idle", dup_idle)
-	elif ap.has_animation(&"standing idle"):
-		var bi := ap.get_animation(&"standing idle").duplicate() as Animation
-		bi.loop_mode = Animation.LOOP_LINEAR
-		lib.add_animation(&"idle", bi)
-	if ap.has_animation(&"running"):
-		var dup_run := ap.get_animation(&"running").duplicate() as Animation
+	else:
+		for raw_idle in ap.get_animation_list():
+			var iname: String = str(raw_idle).to_lower()
+			if iname == "standing idle" or iname.ends_with("/standing idle") or "idle" in iname:
+				var bi_cand := ap.get_animation(raw_idle)
+				if bi_cand is Animation:
+					var bi := bi_cand.duplicate() as Animation
+					bi.loop_mode = Animation.LOOP_LINEAR
+					lib.add_animation(&"idle", bi)
+					break
+
+	# 优先复用官方模型内置跑步动画，找不到时回退加载官方骨骼奔跑动画 infected_running.res（与其他小游戏一致）
+	var anim_run: Animation = null
+	for raw_name in ap.get_animation_list():
+		var aname: String = str(raw_name).to_lower()
+		if aname == "running" or aname.ends_with("/running") or "run" in aname:
+			var candidate := ap.get_animation(raw_name)
+			if candidate is Animation:
+				anim_run = candidate
+				break
+	if anim_run == null:
+		var fallback_run = _mp_opt(MP_RUN_FALLBACK)
+		if fallback_run is Animation:
+			anim_run = fallback_run as Animation
+	if anim_run != null:
+		var dup_run := anim_run.duplicate() as Animation
 		dup_run.loop_mode = Animation.LOOP_LINEAR
 		lib.add_animation(&"run", dup_run)
+
 	var shoved_res = _mp_opt("res://minigames/disco_dodge/animations/shoved_main2.res")
 	if shoved_res == null:
 		shoved_res = _mp_opt("res://minigames/disco_dodge/animations/shoved_main.res")
@@ -1139,7 +1395,7 @@ func _mp_anim(rig: Node3D) -> AnimationPlayer:
 		lib.add_animation(&"shoved", (shoved_res as Animation).duplicate())
 	if not lib.get_animation_list().is_empty():
 		ap.add_animation_library(&"mp_mod", lib)
-		if lib.has_animation(&"idle"):
+		if ap.has_animation(&"mp_mod/idle"):
 			ap.play(&"mp_mod/idle")
 	elif ap.has_animation(&"standing idle"):
 		ap.play(&"standing idle")
@@ -1189,6 +1445,12 @@ func _build_character(idx: int, nick: String, cust: Array, is_local: bool) -> Di
 
 
 func _spawn_flash_light(pos: Vector3, col: Color, energy: float, rng: float, max_life: float) -> void:
+	if _fx_root == null or not is_instance_valid(_fx_root):
+		return
+	while _flash_lights.size() >= 3:
+		var oldest: Dictionary = _flash_lights.pop_front() as Dictionary
+		if is_instance_valid(oldest.get("light")):
+			(oldest["light"] as Node).queue_free()
 	var lt := OmniLight3D.new()
 	lt.position = pos
 	lt.light_color = col
@@ -1200,9 +1462,26 @@ func _spawn_flash_light(pos: Vector3, col: Color, energy: float, rng: float, max
 
 
 func _spawn_fx_ring(pos: Vector3, col: Color, max_scale: float = 3.0) -> void:
+	if _fx_root == null or not is_instance_valid(_fx_root):
+		return
+	while _fx_rings.size() >= 6:
+		var oldest: Dictionary = _fx_rings.pop_front() as Dictionary
+		if is_instance_valid(oldest.get("node")):
+			(oldest["node"] as Node).queue_free()
+	if _fx_ring_mesh == null:
+		_fx_ring_mesh = TorusMesh.new()
+		_fx_ring_mesh.inner_radius = 0.76
+		_fx_ring_mesh.outer_radius = 0.96
+		_fx_ring_mesh.rings = 20
+		_fx_ring_mesh.ring_segments = 6
 	var mat := _pbr_mat(col, 0.2, 0.0, 0, 0.1, 1.0, col, 1.2, 0.76, true)
-	var ring := _add_torus(_fx_root, 0.76, 0.96, pos + Vector3(0.0, 0.14, 0.0), mat, 24, 6)
+	var ring := MeshInstance3D.new()
+	ring.mesh = _fx_ring_mesh
+	ring.material_override = mat
+	ring.position = pos + Vector3(0.0, 0.14, 0.0)
+	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring.scale = Vector3(0.25, 1.0, 0.25)
+	_fx_root.add_child(ring)
 	_fx_rings.append({"node": ring, "mat": mat, "life": 0.0, "max_life": 0.45, "max_scale": max_scale})
 
 
@@ -1248,9 +1527,18 @@ func _clear_dynamic_nodes() -> void:
 
 @rpc("authority", "call_local", "reliable")
 func start_round(roster: Array) -> void:
+	if _arena_root == null or not is_instance_valid(_arena_root):
+		_build_environment()
+		_build_audio()
+		_build_hud()
+	set_process(true)
+	set_physics_process(true)
+	set_process_unhandled_input(true)
 	_clear_dynamic_nodes()
 	_active = true
 	_ended = false
+	_last_disc_rim_phase = -1
+	_score_hud_acc = 0.0
 	_phase = Phase.INTRO
 	_phase_t = COUNTDOWN_TIME
 	_round_idx = 1
@@ -1267,6 +1555,8 @@ func start_round(roster: Array) -> void:
 	_shake_trauma = 0.0
 	_cam_yaw = 0.0
 	_cam_pitch = TP_CAM_PITCH
+	_cam_eff_dist = TP_CAM_DIST
+	_cam_view_room_idx = -1
 	_danger_strength = 0.0
 	_spectate_pid = -1
 	_exec_steps.clear()
@@ -1341,6 +1631,8 @@ func start_round(roster: Array) -> void:
 			"pos": sp,
 			"net_pos": sp,
 			"vel": Vector3.ZERO,
+			"anim_speed": 0.0,
+			"net_speed": -1.0,
 			"yaw": 0.0,
 			"net_yaw": 0.0,
 			"grounded": true,
@@ -1348,6 +1640,7 @@ func start_round(roster: Array) -> void:
 			"shove_anim": 0.0,
 			"stun": 0.0,
 			"room_idx": -1,
+			"room_stay_t": 0.0,
 			"fall_prog": 0.0,
 			"fall_dir": 1.0 if (i % 2 == 0) else -1.0,
 			"visual": built["visual"],
@@ -1381,10 +1674,23 @@ func player_disconnected(network_id: int) -> void:
 # ---------------------------------------------------------------------------
 # 5. 输入与联机同步（鼠标 360° 环顾 + 镜头朝向移动）
 # ---------------------------------------------------------------------------
+func _is_pause_menu_open() -> bool:
+	if not is_inside_tree() or get_tree() == null:
+		return false
+	if get_tree().paused:
+		return true
+	var root_node: Node = get_tree().root
+	if root_node != null:
+		var pm: Node = root_node.get_node_or_null("PauseMenu")
+		if pm != null and bool(pm.get("active")):
+			return true
+	return false
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if not _active or _ended:
 		return
-	if PauseMenu.active or (is_inside_tree() and get_tree().paused):
+	if _is_pause_menu_open():
 		if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
@@ -1407,9 +1713,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if DisplayServer.get_name() != "headless":
 					Input.mouse_mode = Input.MOUSE_MODE_VISIBLE if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED else Input.MOUSE_MODE_CAPTURED
 			elif ek.keycode == KEY_SPACE:
-				if _is_local_alive():
-					_pending_jump = true
-				else:
+				if not _is_local_alive():
 					_cycle_spectate_target()
 			elif ek.keycode == KEY_E or ek.keycode == KEY_F:
 				if _is_local_alive():
@@ -1446,7 +1750,7 @@ func _rpc_client_input(dx: float, dz: float, cam_yaw: float, jump: bool, shove: 
 	_remote_inputs[sender] = {
 		"dir": Vector2(clampf(dx, -1.0, 1.0), clampf(dz, -1.0, 1.0)),
 		"cam_yaw": wrapf(cam_yaw, -PI, PI),
-		"jump": bool(prev["jump"]) or jump,
+		"jump": false,
 		"shove": bool(prev["shove"]) or shove,
 	}
 
@@ -1454,10 +1758,7 @@ func _rpc_client_input(dx: float, dz: float, cam_yaw: float, jump: bool, shove: 
 @rpc("authority", "call_local", "reliable")
 func _rpc_event_fx(kind: String, pos: Vector3, col: Color, msg: String, from_pos: Vector3 = Vector3.INF) -> void:
 	if kind == "shove":
-		_spawn_fx_ring(pos, col, 2.2)
-		_spawn_flash_light(pos + Vector3(0.0, 1.0, 0.0), col, 2.4, 5.5, 0.22)
 		_play_sfx(_sfx_shove, randf_range(0.94, 1.08))
-		_shake_trauma = maxf(_shake_trauma, 0.30)
 	elif kind == "laser_kill":
 		if from_pos.is_finite():
 			_laser_beam_from = from_pos
@@ -1523,6 +1824,19 @@ func _detect_player_room(pos: Vector3) -> int:
 func _resolve_arena_collision(prev_pos: Vector3, next_pos: Vector3) -> Vector3:
 	var pxz := Vector2(prev_pos.x, prev_pos.z)
 	var nxz := Vector2(next_pos.x, next_pos.z)
+	# 转盘中央机械底座实体碰撞：禁止任何人从圆心底座穿过，撞边顺滑绕行
+	var hub_lim: float = R_HUB + PLAYER_R
+	if nxz.length_squared() < hub_lim * hub_lim:
+		var out_dir := nxz.normalized() if nxz.length_squared() > 0.0001 else (pxz.normalized() if pxz.length_squared() > 0.0001 else Vector2.RIGHT)
+		var clamped_h := out_dir * hub_lim
+		return Vector3(clamped_h.x, next_pos.y, clamped_h.y)
+	# 开局准备与转盘倒计时结束前，禁止走出中央转盘（允许在盘内走动和互相推人，撞边顺滑贴墙不穿出）
+	if _phase == Phase.INTRO or _phase == Phase.SPIN:
+		var disc_lim: float = R_DISC - PLAYER_R
+		if nxz.length() > disc_lim:
+			var clamped_d := nxz.normalized() * disc_lim
+			return Vector3(clamped_d.x, next_pos.y, clamped_d.y)
+		return next_pos
 	if nxz.length() <= R_WALL - PLAYER_R:
 		return next_pos
 
@@ -1639,6 +1953,16 @@ func _start_spin_phase() -> void:
 		rm["occupants"] = []
 		rm["status"] = 0
 		rm["evac_open"] = false
+	var safe_r: float = R_DISC - PLAYER_R - 0.15
+	for pid in _players.keys():
+		var p: Dictionary = _players[pid]
+		if not bool(p["alive"]):
+			continue
+		var pos: Vector3 = p["pos"] as Vector3
+		var xz := Vector2(pos.x, pos.z)
+		if xz.length() > safe_r:
+			var pulled := xz.normalized() * safe_r
+			p["pos"] = Vector3(pulled.x, pos.y, pulled.y)
 
 
 func _recompute_rooms() -> void:
@@ -1650,7 +1974,10 @@ func _recompute_rooms() -> void:
 		if not bool(p["alive"]):
 			p["room_idx"] = -1
 			continue
+		var prev_ri := int(p["room_idx"])
 		var ri := _detect_player_room(p["pos"] as Vector3)
+		if ri != prev_ri:
+			p["room_stay_t"] = 0.0
 		p["room_idx"] = ri
 		if ri >= 0:
 			(_rooms[ri]["occupants"] as Array).append(int(pid))
@@ -2028,12 +2355,17 @@ func _do_shove(attacker_pid: int) -> void:
 	if float(a["shove_cd"]) > 0.0 or float(a["stun"]) > 0.0:
 		return
 	a["shove_cd"] = SHOVE_COOLDOWN
-	a["shove_anim"] = 0.34
+	a["shove_anim"] = 0.36
 
 	var apos: Vector3 = a["pos"] as Vector3
+	# 使用权威朝向 a["yaw"] 并立即同步视觉节点朝向，避免原地转向/快速追人时读取到上一帧旧朝向导致推空
 	var ayaw: float = float(a["yaw"])
-	var fwd := Vector3(sin(ayaw), 0.0, cos(ayaw))
-	_emit_fx("shove", apos + fwd * 0.9, Color("#ff8a3d"), "")
+	var vis_node := a.get("visual") as Node3D
+	if vis_node != null and is_instance_valid(vis_node):
+		vis_node.rotation.y = ayaw
+	var aim_dir := Vector2(sin(ayaw), cos(ayaw)).normalized()
+	var fwd := Vector3(aim_dir.x, 0.0, aim_dir.y)
+	_emit_fx("shove", apos + fwd * 0.85, Color("#ff8a3d"), "")
 
 	for pid in _players.keys():
 		if int(pid) == attacker_pid:
@@ -2041,23 +2373,24 @@ func _do_shove(attacker_pid: int) -> void:
 		var b: Dictionary = _players[pid]
 		if not bool(b["alive"]):
 			continue
-		var diff: Vector3 = (b["pos"] as Vector3) - apos
-		diff.y = 0.0
-		var dist := diff.length()
-		if dist > SHOVE_RANGE or dist < 0.001:
+		var bpos: Vector3 = b["pos"] as Vector3
+		if absf(bpos.y - apos.y) > SHOVE_MAX_DY:
 			continue
-		var ndir := diff / dist
-		if ndir.dot(fwd) < -0.15:
+		var delta_p := Vector2(bpos.x - apos.x, bpos.z - apos.z)
+		var dist := delta_p.length()
+		if dist > SHOVE_RANGE or dist <= 0.05:
 			continue
-		var bri := int(b["room_idx"])
-		var push_dir := ndir
-		if bri >= 0 and _phase == Phase.SCRAMBLE:
-			var out_dir: Vector2 = -(_rooms[bri]["dir"] as Vector2)
-			push_dir = (ndir * 0.6 + Vector3(out_dir.x, 0.0, out_dir.y) * 0.4).normalized()
-		b["vel"] = Vector3(push_dir.x * SHOVE_IMPULSE, 4.5, push_dir.z * SHOVE_IMPULSE)
+		var to_target: Vector2 = delta_p / dist
+		# 严格近身正前方判定（距离 <= 1.35m、dot >= 0.82 约 ±35°、横向偏差 <= 0.55m）
+		var lat_off: float = absf(aim_dir.x * delta_p.y - aim_dir.y * delta_p.x)
+		if to_target.dot(aim_dir) < SHOVE_MIN_DOT or lat_off > SHOVE_LAT_MAX:
+			continue
+		b["vel"] = Vector3(aim_dir.x * SHOVE_IMPULSE, 3.8, aim_dir.y * SHOVE_IMPULSE)
 		b["grounded"] = false
 		b["stun"] = STUN_TIME
 		_scores[attacker_pid] = int(_scores.get(attacker_pid, 0)) + PTS_SHOVE_HIT
+		if bool(a["is_local"]) or bool(b["is_local"]):
+			_shake_trauma = maxf(_shake_trauma, 0.24)
 
 
 func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
@@ -2119,8 +2452,11 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 						nearest_enemy = opos
 				if nd < 999.0:
 					target_xz = Vector2(nearest_enemy.x, nearest_enemy.z)
-					if nd < SHOVE_RANGE * 0.92 and float(p["shove_cd"]) <= 0.0:
-						shove = true
+					if nd < SHOVE_RANGE * 0.95 and float(p["shove_cd"]) <= 0.0:
+						var e_dir := Vector2(nearest_enemy.x - pos.x, nearest_enemy.z - pos.z).normalized()
+						var byaw := float(p["yaw"])
+						if e_dir.dot(Vector2(sin(byaw), cos(byaw))) >= 0.78:
+							shove = true
 				else:
 					target_xz = rdir * (R_WALL + 2.2)
 			else:
@@ -2154,8 +2490,16 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 	else:
 		target_xz = Vector2(pos.x, pos.z)
 
-	var d2 := target_xz - Vector2(pos.x, pos.z)
+	var cur_b := Vector2(pos.x, pos.z)
+	var d2 := target_xz - cur_b
 	var dir := d2.normalized() if d2.length() > 0.35 else Vector2.ZERO
+	if dir != Vector2.ZERO and cur_b.length() < R_HUB + PLAYER_R + 0.95 and cur_b.length() > 0.05:
+		var rad_out := cur_b.normalized()
+		if dir.dot(-rad_out) > 0.35:
+			var tang := Vector2(-rad_out.y, rad_out.x)
+			if tang.dot(dir) < 0.0:
+				tang = -tang
+			dir = (dir + tang * 1.15).normalized()
 	return {"dir": dir, "jump": false, "shove": shove}
 
 
@@ -2179,12 +2523,13 @@ func _step_server(delta: float) -> void:
 		if _phase_t <= 0.0:
 			_start_spin_phase()
 		return
-	elif _phase == Phase.SPIN:
-		_disc_yaw += _disc_ang_vel * delta
+	# 开局倒计时结束后，中央转盘在整个对局期间持续旋转（抢房/核查/撤离全程保持趣味惯性，游戏结束立即停转销毁）
+	if absf(_disc_ang_vel) > 0.001:
+		_disc_yaw = wrapf(_disc_yaw + _disc_ang_vel * delta, -PI, PI)
+	if _phase == Phase.SPIN:
 		if _phase_t <= 0.0:
 			_phase = Phase.SCRAMBLE
 			_phase_t = SCRAMBLE_DURATION
-			_disc_ang_vel = 0.0
 			_configure_scramble_round()
 	elif _phase == Phase.SCRAMBLE:
 		if _phase_t <= 0.0:
@@ -2211,6 +2556,12 @@ func _step_server(delta: float) -> void:
 			target_open = clampf(_phase_t / 1.0, 0.0, 1.0) if _phase_t < 1.0 else 1.0
 		rm["door_open_frac"] = lerpf(float(rm["door_open_frac"]), target_open, clampf(delta * 9.5, 0.0, 1.0))
 
+	var disc_spinning: bool = absf(_disc_ang_vel) > 0.001
+	var disc_rot_step: float = _disc_ang_vel * delta * 0.65 if disc_spinning else 0.0
+	var disc_cos: float = cos(disc_rot_step) if disc_spinning else 1.0
+	var disc_sin: float = sin(disc_rot_step) if disc_spinning else 0.0
+	var disc_r_sq: float = R_DISC * R_DISC
+
 	for pid in _players.keys():
 		var p: Dictionary = _players[pid]
 		p["shove_cd"] = maxf(0.0, float(p["shove_cd"]) - delta)
@@ -2218,7 +2569,7 @@ func _step_server(delta: float) -> void:
 		p["stun"] = maxf(0.0, float(p["stun"]) - delta)
 
 		var inp := {"dir": Vector2.ZERO, "jump": false, "shove": false}
-		if bool(p["is_local"]) and not PauseMenu.active and not (is_inside_tree() and get_tree().paused):
+		if bool(p["is_local"]) and not _is_pause_menu_open():
 			inp["dir"] = _read_local_move_dir()
 			inp["cam_yaw"] = _cam_yaw
 			inp["jump"] = _pending_jump
@@ -2236,14 +2587,11 @@ func _step_server(delta: float) -> void:
 
 		if not bool(p["alive"]):
 			# 倒在中央圆盘上的玩家尸体随圆盘同步旋转
-			if _phase == Phase.SPIN:
+			if disc_spinning:
 				var cpos: Vector3 = p["pos"] as Vector3
-				if Vector2(cpos.x, cpos.z).length() <= R_DISC:
-					var rstep := _disc_ang_vel * delta * 0.65
-					var cc := cos(rstep)
-					var ss := sin(rstep)
-					p["pos"] = Vector3(cpos.x * cc + cpos.z * ss, cpos.y, -cpos.x * ss + cpos.z * cc)
-					p["yaw"] = wrapf(float(p["yaw"]) + rstep, -PI, PI)
+				if cpos.x * cpos.x + cpos.z * cpos.z <= disc_r_sq:
+					p["pos"] = Vector3(cpos.x * disc_cos + cpos.z * disc_sin, cpos.y, -cpos.x * disc_sin + cpos.z * disc_cos)
+					p["yaw"] = wrapf(float(p["yaw"]) + disc_rot_step, -PI, PI)
 			continue
 
 		var prev_pos: Vector3 = p["pos"] as Vector3
@@ -2256,11 +2604,6 @@ func _step_server(delta: float) -> void:
 			vel.z = lerpf(vel.z, dir2.y * MOVE_SPEED, clampf(delta * 14.0, 0.0, 1.0))
 			if dir2.length_squared() > 0.02:
 				p["yaw"] = lerp_angle(float(p["yaw"]), atan2(dir2.x, dir2.y), clampf(delta * 15.0, 0.0, 1.0))
-			if bool(inp["jump"]) and bool(p["grounded"]):
-				vel.y = JUMP_VEL
-				p["grounded"] = false
-				if bool(p["is_local"]):
-					_play_sfx(_sfx_jump, 1.08)
 			if bool(inp["shove"]):
 				if dir2.length_squared() <= 0.02 and inp.has("cam_yaw"):
 					p["yaw"] = float(inp["cam_yaw"])
@@ -2269,14 +2612,40 @@ func _step_server(delta: float) -> void:
 			vel.x = lerpf(vel.x, 0.0, clampf(delta * 4.5, 0.0, 1.0))
 			vel.z = lerpf(vel.z, 0.0, clampf(delta * 4.5, 0.0, 1.0))
 
-		if _phase == Phase.SPIN and bool(p["grounded"]) and Vector2(pos.x, pos.z).length() <= R_DISC:
-			var rot_step := _disc_ang_vel * delta * 0.65
-			var c := cos(rot_step)
-			var s := sin(rot_step)
-			var nx := pos.x * c + pos.z * s
-			var nz := -pos.x * s + pos.z * c
+		if disc_spinning and bool(p["grounded"]) and (pos.x * pos.x + pos.z * pos.z <= disc_r_sq):
+			var nx := pos.x * disc_cos + pos.z * disc_sin
+			var nz := -pos.x * disc_sin + pos.z * disc_cos
 			pos.x = nx
 			pos.z = nz
+
+		# 房间后墙风扇吹风：仅在抢房阶段对开启房间内的玩家生效
+		# 刚进房的前 2.2s 风劲较小（方便后来者冲进去推人），贴近后墙风扇口风劲最强（杜绝贴最内层龟缩）
+		var cur_ri := int(p["room_idx"])
+		if _phase == Phase.SCRAMBLE and cur_ri >= 0 and cur_ri < _rooms.size() and bool(_rooms[cur_ri]["is_open"]):
+			var stay_t: float = float(p.get("room_stay_t", 0.0)) + delta
+			p["room_stay_t"] = stay_t
+			var rm_w: Dictionary = _rooms[cur_ri]
+			var rdir_w: Vector2 = rm_w["dir"] as Vector2
+			var depth_w: float = Vector2(pos.x, pos.z).dot(rdir_w)
+			var depth_norm: float = clampf((depth_w - R_WALL) / maxf(R_ROOM_BACK - R_WALL, 0.1), 0.0, 1.0)
+			var entry_mult: float = lerpf(WIND_ENTRY_MIN_MULT, 1.0, clampf(stay_t / WIND_ENTRY_RAMP, 0.0, 1.0))
+			var depth_mult: float = lerpf(WIND_DEPTH_MIN_MULT, WIND_DEPTH_MAX_MULT, depth_norm * depth_norm * 0.45 + depth_norm * 0.55)
+			var wind_spd: float = clampf(WIND_BASE_SPEED * entry_mult * depth_mult, 0.75, 6.6)
+			pos.x -= rdir_w.x * wind_spd * delta
+			pos.z -= rdir_w.y * wind_spd * delta
+		elif _phase == Phase.EVACUATE and cur_ri >= 0 and cur_ri < _rooms.size() and bool(_rooms[cur_ri]["evac_open"]):
+			p["room_stay_t"] = 0.0
+			var rm_ev: Dictionary = _rooms[cur_ri]
+			if float(rm_ev["door_open_frac"]) > 0.25:
+				var rdir_ev: Vector2 = rm_ev["dir"] as Vector2
+				var rright_ev: Vector2 = rm_ev["right"] as Vector2
+				# 撤离强风：直接把房内存活玩家吹出房门，同时轻微向门洞中心收束防止卡门框
+				var side_ev: float = Vector2(pos.x, pos.z).dot(rright_ev)
+				var center_pull: float = clampf(-side_ev * 4.5, -5.5, 5.5)
+				pos.x += (-rdir_ev.x * WIND_EVAC_SPEED + rright_ev.x * center_pull) * delta
+				pos.z += (-rdir_ev.y * WIND_EVAC_SPEED + rright_ev.y * center_pull) * delta
+		else:
+			p["room_stay_t"] = 0.0
 
 		vel.y -= GRAVITY * delta
 		var next_pos := pos + vel * delta
@@ -2285,11 +2654,109 @@ func _step_server(delta: float) -> void:
 			vel.y = 0.0
 			p["grounded"] = true
 
+		var pre_col_xz := Vector2(next_pos.x, next_pos.z)
 		next_pos = _resolve_arena_collision(prev_pos, next_pos)
+		if pre_col_xz.length() < R_HUB + PLAYER_R:
+			var hub_nrm := Vector2(next_pos.x, next_pos.z).normalized()
+			var in_v: float = vel.x * hub_nrm.x + vel.z * hub_nrm.y
+			if in_v < 0.0:
+				vel.x -= hub_nrm.x * in_v
+				vel.z -= hub_nrm.y * in_v
+		if (_phase == Phase.INTRO or _phase == Phase.SPIN) and pre_col_xz.length() > R_DISC - PLAYER_R:
+			var nrm := pre_col_xz.normalized()
+			var out_v: float = vel.x * nrm.x + vel.z * nrm.y
+			if out_v > 0.0:
+				vel.x -= nrm.x * out_v
+				vel.z -= nrm.y * out_v
 		p["pos"] = next_pos
 		p["vel"] = vel
 
+	_resolve_player_collisions(delta)
 	_recompute_rooms()
+
+
+func _resolve_player_collisions(delta: float) -> void:
+	var alive_ids: Array = []
+	for pid in _players.keys():
+		var p: Dictionary = _players[pid]
+		if bool(p["alive"]) and not bool(p.get("disconnected", false)):
+			alive_ids.append(pid)
+	var n := alive_ids.size()
+	if n < 2:
+		return
+
+	# 3 次迭代位置分离 + 柔和挤人速度传递（参考机械狂欢扫雷：角色严禁重叠，主动挤人可把对方轻微挪开）
+	for iter in range(3):
+		for i in range(n - 1):
+			var pid_a = alive_ids[i]
+			var pa: Dictionary = _players[pid_a]
+			for j in range(i + 1, n):
+				var pid_b = alive_ids[j]
+				var pb: Dictionary = _players[pid_b]
+				var pos_a: Vector3 = pa["pos"] as Vector3
+				var pos_b: Vector3 = pb["pos"] as Vector3
+				if absf(pos_a.y - pos_b.y) >= BODY_HEIGHT_GAP:
+					continue
+
+				var dx := pos_b.x - pos_a.x
+				var dz := pos_b.z - pos_a.z
+				var dist_sq := dx * dx + dz * dz
+				if dist_sq >= BODY_MIN_DIST * BODY_MIN_DIST:
+					continue
+
+				var nx := 0.0
+				var nz := 0.0
+				var dist := sqrt(dist_sq)
+				if dist > 0.0005:
+					nx = dx / dist
+					nz = dz / dist
+				else:
+					var seed_ang := fposmod(float(int(pid_a) * 37 + int(pid_b) * 73), TAU)
+					nx = cos(seed_ang)
+					nz = sin(seed_ang)
+					dist = 0.0
+
+				var overlap := BODY_MIN_DIST - dist
+				var vel_a: Vector3 = pa["vel"] as Vector3
+				var vel_b: Vector3 = pb["vel"] as Vector3
+				var push_a := maxf(0.0, vel_a.x * nx + vel_a.z * nz)
+				var push_b := maxf(0.0, -(vel_b.x * nx + vel_b.z * nz))
+
+				# 主动走过来挤人的那一方占优，对方会顺着被挤方向轻微挪动让位
+				var wa := 0.50
+				var wb := 0.50
+				var stun_a := float(pa.get("stun", 0.0))
+				var stun_b := float(pb.get("stun", 0.0))
+				if stun_a > 0.0 and stun_b <= 0.0:
+					wa = 0.70
+					wb = 0.30
+				elif stun_b > 0.0 and stun_a <= 0.0:
+					wa = 0.30
+					wb = 0.70
+				elif push_a > push_b + 0.35:
+					wa = 0.36
+					wb = 0.64
+				elif push_b > push_a + 0.35:
+					wa = 0.64
+					wb = 0.36
+
+				var new_a := Vector3(pos_a.x - nx * overlap * wa, pos_a.y, pos_a.z - nz * overlap * wa)
+				var new_b := Vector3(pos_b.x + nx * overlap * wb, pos_b.y, pos_b.z + nz * overlap * wb)
+				pa["pos"] = _resolve_arena_collision(pos_a, new_a)
+				pb["pos"] = _resolve_arena_collision(pos_b, new_b)
+
+				# 仅在首次迭代传递柔和挤动速度，避免多轮叠加抖动
+				if iter == 0:
+					var rel_approach := (vel_a.x - vel_b.x) * nx + (vel_a.z - vel_b.z) * nz
+					if rel_approach > 0.15:
+						var nudge := minf(rel_approach * CROWD_NUDGE_FACTOR, CROWD_NUDGE_MAX)
+						var damp := clampf(delta * 18.0, 0.25, 1.0)
+						vel_a.x -= nx * nudge * wa * damp
+						vel_a.z -= nz * nudge * wa * damp
+						vel_b.x += nx * nudge * wb * damp
+						vel_b.z += nz * nudge * wb * damp
+						pa["vel"] = vel_a
+						pb["vel"] = vel_b
 
 
 func _finish_round() -> void:
@@ -2337,9 +2804,9 @@ func _finish_round() -> void:
 func _rpc_round_over(final_scores: Dictionary) -> void:
 	_ended = true
 	_phase = Phase.ENDED
-	if DisplayServer.get_name() != "headless":
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	if _is_server_sim:
+	var emit_scores: bool = _is_server_sim
+	_teardown_game()
+	if emit_scores:
 		round_finished.emit(final_scores)
 
 
@@ -2347,10 +2814,12 @@ func _build_snapshot() -> Dictionary:
 	var plist: Array = []
 	for pid in _players.keys():
 		var p: Dictionary = _players[pid]
+		var pv: Vector3 = p["vel"] as Vector3
+		var spd: float = roundf(Vector2(pv.x, pv.z).length() * 100.0) * 0.01
 		plist.append([
 			int(pid), p["pos"], float(p["yaw"]), bool(p["alive"]),
 			float(p["stun"]), float(p["shove_anim"]), int(_scores.get(pid, 0)),
-			int(p["room_idx"]),
+			int(p["room_idx"]), spd,
 		])
 	var rlist: Array = []
 	for rm in _rooms:
@@ -2394,6 +2863,8 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 			p["shove_anim"] = float(row[5])
 			_scores[pid] = int(row[6])
 			p["room_idx"] = int(row[7])
+			if row.size() > 8:
+				p["net_speed"] = float(row[8])
 	var rlist: Array = snap.get("r", [])
 	for i in range(mini(rlist.size(), _rooms.size())):
 		var rr: Array = rlist[i]
@@ -2424,7 +2895,7 @@ func _physics_process(delta: float) -> void:
 		_disc_yaw = lerp_angle(_disc_yaw, _net_disc_yaw, clampf(step_dt * 14.0, 0.0, 1.0))
 		for rm in _rooms:
 			rm["door_open_frac"] = lerpf(float(rm["door_open_frac"]), float(rm.get("net_door_frac", rm["door_open_frac"])), clampf(step_dt * 14.0, 0.0, 1.0))
-		if PauseMenu.active or (is_inside_tree() and get_tree().paused):
+		if _is_pause_menu_open():
 			_pending_jump = false
 			_pending_shove = false
 			return
@@ -2433,7 +2904,7 @@ func _physics_process(delta: float) -> void:
 		if _pending_jump or _pending_shove or _input_send_acc >= 0.033:
 			_input_send_acc = 0.0
 			if multiplayer != null and multiplayer.has_multiplayer_peer():
-				_rpc_client_input.rpc_id(1, dir.x, dir.y, _cam_yaw, _pending_jump, _pending_shove)
+				_rpc_client_input.rpc_id(1, dir.x, dir.y, _cam_yaw, false, _pending_shove)
 			_pending_jump = false
 			_pending_shove = false
 
@@ -2441,7 +2912,7 @@ func _physics_process(delta: float) -> void:
 func _process(raw_delta: float) -> void:
 	if not _active:
 		return
-	if PauseMenu.active and DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+	if _is_pause_menu_open() and DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var delta := minf(raw_delta, 0.05)
 	_sim_time += delta
@@ -2487,54 +2958,42 @@ func _cycle_spectate_target() -> void:
 	_play_sfx(_sfx_gear, 1.45)
 
 
+
+func _apply_mat_group_alpha(mats: Array, alpha: float) -> void:
+	var transparent: bool = alpha < 0.98
+	for m in mats:
+		var sm := m as StandardMaterial3D
+		if sm == null:
+			continue
+		var want_mode := BaseMaterial3D.TRANSPARENCY_ALPHA if transparent else BaseMaterial3D.TRANSPARENCY_DISABLED
+		if sm.transparency != want_mode:
+			sm.transparency = want_mode
+		if absf(sm.albedo_color.a - alpha) > 0.005:
+			var c := sm.albedo_color
+			c.a = alpha
+			sm.albedo_color = c
+
 func _clip_tp_camera(focus: Vector3, desired: Vector3, room_idx: int) -> Vector3:
 	var f_xz := Vector2(focus.x, focus.z)
 	var d_xz := Vector2(desired.x, desired.z)
 	var ray := desired - focus
 
+	# 方案 A：进房后不再对门框/侧墙硬裁剪贴脸（由半透明遮挡处理），仅防相机穿出房间后墙外侧
 	if room_idx >= 0 and room_idx < _rooms.size():
 		var rm: Dictionary = _rooms[room_idx]
 		var rdir: Vector2 = rm["dir"] as Vector2
-		var rright: Vector2 = rm["right"] as Vector2
 		var f_d := f_xz.dot(rdir)
-		var f_s := f_xz.dot(rright)
 		var d_d := d_xz.dot(rdir)
-		var d_s := d_xz.dot(rright)
 		var dd := d_d - f_d
-		var ds := d_s - f_s
 		var t_max := 1.0
-
-		# 1. 后墙防遮挡（保留 0.38m 安全边距）
-		var back_lim := R_ROOM_BACK - 0.38
+		var back_lim := R_ROOM_BACK - 0.35
 		if dd > 0.001 and d_d > back_lim:
-			t_max = minf(t_max, maxf(0.12, (back_lim - f_d) / dd))
-
-		# 2. 左右侧墙防遮挡
-		var side_lim := ROOM_HALF_W - 0.34
-		if ds > 0.001 and d_s > side_lim:
-			t_max = minf(t_max, maxf(0.12, (side_lim - f_s) / ds))
-		elif ds < -0.001 and d_s < -side_lim:
-			t_max = minf(t_max, maxf(0.12, (-side_lim - f_s) / ds))
-
-		# 3. 门框 / 门楣 / 关门防遮挡：只有当防爆门敞开且视线正对门洞下方时才允许伸出大厅
-		var door_in_lim := R_WALL + 0.36
-		if dd < -0.001 and d_d < door_in_lim:
-			var door_open := float(rm["door_open_frac"]) >= 0.72
-			var allow_through := false
-			if door_open and f_d > R_WALL + 0.05:
-				var t_door := (R_WALL - f_d) / dd
-				var side_at_door := f_s + ds * t_door
-				var y_at_door := focus.y + ray.y * t_door
-				if absf(side_at_door) <= DOOR_HALF_W - 0.32 and y_at_door <= 2.75:
-					allow_through = true
-			if not allow_through:
-				t_max = minf(t_max, maxf(0.12, (door_in_lim - f_d) / dd))
-
+			t_max = minf(t_max, maxf(0.28, (back_lim - f_d) / dd))
 		var clipped := focus + ray * t_max
-		clipped.y = clampf(clipped.y, 0.95, 2.72)
+		clipped.y = clampf(clipped.y, 1.05, 4.60)
 		return clipped
 
-	# 大厅内同样防止相机贴外墙穿模
+	# 大厅内防止相机穿出外墙
 	var hall_lim := R_WALL - 0.42
 	if d_xz.length() > hall_lim and f_xz.length() < hall_lim:
 		var r2 := d_xz - f_xz
@@ -2544,7 +3003,7 @@ func _clip_tp_camera(focus: Vector3, desired: Vector3, room_idx: int) -> Vector3
 			var c := f_xz.dot(f_xz) - hall_lim * hall_lim
 			var disc := b * b - 4.0 * a * c
 			if disc >= 0.0:
-				var t_hit := clampf((-b + sqrt(disc)) / (2.0 * a), 0.15, 1.0)
+				var t_hit := clampf((-b + sqrt(disc)) / (2.0 * a), 0.18, 1.0)
 				return focus + ray * t_hit
 	return desired
 
@@ -2601,18 +3060,22 @@ func _update_tp_camera(delta: float) -> void:
 		if spid != -1 and _players.has(spid):
 			follow_p = _players[spid]
 
+	_cam_view_room_idx = -1
 	if not follow_p.is_empty():
 		var pos: Vector3 = follow_p["pos"] as Vector3
 		var pivot := Vector3(pos.x, pos.y + TP_CAM_PIVOT_Y, pos.z)
 		var ri := int(follow_p["room_idx"])
 		var in_room := ri >= 0
-		var eff_dist: float = 3.10 if in_room else TP_CAM_DIST
-		var horiz_dist: float = eff_dist * cos(_cam_pitch)
-		var raw_cam_y: float = pivot.y - sin(_cam_pitch) * eff_dist
-		var min_cam_y: float = 0.90 if in_room else 0.85
-		var max_cam_y: float = 2.55 if in_room else 7.20
+		_cam_view_room_idx = ri if in_room else -1
+		# 方案 A：进房平滑微调距离（取消硬切贴脸），并保持舒适俯视高度
+		var target_dist: float = 4.55 if in_room else TP_CAM_DIST
+		_cam_eff_dist = lerpf(_cam_eff_dist, target_dist, clampf(delta * 8.0, 0.0, 1.0))
+		var eff_pitch: float = minf(_cam_pitch, -0.34) if in_room else _cam_pitch
+		var horiz_dist: float = _cam_eff_dist * cos(eff_pitch)
+		var raw_cam_y: float = pivot.y - sin(eff_pitch) * _cam_eff_dist
+		var min_cam_y: float = 1.05 if in_room else 0.85
+		var max_cam_y: float = 4.60 if in_room else 7.20
 		var cam_y: float = clampf(raw_cam_y, min_cam_y, max_cam_y)
-		# 向上抬视角触及地面下限时，同步抬高注视点，确保能顺畅仰望门顶数字与高空倒计时
 		var lift_y: float = maxf(0.0, cam_y - raw_cam_y)
 		var focus := Vector3(pos.x, pivot.y + lift_y, pos.z)
 		var desired := Vector3(
@@ -2621,8 +3084,7 @@ func _update_tp_camera(delta: float) -> void:
 			pos.z - cam_fwd.y * horiz_dist
 		)
 		desired = _clip_tp_camera(pivot, desired, ri)
-		var lerp_spd := 22.0 if in_room else 16.0
-		_cam.position = _cam.position.lerp(desired, clampf(delta * lerp_spd, 0.0, 1.0)) + shake
+		_cam.position = _cam.position.lerp(desired, clampf(delta * 14.0, 0.0, 1.0)) + shake
 		if _cam.position.distance_to(focus) > 0.15:
 			_cam.look_at(focus, Vector3.UP)
 	else:
@@ -2636,22 +3098,39 @@ func _update_tp_camera(delta: float) -> void:
 func _update_visuals(delta: float) -> void:
 	if _disc_node != null:
 		_disc_node.rotation.y = _disc_yaw
-
-	# 中央圆盘边缘安全光环：撤离阶段高光闪烁提示快回圆盘！
-	if _disc_rim_mat != null:
-		if _phase == Phase.EVACUATE:
-			var pulse := 0.65 + 0.35 * sin(_sim_time * 14.0)
-			_disc_rim_mat.albedo_color = Color("#4be39c")
-			_disc_rim_mat.emission = Color("#2ce8a2")
-			_disc_rim_mat.emission_energy_multiplier = 1.25 * pulse
-		elif _phase == Phase.EXECUTION:
-			_disc_rim_mat.albedo_color = Color("#ff385c")
-			_disc_rim_mat.emission = Color("#ff2a5f")
-			_disc_rim_mat.emission_energy_multiplier = 0.85
+	if _disc_barrier != null:
+		var lock_disc: bool = (_phase == Phase.INTRO or _phase == Phase.SPIN)
+		var target_bf: float = 1.0 if lock_disc else 0.0
+		_disc_barrier_frac = lerpf(_disc_barrier_frac, target_bf, clampf(delta * (10.0 if lock_disc else 14.0), 0.0, 1.0))
+		if _disc_barrier_frac <= 0.02 and not lock_disc:
+			_disc_barrier_frac = 0.0
+			_disc_barrier.visible = false
 		else:
-			_disc_rim_mat.albedo_color = Color("#2ce8b5")
-			_disc_rim_mat.emission = Color("#2ce8b5")
-			_disc_rim_mat.emission_energy_multiplier = 0.25
+			_disc_barrier.visible = true
+			_disc_barrier.scale.y = maxf(0.02, _disc_barrier_frac)
+			_disc_barrier.position.y = 1.275 * _disc_barrier_frac
+			if _disc_barrier_mat != null:
+				var bcol := Color(1.0, 0.62, 0.18) if (_phase == Phase.SPIN and _phase_t <= 1.5) else Color(0.18, 0.90, 0.74)
+				_disc_barrier_mat.set_shader_parameter("u_color", bcol)
+				_disc_barrier_mat.set_shader_parameter("u_alpha", 0.45 * _disc_barrier_frac)
+
+	# 中央圆盘边缘安全光环：仅在阶段切换或撤离闪烁时更新材质，减少每帧 GPU 状态写入
+	if _disc_rim_mat != null:
+		if _phase != _last_disc_rim_phase:
+			_last_disc_rim_phase = _phase
+			if _phase == Phase.EVACUATE:
+				_disc_rim_mat.albedo_color = Color("#4be39c")
+				_disc_rim_mat.emission = Color("#2ce8a2")
+			elif _phase == Phase.EXECUTION:
+				_disc_rim_mat.albedo_color = Color("#ff385c")
+				_disc_rim_mat.emission = Color("#ff2a5f")
+				_disc_rim_mat.emission_energy_multiplier = 0.85
+			else:
+				_disc_rim_mat.albedo_color = Color("#2ce8b5")
+				_disc_rim_mat.emission = Color("#2ce8b5")
+				_disc_rim_mat.emission_energy_multiplier = 0.25
+		if _phase == Phase.EVACUATE:
+			_disc_rim_mat.emission_energy_multiplier = 1.25 * (0.65 + 0.35 * sin(_sim_time * 14.0))
 
 	# 顶部激光枪滑行、瞄准与高能激光束渲染
 	if _turret_carriage != null and _turret_head != null:
@@ -2694,16 +3173,20 @@ func _update_visuals(delta: float) -> void:
 				var w := lerpf(0.25, 1.45, frac)
 				_laser_beam.scale = Vector3(w, w, dist)
 				if _laser_muzzle_light != null:
+					_laser_muzzle_light.visible = true
 					_laser_muzzle_light.position = _laser_beam_from
 					_laser_muzzle_light.light_energy = 5.5 * frac
 				if _laser_hit_light != null:
+					_laser_hit_light.visible = true
 					_laser_hit_light.position = _laser_beam_to
 					_laser_hit_light.light_energy = 6.5 * frac
 		else:
 			_laser_beam.visible = false
-			if _laser_muzzle_light != null:
+			if _laser_muzzle_light != null and _laser_muzzle_light.visible:
+				_laser_muzzle_light.visible = false
 				_laser_muzzle_light.light_energy = 0.0
-			if _laser_hit_light != null:
+			if _laser_hit_light != null and _laser_hit_light.visible:
+				_laser_hit_light.visible = false
 				_laser_hit_light.light_energy = 0.0
 
 	if _center_sign_num != null:
@@ -2712,12 +3195,9 @@ func _update_visuals(delta: float) -> void:
 		if _phase == Phase.INTRO:
 			ctxt = "%d" % maxi(1, ceili(_phase_t))
 			ccol = Color("#ffe066")
-		elif _phase == Phase.SPIN:
-			ctxt = "○ △ □"
-			ccol = Color("#ff528e")
 		elif _phase == Phase.SCRAMBLE:
 			ctxt = "%ds" % maxi(0, ceili(_phase_t))
-			ccol = Color("#ff4766") if _phase_t <= 2.5 else Color("#4be39c")
+			ccol = Color("#ff3b5c") if _phase_t <= 3.0 else Color("#ffe066")
 		elif _phase == Phase.RESOLVE:
 			ctxt = "✓"
 			ccol = Color("#4be39c")
@@ -2726,7 +3206,8 @@ func _update_visuals(delta: float) -> void:
 			ccol = Color("#ff2a5f")
 		elif _phase == Phase.EVACUATE:
 			ctxt = "%ds" % maxi(0, ceili(_phase_t))
-			ccol = Color("#ff5c78") if _phase_t <= 2.0 else Color("#ffe066")
+			ccol = Color("#ff3b5c") if _phase_t <= 2.0 else Color("#ff9436")
+		_center_sign_num.visible = not ctxt.is_empty()
 		if ctxt != _last_center_txt:
 			_last_center_txt = ctxt
 			_center_sign_num.text = ctxt
@@ -2737,10 +3218,15 @@ func _update_visuals(delta: float) -> void:
 	for rm in _rooms:
 		var dm := rm["door_mesh"] as Node3D
 		dm.position.y = lerpf(1.45, 4.35, float(rm["door_open_frac"]))
+		var fan_sp := rm.get("fan_spinner") as Node3D
+		var evac_wind: bool = (_phase == Phase.EVACUATE and bool(rm["evac_open"]))
+		var wind_active: bool = (_phase == Phase.SCRAMBLE and bool(rm["is_open"])) or evac_wind
+		if fan_sp != null and is_instance_valid(fan_sp):
+			var fan_spd := 24.0 if evac_wind else (11.5 if wind_active else 1.6)
+			fan_sp.rotate_z(delta * fan_spd)
 
 		var st := int(rm["status"])
 		var cap := int(rm["target"])
-		var cnt: int = int(rm.get("net_cnt", (rm["occupants"] as Array).size())) if not _is_server_sim else (rm["occupants"] as Array).size()
 		var tmat := rm["thresh_mat"] as StandardMaterial3D
 		var lmat := rm["lintel_mat"] as StandardMaterial3D
 		var nlbl := rm["num_label"] as Label3D
@@ -2762,10 +3248,10 @@ func _update_visuals(delta: float) -> void:
 				lmat.emission = Color("#ffae33")
 			tmat.emission_energy_multiplier = 0.80 * blink_e
 			lmat.emission_energy_multiplier = 0.80 * blink_e
-			want_num = "快出!"
-			want_num_col = Color("#ffe066")
-			want_sub = "剩 %ds 关门" % maxi(0, ceili(_phase_t))
-			want_sub_col = Color("#ffb866")
+			want_num = "--"
+			want_num_col = Color("#5a6674")
+			want_sub = ""
+			want_sub_col = Color("#6c7a8a")
 		elif st == 0 or cap <= 0 or (not bool(rm["is_open"]) and _phase != Phase.RESOLVE and _phase != Phase.EXECUTION):
 			if str(rm.get("vis_state", "")) != "closed":
 				rm["vis_state"] = "closed"
@@ -2775,7 +3261,7 @@ func _update_visuals(delta: float) -> void:
 				lmat.emission_enabled = false
 			want_num = "--"
 			want_num_col = Color("#5a6674")
-			want_sub = "关闭"
+			want_sub = ""
 			want_sub_col = Color("#6c7a8a")
 		elif st == 2:
 			if str(rm.get("vis_state", "")) != "ok":
@@ -2789,8 +3275,8 @@ func _update_visuals(delta: float) -> void:
 				lmat.emission = Color("#2ce8a2")
 				lmat.emission_energy_multiplier = 0.75
 			want_num = "%d" % cap
-			want_num_col = Color("#5cffbe")
-			want_sub = "%d/%d ✓" % [cnt, cap]
+			want_num_col = Color("#ff2442")
+			want_sub = ""
 			want_sub_col = Color("#5cffbe")
 		elif st == 3:
 			var blink := 0.55 + 0.45 * sin(_sim_time * 18.0)
@@ -2805,8 +3291,8 @@ func _update_visuals(delta: float) -> void:
 			tmat.emission_energy_multiplier = 0.85 * blink
 			lmat.emission_energy_multiplier = 0.90 * blink
 			want_num = "%d" % cap
-			want_num_col = Color("#ff5c78")
-			want_sub = "%d/%d 超员!" % [cnt, cap]
+			want_num_col = Color("#ff2442")
+			want_sub = ""
 			want_sub_col = Color("#ff5c78")
 		else:
 			if str(rm.get("vis_state", "")) != "need":
@@ -2820,16 +3306,49 @@ func _update_visuals(delta: float) -> void:
 				lmat.emission = Color("#ffd86b")
 				lmat.emission_energy_multiplier = 0.58
 			want_num = "%d" % cap
-			want_num_col = Color("#ffe480")
-			want_sub = "%d/%d 人" % [cnt, cap]
-			want_sub_col = Color("#ffe480")
+			want_num_col = Color("#ff2442")
+			want_sub = ""
+			want_sub_col = Color("#ffe44d")
+		# 方案 A 优化：进房时同步淡出本房门框/侧墙，以及门左右两侧相邻的外围大厅砖墙与立柱，彻底消除斜向遮挡
+		var r_idx := int(rm["idx"])
+		var is_my_room: bool = (_phase != Phase.EXECUTION and _cam_view_room_idx >= 0 and r_idx == _cam_view_room_idx)
+		var prev_room_idx: int = (_cam_view_room_idx - 1 + ROOM_COUNT) % ROOM_COUNT if _cam_view_room_idx >= 0 else -1
+		var is_adj_outer_wall: bool = (_phase != Phase.EXECUTION and _cam_view_room_idx >= 0 and (r_idx == _cam_view_room_idx or r_idx == prev_room_idx))
+		var want_front_a: float = 0.14 if is_my_room else 1.0
+		var want_side_a: float = 0.20 if is_my_room else 1.0
+		var want_outer_a: float = 0.12 if is_adj_outer_wall else 1.0
+		var fade_step := clampf(delta * 12.0, 0.0, 1.0)
+		var fa: float = lerpf(float(rm.get("alpha_front", 1.0)), want_front_a, fade_step)
+		var sa: float = lerpf(float(rm.get("alpha_left", 1.0)), want_side_a, fade_step)
+		var oa: float = lerpf(float(rm.get("alpha_outer", 1.0)), want_outer_a, fade_step)
+		if absf(fa - want_front_a) < 0.01:
+			fa = want_front_a
+		if absf(sa - want_side_a) < 0.01:
+			sa = want_side_a
+		if absf(oa - want_outer_a) < 0.01:
+			oa = want_outer_a
+		rm["alpha_front"] = fa
+		rm["alpha_left"] = sa
+		rm["alpha_right"] = sa
+		rm["alpha_outer"] = oa
+		_apply_mat_group_alpha(rm["front_mats"] as Array, fa)
+		_apply_mat_group_alpha(rm["left_mats"] as Array, sa)
+		_apply_mat_group_alpha(rm["right_mats"] as Array, sa)
+		_apply_mat_group_alpha(rm["outer_mats"] as Array, oa)
+		var ftg := rm.get("front_top_group") as Node3D
+		if ftg != null:
+			ftg.visible = not is_my_room
+		dm.visible = not (is_my_room and float(rm["door_open_frac"]) > 0.45)
 		if want_num != str(rm.get("vis_num", "")):
 			rm["vis_num"] = want_num
 			nlbl.text = want_num
+		if not nlbl.modulate.is_equal_approx(want_num_col):
 			nlbl.modulate = want_num_col
 		if want_sub != str(rm.get("vis_sub", "")):
 			rm["vis_sub"] = want_sub
 			slbl.text = want_sub
+			nlbl.position.y = 4.30 if want_sub.is_empty() else 4.55
+		if not slbl.modulate.is_equal_approx(want_sub_col):
 			slbl.modulate = want_sub_col
 
 	for pid in _players.keys():
@@ -2880,13 +3399,34 @@ func _update_visuals(delta: float) -> void:
 		if smod != null:
 			var sa := float(p["shove_anim"])
 			smod.shove_weight = clampf(sa / 0.22, 0.0, 1.0) if sa > 0.0 else 0.0
-		if ap != null:
-			var moved := Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z).length() > 0.02
-			var target_anim := &"mp_mod/shoved" if (float(p["stun"]) > 0.1 and ap.has_animation(&"mp_mod/shoved")) else (&"mp_mod/run" if moved else &"mp_mod/idle")
-			if ap.has_animation(target_anim) and ap.current_animation != target_anim:
-				ap.play(target_anim)
+		if ap != null and is_instance_valid(ap):
+			var raw_speed: float = 0.0
+			if _is_server_sim:
+				var pv: Vector3 = p["vel"] as Vector3
+				raw_speed = Vector2(pv.x, pv.z).length()
+			elif float(p.get("net_speed", -1.0)) >= 0.0:
+				raw_speed = float(p["net_speed"])
+			else:
+				raw_speed = Vector2(pos.x - prev_pos.x, pos.z - prev_pos.z).length() / maxf(delta, 0.001)
+			var move_speed: float = lerpf(float(p.get("anim_speed", 0.0)), raw_speed, clampf(delta * 18.0, 0.0, 1.0))
+			p["anim_speed"] = move_speed
+			var desired_anim: StringName = &"mp_mod/idle"
+			var desired_speed: float = 1.0
+			var blend_time: float = 0.12
+			if float(p["stun"]) > 0.1 and ap.has_animation(&"mp_mod/shoved"):
+				desired_anim = &"mp_mod/shoved"
+				desired_speed = 1.0
+				blend_time = 0.06
+			elif move_speed > 0.45 and ap.has_animation(&"mp_mod/run"):
+				desired_anim = &"mp_mod/run"
+				desired_speed = clampf(move_speed / MOVE_SPEED, 0.60, 1.35)
+				blend_time = 0.10
+			ap.speed_scale = desired_speed
+			if ap.has_animation(desired_anim):
+				if ap.current_animation != desired_anim or (desired_anim != &"mp_mod/shoved" and not ap.is_playing()):
+					ap.play(desired_anim, blend_time)
 
-	# 脚下 3D 指引箭头：抢房时指向最近亮灯门；撤离时如果还在房里，橙红箭头指向中央大厅！
+	# 脚下 3D 指引箭头：抢房阶段取消指引让玩家自行寻房；仅撤离阶段若仍滞留房内/门外时以橙红箭头指向中央大厅
 	if _guide_arrow != null and _players.has(_local_pid):
 		var lp: Dictionary = _players[_local_pid]
 		var lpos: Vector3 = lp["pos"] as Vector3
@@ -2898,29 +3438,6 @@ func _update_visuals(delta: float) -> void:
 			if amat != null:
 				amat.albedo_color = Color("#ff8a2e")
 				amat.emission = Color("#ff8a2e")
-		elif _phase == Phase.SCRAMBLE and bool(lp["alive"]) and int(lp["room_idx"]) < 0:
-			var best_pt := Vector2.ZERO
-			var best_sc := -9999.0
-			for rm in _rooms:
-				if not bool(rm["is_open"]):
-					continue
-				var rdir: Vector2 = rm["dir"] as Vector2
-				var pt := rdir * (R_WALL + 0.6)
-				var st := int(rm["status"])
-				var bonus := 20.0 if st == 1 else (5.0 if st == 3 else -4.0)
-				var sc := bonus - Vector2(lpos.x, lpos.z).distance_to(pt)
-				if sc > best_sc:
-					best_sc = sc
-					best_pt = pt
-			if best_sc > -9000.0:
-				_guide_arrow.visible = true
-				_guide_arrow.position = Vector3(lpos.x, lpos.y + 0.06, lpos.z)
-				_guide_arrow.rotation.y = atan2(-(best_pt.x - lpos.x), -(best_pt.y - lpos.z))
-				if amat != null:
-					amat.albedo_color = Color("#2ce8b5")
-					amat.emission = Color("#2ce8b5")
-			else:
-				_guide_arrow.visible = false
 		else:
 			_guide_arrow.visible = false
 
@@ -2986,14 +3503,14 @@ func _update_hud(delta: float) -> void:
 		var top_txt := ""
 		var top_col := Color.WHITE
 		if _phase == Phase.INTRO:
-			top_txt = "%ds" % sec
-			top_col = Color("#ff4785")
+			top_txt = "准备开始  %ds" % sec
+			top_col = Color("#ffe066")
 		elif _phase == Phase.SPIN:
 			top_txt = "第 %d 轮 · 存活 %d · %ds" % [_round_idx, alive_n, sec]
 			top_col = Color("#2ce8b5")
 		elif _phase == Phase.SCRAMBLE:
-			top_txt = "抢房 %ds" % sec
-			top_col = Color("#ff385c") if _phase_t <= 2.5 else Color("#ffd86b")
+			top_txt = "关门倒计时  %ds" % sec
+			top_col = Color("#ff385c") if _phase_t <= 3.0 else Color("#ffe066")
 		elif _phase == Phase.RESOLVE:
 			top_txt = "第 %d 轮 · 全员存活" % _round_idx
 			top_col = Color("#2ce8b5")
@@ -3001,8 +3518,17 @@ func _update_hud(delta: float) -> void:
 			top_txt = "核查中" if _exec_cam_mode == 1 else "处决中"
 			top_col = Color("#2ce8b5") if "通过" in _exec_banner else Color("#ff2a5f")
 		elif _phase == Phase.EVACUATE:
-			top_txt = "回盘 %ds" % sec
-			top_col = Color("#ff8a2e")
+			var on_disc_now := false
+			if _players.has(_local_pid):
+				var lp_h: Dictionary = _players[_local_pid]
+				var lpos_h: Vector3 = lp_h["pos"] as Vector3
+				on_disc_now = bool(lp_h["alive"]) and int(lp_h["room_idx"]) < 0 and Vector2(lpos_h.x, lpos_h.z).length() <= R_DISC - 0.15
+			if on_disc_now:
+				top_txt = "已回到轮盘 · 等待下一波  %ds" % sec
+				top_col = Color("#2ce8b5")
+			else:
+				top_txt = "请回到轮盘开启下一波  %ds" % sec
+				top_col = Color("#ff385c") if _phase_t <= 2.0 else Color("#ff9436")
 		else:
 			top_txt = "唯一幸存者" if alive_n == 1 else "全员出局"
 			top_col = Color("#ff2a5f")
@@ -3012,8 +3538,12 @@ func _update_hud(delta: float) -> void:
 		if not top_col.is_equal_approx(_last_top_border_col):
 			_last_top_border_col = top_col
 			_top_style.border_color = top_col
+			_top_lbl.add_theme_color_override("font_color", top_col)
 
-	_update_score_hud()
+	_score_hud_acc += delta
+	if _score_sig.is_empty() or _score_hud_acc >= 0.25:
+		_score_hud_acc = 0.0
+		_update_score_hud()
 
 
 func _update_score_hud() -> void:
