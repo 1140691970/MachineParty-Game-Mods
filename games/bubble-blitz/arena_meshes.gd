@@ -260,6 +260,7 @@ static func _add_floor_decal(
 static func clear_caches() -> void:
 	_bomb_asset_cache.clear()
 	_blast_asset_cache.clear()
+	_crusher_asset_cache.clear()
 
 
 static func build_floor_and_backdrop(width: int, height: int, tile_size: float, theme_meta: Dictionary) -> Dictionary:
@@ -815,13 +816,16 @@ static func build_conveyor_tile(tile_size: float, dir: Vector2i, _accent: Color)
 	return n
 
 
-static func build_crusher_block(tile_size: float) -> Node3D:
-	var n := Node3D.new()
-	var body := MeshInstance3D.new()
+static var _crusher_asset_cache: Dictionary = {}
+
+
+static func _get_crusher_assets(tile_size: float) -> Dictionary:
+	var key := int(round(tile_size * 100.0))
+	if _crusher_asset_cache.has(key):
+		return _crusher_asset_cache[key] as Dictionary
 	var bm := BoxMesh.new()
 	bm.size = Vector3(tile_size * 0.95, tile_size * 1.12, tile_size * 0.95)
-	body.mesh = bm
-	body.material_override = make_std_mat(
+	var b_mat := make_std_mat(
 		Color(0.44, 0.42, 0.41),
 		0.60,
 		0.46,
@@ -831,14 +835,26 @@ static func build_crusher_block(tile_size: float) -> Node3D:
 		TEX_DARK_METAL,
 		Vector3(0.28, 0.28, 0.28)
 	)
+	var sm := BoxMesh.new()
+	sm.size = Vector3(tile_size * 0.98, tile_size * 0.22, tile_size * 0.98)
+	var s_mat := make_std_mat(Color(0.96, 0.70, 0.10), 0.3, 0.45, Color(0.96, 0.50, 0.06), 0.55)
+	var entry := {"bm": bm, "b_mat": b_mat, "sm": sm, "s_mat": s_mat}
+	_crusher_asset_cache[key] = entry
+	return entry
+
+
+static func build_crusher_block(tile_size: float) -> Node3D:
+	var assets: Dictionary = _get_crusher_assets(tile_size)
+	var n := Node3D.new()
+	var body := MeshInstance3D.new()
+	body.mesh = assets["bm"] as BoxMesh
+	body.material_override = assets["b_mat"] as Material
 	body.position = Vector3(0.0, tile_size * 0.56, 0.0)
 	n.add_child(body)
 
 	var stripe := MeshInstance3D.new()
-	var sm := BoxMesh.new()
-	sm.size = Vector3(tile_size * 0.98, tile_size * 0.22, tile_size * 0.98)
-	stripe.mesh = sm
-	stripe.material_override = make_std_mat(Color(0.96, 0.70, 0.10), 0.3, 0.45, Color(0.96, 0.50, 0.06), 0.55)
+	stripe.mesh = assets["sm"] as BoxMesh
+	stripe.material_override = assets["s_mat"] as Material
 	stripe.position = Vector3(0.0, tile_size * 0.96, 0.0)
 	n.add_child(stripe)
 	return n

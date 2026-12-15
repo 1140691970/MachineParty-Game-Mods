@@ -15,6 +15,7 @@ const MOD_ID := "team-party"
 const META_KEY := &"mpm_team_party"
 const REG_RES_DIR := "res://mods_team_party/"
 const LOBBY_SCRIPT := "res://scenes/lobby/scripts/lobby_scene.gd"
+const MULTIPLAYER_MENU := "res://modules/multiplayer_lobby/multiplayer_menu.gd"
 const SKIP_SCENE_TOKENS := ["lobby", "intermission", "main_menu", "mainmenu", "cutscene"]
 
 const TEAM_DEFS := {
@@ -159,6 +160,7 @@ var _current_stage_node: Node = null
 
 # In-game actor tracking & UI assets
 var _tracked_actors: Dictionary = {}
+var _pending_actors: Array = []
 var _cjk_badge_font: Font = null
 var _crt_font_checked: bool = false
 var _crt_font: Font = null
@@ -244,6 +246,7 @@ func _mod_init(loader) -> void:
 	if loader != null:
 		if loader.has_method("on_scene_script"):
 			loader.on_scene_script(LOBBY_SCRIPT, _enter_lobby)
+			loader.on_scene_script(MULTIPLAYER_MENU, _enter_lobby)
 		if loader.has_method("on_node_added"):
 			loader.on_node_added(_node_added)
 		if loader.has_method("has_api") and bool(loader.call("has_api", "registry")):
@@ -254,7 +257,7 @@ func _mod_init(loader) -> void:
 
 func _mod_ready(_loader) -> void:
 	_ensure_modules()
-	set_physics_process_priority(50)
+	set_physics_process_priority(-50)
 	_reg.publish_state()
 	_connect_network.call_deferred()
 
@@ -267,6 +270,7 @@ func _exit_tree() -> void:
 		if _vanilla != null:
 			_vanilla.cleanup_actor_record(rec)
 	_tracked_actors.clear()
+	_pending_actors.clear()
 	_seat_drop_bounce.clear()
 	_hop_seat = -1
 	_lobby_cam_adjusted = false
@@ -413,6 +417,10 @@ func record_team_win(scores: Dictionary, stage_node: Node = null) -> void:
 func register_native_team_stage(stage: Node) -> void:
 	_ensure_modules()
 	_hud.register_native_team_stage(stage)
+
+func _get_cjk_badge_font() -> Font:
+	_ensure_modules()
+	return _reg.get_cjk_badge_font()
 
 func set_team_format(new_fmt: int) -> void:
 	_ensure_modules()

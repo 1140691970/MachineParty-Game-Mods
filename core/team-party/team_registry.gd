@@ -262,7 +262,7 @@ func smallest_team(exclude_id: int = 0) -> int:
 
 
 func calc_format_team_count(fmt: int, participant_count: int, total_seats: int) -> int:
-	var n: int = maxi(2, maxi(participant_count, total_seats))
+	var n: int = maxi(2, participant_count) if participant_count >= 2 else maxi(2, total_seats)
 	match fmt:
 		tp.FORMAT_FFA:
 			return 0
@@ -279,16 +279,19 @@ func calc_format_team_count(fmt: int, participant_count: int, total_seats: int) 
 
 
 func team_capacity() -> int:
-	var n: int = 8
+	var p_count: int = 0
+	var s_count: int = 8
 	if tp._assign != null:
-		n = maxi(tp._assign.collect_lobby_participants().size(), tp._assign.lobby_total_seats())
+		p_count = tp._assign.collect_lobby_participants().size()
+		s_count = tp._assign.lobby_total_seats()
+	var n: int = p_count if p_count >= 2 else maxi(2, s_count)
 	match tp.team_format:
 		tp.FORMAT_DUO:
-			return 2 if n <= 8 else maxi(2, ceili(float(n) / 4.0))
+			return maxi(2, ceili(float(n) / float(maxi(2, tp.team_count))))
 		tp.FORMAT_SQUAD:
-			return maxi(4, ceili(float(n) / 2.0))
+			return maxi(2, ceili(float(n) / 2.0))
 		tp.FORMAT_TRIO:
-			return 3
+			return maxi(3, ceili(float(n) / float(maxi(2, tp.team_count))))
 		_:
 			return 0
 
@@ -299,11 +302,15 @@ func seat_zone_team(seat_idx: int, total_seats: int) -> int:
 	var n_seats: int = maxi(2, total_seats)
 	match tp.team_format:
 		tp.FORMAT_DUO:
+			if n_seats > tp.team_count * 2:
+				return clampi((seat_idx * tp.team_count) / n_seats + 1, 1, tp.team_count)
 			return clampi((seat_idx / 2) + 1, 1, tp.team_count)
 		tp.FORMAT_SQUAD:
 			var half: int = ceili(float(n_seats) / 2.0)
 			return 1 if seat_idx < half else 2
 		tp.FORMAT_TRIO:
+			if n_seats > tp.team_count * 3:
+				return clampi((seat_idx * tp.team_count) / n_seats + 1, 1, tp.team_count)
 			return clampi((seat_idx / 3) + 1, 1, tp.team_count)
 		_:
 			return clampi((seat_idx * tp.team_count) / n_seats + 1, 1, tp.team_count)

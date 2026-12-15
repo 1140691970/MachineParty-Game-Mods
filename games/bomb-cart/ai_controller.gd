@@ -238,7 +238,7 @@ static func compute_bot_input(bot_id: int, state: Dictionary, cfg) -> Dictionary
 			teammate_ids.append(oid)
 	teammate_ids.sort()
 	var lane_idx: int = maxi(0, teammate_ids.find(bot_id))
-	var lane_offsets: Array = [0.0, -1.30, 1.30, -2.0, 2.0]
+	var lane_offsets: Array = [0.0, -1.25, 1.25, -2.05, 2.05, -2.75, 2.75]
 	var lane_perp_amt: float = float(lane_offsets[lane_idx % lane_offsets.size()])
 	var perp_vec := Vector2(-push_vec.y, push_vec.x)
 	var rear_target: Vector2 = cart2 - push_vec * 1.90 + perp_vec * lane_perp_amt

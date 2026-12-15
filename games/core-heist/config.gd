@@ -9,7 +9,7 @@ const PHASE3_START := 60.0
 const SECOND_CORE_TIME := 62.0
 const CORE_WARN_DURATION := 2.0
 
-const BATTERY_POOL_SIZE := 32
+const BATTERY_POOL_SIZE := 44
 
 const CELL_STANDARD := 1
 const CELL_GOLD := 2

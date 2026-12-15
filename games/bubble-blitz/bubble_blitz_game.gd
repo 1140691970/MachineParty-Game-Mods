@@ -305,6 +305,7 @@ func _setup_environment() -> void:
 	_camera.fov = 44.0
 	_camera.current = true
 	add_child(_camera)
+	_camera.make_current()
 
 	_arena_root = Node3D.new()
 	_arena_root.name = "ArenaRoot"
@@ -968,6 +969,8 @@ func _process(delta: float) -> void:
 			if _sync_accum >= snap_iv:
 				_sync_accum = 0.0
 				_broadcast_snapshot()
+	else:
+		_step_blasts(delta)
 	_update_crt_monitor()
 	_animate_visuals(delta)
 
@@ -1119,6 +1122,8 @@ func _crush_tile(cell: Vector2i) -> void:
 
 @rpc("authority", "call_remote", "reliable")
 func _rpc_crush_tile(cell: Vector2i) -> void:
+	if cell.x < 0 or cell.y < 0 or cell.y >= _tiles.size() or cell.x >= _tiles[cell.y].size():
+		return
 	_tiles[cell.y][cell.x] = C.TILE_CRUSHED
 	if _tile_nodes.has(cell):
 		var old_n: Node3D = _tile_nodes[cell]
@@ -1530,6 +1535,8 @@ func _rpc_detonate(b_id: int, cells: Array, destroyed_crates: Array) -> void:
 		_bubble_nodes.erase(b_id)
 	for cr in destroyed_crates:
 		var c: Vector2i = cr["cell"]
+		if c.x < 0 or c.y < 0 or c.y >= _tiles.size() or c.x >= _tiles[c.y].size():
+			continue
 		_tiles[c.y][c.x] = C.TILE_EMPTY
 		if _tile_nodes.has(c):
 			var cn: Node3D = _tile_nodes[c]

@@ -57,7 +57,7 @@ static func _controls_data() -> Array:
 		{
 			"control_text": _pick_loc("正前方推人抢盔 / 乘车开炮 [鼠标左键]", "正前方推人搶盔 / 乘車開砲 [滑鼠左鍵]", "SHOVE TO STEAL / COASTER CANNON [LMB]"),
 			"controller_text": "ITEM",
-			"keyboard_icons": ["MouseRightButton"],
+			"keyboard_icons": ["MouseLeftButton"],
 			"controller_icons": ["ControllerFaceWest"],
 		},
 	]

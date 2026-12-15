@@ -61,6 +61,8 @@ func _physics_process(_delta: float) -> void:
 func show_score_nodes():
 	_mpgm_apply_briefing_layout(true)
 	await super()
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 	_mpgm_apply_briefing_layout(true)
 
 

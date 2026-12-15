@@ -45,6 +45,21 @@ class BaseCoopBrain:
 		if is_instance_valid(actor) and "movement_input" in actor:
 			actor.set("movement_input", _desired_move)
 
+	func _are_teammates(a: Node, b: Node) -> bool:
+		if a == null or b == null or a == b or not Engine.has_meta(&"mpm_team_party"):
+			return false
+		var tp_meta = Engine.get_meta(&"mpm_team_party")
+		if not (tp_meta is Dictionary) or not bool((tp_meta as Dictionary).get("enabled", false)):
+			return false
+		var pa = a.get("player_presence") if "player_presence" in a else null
+		var pb = b.get("player_presence") if "player_presence" in b else null
+		if pa == null or pb == null or not ("network_id" in pa) or not ("network_id" in pb):
+			return false
+		var tp_node = (tp_meta as Dictionary).get("node", null)
+		if tp_node != null and is_instance_valid(tp_node) and tp_node.has_method("are_teammates"):
+			return bool(tp_node.call("are_teammates", int(pa.get("network_id")), int(pb.get("network_id"))))
+		return false
+
 
 class ManufactureGunBrain extends BaseCoopBrain:
 	## 枪械工厂人机策略：
@@ -131,7 +146,14 @@ class ManufactureGunBrain extends BaseCoopBrain:
 	func _try_claim_assembler_slot(actor: Node3D, game: Node) -> bool:
 		var my_id: int = actor.get_instance_id()
 		if game.has_meta(_META_ASSEMBLER_ID):
-			return int(game.get_meta(_META_ASSEMBLER_ID)) == my_id
+			var holder_id: int = int(game.get_meta(_META_ASSEMBLER_ID))
+			if holder_id == my_id:
+				return true
+			var holder = instance_from_id(holder_id)
+			if holder != null and is_instance_valid(holder) and holder is Node and (holder as Node).is_inside_tree():
+				var holder_alive: bool = (not ("active" in holder) or bool(holder.get("active"))) and (not ("finished" in holder) or not bool(holder.get("finished")))
+				if holder_alive:
+					return false
 		game.set_meta(_META_ASSEMBLER_ID, my_id)
 		return true
 
@@ -200,6 +222,8 @@ class ManufactureGunBrain extends BaseCoopBrain:
 				continue
 			if "active" in p and not bool(p.get("active")):
 				continue
+			if _are_teammates(actor, p):
+				continue
 			var d2 := pos.distance_squared_to((p as Node3D).global_position)
 			if d2 < best_d2:
 				best_d2 = d2
@@ -261,10 +285,26 @@ class ManufactureGunBrain extends BaseCoopBrain:
 						var miss_sign: float = -1.0 if randf() < 0.5 else 1.0
 						aim_dir = to_t.rotated(Vector3.UP, deg_to_rad(randf_range(30.0, 58.0)) * miss_sign)
 					_face_dir(actor, aim_dir)
-					if is_accurate and dist <= 8.5 and is_instance_valid(target) and target != actor:
+					if is_accurate and dist <= 8.5 and is_instance_valid(target) and target != actor and not _are_teammates(actor, target):
 						var target_active: bool = (not ("active" in target) or bool(target.get("active")))
 						var target_finished: bool = ("finished" in target and bool(target.get("finished")))
-						if target_active and not target_finished:
+						var has_los: bool = true
+						var world := actor.get_world_3d()
+						if world != null and world.direct_space_state != null:
+							var q := PhysicsRayQueryParameters3D.create(pos + Vector3.UP, (target as Node3D).global_position + Vector3.UP)
+							var excl: Array[RID] = []
+							if actor is CollisionObject3D:
+								excl.append((actor as CollisionObject3D).get_rid())
+							if target is CollisionObject3D:
+								excl.append((target as CollisionObject3D).get_rid())
+							q.exclude = excl
+							q.collide_with_areas = false
+							q.collide_with_bodies = true
+							var hit := world.direct_space_state.intersect_ray(q)
+							if not hit.is_empty():
+								var col = hit.get("collider", null)
+								has_los = (col == target or (col is Node and (target as Node).is_ancestor_of(col as Node)))
+						if target_active and not target_finished and has_los:
 							var my_pres = actor.get("player_presence") if "player_presence" in actor else null
 							var my_id: int = int(my_pres.get("network_id")) if my_pres != null and is_instance_valid(my_pres) else -1
 							if my_id > 0 and target.has_method("kill_rpc"):
@@ -469,11 +509,19 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 
 	func _pick_crate(actor: Node3D, game: Node, own_da):
 		var crates: Array = []
-		var cm = game.get("crate_manager")
-		if cm is Node and is_instance_valid(cm):
-			_find_crates(cm, crates)
-		if crates.is_empty():
-			_find_crates(game, crates)
+		var now_ms: int = Time.get_ticks_msec()
+		var cached = game.get_meta(&"_mpgm_cached_crates", null) if game.has_meta(&"_mpgm_cached_crates") else null
+		var cached_at: int = int(game.get_meta(&"_mpgm_cached_crates_ms", 0)) if game.has_meta(&"_mpgm_cached_crates_ms") else 0
+		if cached is Array and now_ms - cached_at < 1500:
+			crates = cached as Array
+		else:
+			var cm = game.get("crate_manager")
+			if cm is Node and is_instance_valid(cm):
+				_find_crates(cm, crates)
+			if crates.is_empty():
+				_find_crates(game, crates)
+			game.set_meta(&"_mpgm_cached_crates", crates)
+			game.set_meta(&"_mpgm_cached_crates_ms", now_ms)
 		var pos := actor.global_position
 		var best = null
 		var best_d2 := INF
@@ -589,6 +637,12 @@ class ForkliftCertifiedBrain extends BaseCoopBrain:
 			if not in_fork.is_empty() and _fork_cd <= 0.0:
 				for c in in_fork:
 					if c != null and is_instance_valid(c):
+						if "active" in c and not bool(c.get("active")):
+							continue
+						if "in_delivery_area" in c and bool(c.get("in_delivery_area")):
+							var cpos_f := (c as Node3D).global_position
+							if own_da is Node3D and is_instance_valid(own_da) and _xz(cpos_f - (own_da as Node3D).global_position).length() < 8.5:
+								continue
 						if actor.has_method("attach_crate_rpc"):
 							actor.attach_crate_rpc.rpc(c.get_path())
 							_fork_cd = fork_base_cd
@@ -631,6 +685,8 @@ class SpineBreakerBrain extends BaseCoopBrain:
 			if "active" in p and not bool(p.get("active")):
 				continue
 			if "has_spine_breaker" in p and bool(p.get("has_spine_breaker")):
+				continue
+			if _are_teammates(actor, p):
 				continue
 			var d2 := pos.distance_squared_to((p as Node3D).global_position)
 			if d2 < best_d2:

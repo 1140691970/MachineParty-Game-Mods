@@ -80,6 +80,9 @@ func setup(parent: Node3D, max_players: int = AIM_LASER_POOL_SIZE) -> void:
 	var spark_cap: int = maxi(SPARK_POOL_SIZE, max_players)
 	var tracer_cap: int = maxi(TRACER_POOL_SIZE, max_players)
 	var smoke_cap: int = maxi(SMOKE_PUFF_POOL_SIZE, max_players)
+	var blood_cap: int = maxi(BLOOD_BURST_POOL_SIZE, max_players)
+	var gold_cap: int = maxi(GOLD_SPARK_POOL_SIZE, max_players)
+	var shell_cap: int = maxi(SHELL_POOL_SIZE, max_players)
 
 	if _core_pool != null and _core_pool.has_method("register_pool"):
 		_core_pool.call("register_pool", "bs_fx_markers", parent, func() -> Node3D:
@@ -223,7 +226,7 @@ func setup(parent: Node3D, max_players: int = AIM_LASER_POOL_SIZE) -> void:
 		Vector3(-0.88, 0.18, -0.16),
 		Vector3(0.14, 0.92, 0.62),
 	]
-	for bi in range(BLOOD_BURST_POOL_SIZE):
+	for bi in range(blood_cap):
 		var b_root := Node3D.new()
 		b_root.name = "BloodBurst_%d" % bi
 		b_root.visible = false
@@ -251,7 +254,7 @@ func setup(parent: Node3D, max_players: int = AIM_LASER_POOL_SIZE) -> void:
 
 	var gold_mesh := BoxMesh.new()
 	gold_mesh.size = Vector3(0.13, 0.048, 0.068)
-	for gi in range(GOLD_SPARK_POOL_SIZE):
+	for gi in range(gold_cap):
 		var g_mat := StandardMaterial3D.new()
 		g_mat.albedo_color = Color(0.96, 0.78, 0.22)
 		g_mat.metallic = 0.88
@@ -298,7 +301,7 @@ func setup(parent: Node3D, max_players: int = AIM_LASER_POOL_SIZE) -> void:
 	shell_mat.emission_enabled = true
 	shell_mat.emission = Color(0.75, 0.52, 0.14)
 	shell_mat.emission_energy_multiplier = 0.45
-	for shi in range(SHELL_POOL_SIZE):
+	for shi in range(shell_cap):
 		var sh_node := MeshInstance3D.new()
 		sh_node.name = "BrassShell_%d" % shi
 		sh_node.mesh = shell_mesh

@@ -608,7 +608,11 @@ func end_game():
 		player_scores[pid] = player_scores.get(pid, 0) + survivor_bonus
 	var sb = Engine.get_meta(&"mpgm_score_balancer", null)
 	if sb != null:
-		player_scores = sb.call("normalize_scores_dict", player_scores, players.size(), true)
+		var normalized = sb.call("normalize_scores_dict", player_scores, players.size(), true)
+		if normalized is Dictionary:
+			player_scores.clear()
+			for nk in (normalized as Dictionary).keys():
+				player_scores[int(nk)] = int((normalized as Dictionary)[nk])
 	set_meta(&"mpgm_scores_balanced", true)
 	player_scores_finalized.emit(player_scores)
 

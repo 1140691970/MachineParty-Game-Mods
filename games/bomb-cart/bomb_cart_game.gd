@@ -35,6 +35,7 @@ var _is_server_sim: bool = true
 var _local_net_id: int = 1
 
 var _phase: int = PH_PREP
+var _match_started: bool = false
 var _match_phase: int = 1
 var _srv_time: float = 0.0
 var _prep_remaining: float = 0.0
@@ -584,6 +585,7 @@ func start_round(roster: Array) -> void:
 
 
 func _clear_scene_children() -> void:
+	_match_started = false
 	if _fx_pool != null and _fx_pool.has_method("clear"):
 		_fx_pool.clear()
 	for child_node in [_arena_root, _fx_root, _player_root]:
@@ -659,6 +661,7 @@ func _setup_match_local(round_idx: int, seed_val: int, roster: Array, all_ai: bo
 		_team_scores[tid] = 0
 
 	_phase = PH_PREP
+	_match_started = true
 	_match_phase = 1
 	_srv_time = 0.0
 	_prep_remaining = float(C.PREP_DURATION)
@@ -969,10 +972,12 @@ func _make_audio_player(res_path: String, vol_db: float, loop_audio: bool = fals
 	var stream = ResourceLoader.load(res_path)
 	if not (stream is AudioStream):
 		return null
-	if loop_audio and stream is AudioStreamOggVorbis:
-		(stream as AudioStreamOggVorbis).loop = true
+	var use_stream: AudioStream = stream as AudioStream
+	if loop_audio and use_stream is AudioStreamOggVorbis:
+		use_stream = (use_stream.duplicate() as AudioStream)
+		(use_stream as AudioStreamOggVorbis).loop = true
 	var ap := AudioStreamPlayer.new()
-	ap.stream = stream as AudioStream
+	ap.stream = use_stream
 	ap.volume_db = vol_db
 	add_child(ap)
 	return ap
@@ -1038,7 +1043,7 @@ func _spawn_players(roster: Array, all_ai: bool) -> void:
 			var raw_spawn2: Vector2 = ddir * spawn_dist + perp * side_offset
 			var spawn2: Vector2 = C.resolve_arena_obstacles(raw_spawn2, float(C.PLAYER_RADIUS), _cart_pos, _cart_angle, team_count)
 			var spawn3 := Vector3(spawn2.x, 0.0, spawn2.y)
-			var is_ai: bool = all_ai or bool(r.get("is_ai", nid < 0))
+			var is_ai: bool = all_ai or bool(r.get("is_ai", nid >= 2147480000 or nid < 0)) or nid >= 2147480000 or nid < 0
 			var nick: String = str(r.get("nickname", "P%d" % nid))
 			var cust: Array = r.get("customization", []) as Array
 			var pnode: Node3D = null
@@ -1086,7 +1091,7 @@ func _spawn_players(roster: Array, all_ai: bool) -> void:
 
 
 func _process(delta: float) -> void:
-	if _is_self_test or not _screenshot_path.is_empty():
+	if _is_self_test or not _screenshot_path.is_empty() or not _match_started:
 		return
 	if not _fx_warmed_up and _fx_pool != null and _camera != null:
 		_fx_warmed_up = true
@@ -1405,6 +1410,7 @@ func _breach_door_multi(breached_tid: int) -> void:
 	_cart_vel_2d = Vector2.ZERO
 	_cart_branch_team = 0
 	_cart_branch_dist = 0.0
+	_cart_angle = 0.0
 	_cart_owner = 0
 	_surge_team = 0
 	_surge_target_team = 0

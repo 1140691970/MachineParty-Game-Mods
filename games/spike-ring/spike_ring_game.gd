@@ -52,6 +52,7 @@ var _map_seed: int = 0
 var _rng := RandomNumberGenerator.new()
 var _sync_accum: float = 0.0
 var _input_send_accum: float = 0.0
+var _input_seq: int = 0
 var _last_sent_dir: Vector2 = Vector2.ZERO
 var _last_sent_push: bool = false
 var _local_net_id: int = 1
@@ -126,6 +127,7 @@ var _slap_prev_ready: bool = true
 var _slap_pop_timer: float = 0.0
 var _airdrops: Array = []
 var _airdrop_next_idx: int = 0
+var _next_airdrop_id: int = 1
 
 var _screenshot_path: String = ""
 var _screenshot_frames: int = 0
@@ -721,6 +723,8 @@ func _setup_match_local(round_index: int, seed_val: int, roster: Array, is_previ
 	_phase = PH_PREP
 	_srv_time = 0.0
 	_srv_time_est = 0.0
+	_input_seq = 0
+	_next_airdrop_id = 1
 	_prep_remaining = C.PREP_DURATION_SEC if _screenshot_path.is_empty() else 0.0
 	_elapsed_time = 0.0
 	_time_remaining = C.ROUND_DURATION_SEC
@@ -767,7 +771,7 @@ func _setup_match_local(round_index: int, seed_val: int, roster: Array, is_previ
 		node.position = Vector3(spawn.x, 0.0, spawn.y)
 		_player_root.add_child(node)
 
-		var is_bot: bool = bool(entry.get("is_ai", false)) or net_id < 0
+		var is_bot: bool = bool(entry.get("is_ai", false)) or net_id < 0 or net_id >= 2147480000
 		if not is_preview and _is_server_sim:
 			var peers: PackedInt32Array = multiplayer.get_peers()
 			if net_id != 1 and not peers.has(net_id):
@@ -870,6 +874,10 @@ func _process(delta: float) -> void:
 	else:
 		_apply_snapshot_interpolation(delta)
 		_update_hazard_states(_render_time())
+		if _hazard_director != null and _hazard_director.has_method("gc_done_hazards"):
+			_hazard_director.gc_done_hazards(self)
+		if _phase == PH_LIVE and _banner_label.text == "GO!" and _elapsed_time > 0.7:
+			_banner_label.text = ""
 
 	_animate_visuals(delta)
 	_update_hud()
@@ -989,8 +997,8 @@ func _read_local_input(delta: float = 0.0) -> void:
 			_input_send_accum = 0.0
 			_last_sent_dir = dir
 			_last_sent_push = push_edge
-			var seq: int = int(Time.get_ticks_msec())
-			_rpc_client_input.rpc_id(1, dir, aim, jump_edge, push_edge, seq)
+			_input_seq += 1
+			_rpc_client_input.rpc_id(1, dir, aim, jump_edge, push_edge, _input_seq)
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
@@ -1286,8 +1294,34 @@ func _try_push(attacker: Dictionary) -> void:
 	var total_pts: int = victims.size() * C.PUSH_SCORE
 	var popup_text: String = "+%d 2x!" % total_pts if is_power_shove else ("+%d 360°!" % total_pts if is_shockwave else "+%d" % total_pts)
 	var popup_col: Color = Color(1.0, 0.72, 0.18) if (is_power_shove or is_shockwave) else Color(0.58, 1.0, 0.62)
+	var hit_positions: Array = []
+	for raw_v2 in victims:
+		var vp2: Vector2 = Vector2((raw_v2 as Dictionary)["pos"].x, (raw_v2 as Dictionary)["pos"].z)
+		hit_positions.append(vp2)
 	_spawn_score_popup(Vector3(origin.x, 2.35, origin.y), popup_text, popup_col)
 	_cam_shake = maxf(_cam_shake, 0.28 if (is_power_shove or is_shockwave) else 0.18)
+	if _sfx_push != null:
+		_sfx_push.volume_db = -1.5 if (is_power_shove or is_shockwave) else -3.0
+		_sfx_push.play()
+	if not _standalone_mode and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		_rpc_shove_fx.rpc(attacker_id, is_shockwave, is_power_shove, origin, hit_positions, popup_text, popup_col)
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_shove_fx(attacker_nid: int, is_shockwave: bool, is_power_shove: bool, origin: Vector2, hit_positions: Array, popup_txt: String, popup_col: Color) -> void:
+	if _is_server_sim:
+		return
+	if _players.has(attacker_nid):
+		(_players[attacker_nid] as Dictionary)["shove_anim_timer"] = 0.26
+	if is_shockwave:
+		_spawn_shockwave(Vector3(origin.x, 0.35, origin.y))
+	for raw_vp in hit_positions:
+		if raw_vp is Vector2:
+			var vp: Vector2 = raw_vp as Vector2
+			_spawn_fx(_fx_hit_scene, Vector3(vp.x, 0.8, vp.y), 0.55 if (is_power_shove or is_shockwave) else 0.42, 1.2)
+	_spawn_score_popup(Vector3(origin.x, 2.35, origin.y), popup_txt, popup_col)
+	if attacker_nid == _local_net_id:
+		_cam_shake = maxf(_cam_shake, 0.28 if (is_power_shove or is_shockwave) else 0.18)
 	if _sfx_push != null:
 		_sfx_push.volume_db = -1.5 if (is_power_shove or is_shockwave) else -3.0
 		_sfx_push.play()
@@ -1317,6 +1351,8 @@ func _step_airdrops(delta: float) -> void:
 		var ang: float = _rng.randf() * TAU
 		var dist: float = sqrt(_rng.randf()) * live_r * 0.62
 		var drop_pos := Vector2(cos(ang) * dist, sin(ang) * dist)
+		var drop_id: int = _next_airdrop_id
+		_next_airdrop_id += 1
 		var node: Node3D = null
 		if not _is_self_test and _fx_root != null and M != null:
 			node = M.build_airdrop_item(itype)
@@ -1326,6 +1362,7 @@ func _step_airdrops(delta: float) -> void:
 				vis.position.y = 11.0
 			_fx_root.add_child(node)
 		_airdrops.append({
+			"id": drop_id,
 			"type": itype,
 			"pos": drop_pos,
 			"fall_timer": C.AIRDROP_FALL_SEC,
@@ -1335,6 +1372,8 @@ func _step_airdrops(delta: float) -> void:
 		})
 		if _sfx_warn != null:
 			_sfx_warn.play()
+		if not _standalone_mode and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+			_rpc_airdrop_spawn.rpc(drop_id, itype, drop_pos)
 
 	var t_now: float = Time.get_ticks_msec() * 0.001
 	for i in range(_airdrops.size() - 1, -1, -1):
@@ -1374,6 +1413,9 @@ func _step_airdrops(delta: float) -> void:
 				vis.rotation.y += delta * 1.8
 
 		var picked := false
+		var picker_nid: int = 0
+		var pick_popup_txt: String = ""
+		var pick_popup_col: Color = Color.WHITE
 		var apos: Vector2 = ad["pos"]
 		for net_id in _players.keys():
 			var p: Dictionary = _players[net_id]
@@ -1381,10 +1423,13 @@ func _step_airdrops(delta: float) -> void:
 				continue
 			var pflat := Vector2(p["pos"].x, p["pos"].z)
 			if pflat.distance_to(apos) <= C.AIRDROP_PICKUP_RADIUS:
+				picker_nid = int(net_id)
 				var itype: int = int(ad["type"])
 				if itype == C.ITEM_SHIELD:
 					p["shield"] = true
-					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), "護盾!", Color(0.36, 0.92, 1.0))
+					pick_popup_txt = "護盾!"
+					pick_popup_col = Color(0.36, 0.92, 1.0)
+					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), pick_popup_txt, pick_popup_col)
 					if _team != null and _team.is_active():
 						var link_txt: String = "護盾共振!" if _team.is_tw_locale() else ("护盾共振!" if _team.is_cn_locale() else "SHIELD LINK!")
 						var picker_id: int = int(net_id)
@@ -1402,22 +1447,73 @@ func _step_airdrops(delta: float) -> void:
 				elif itype == C.ITEM_POWER_SHOVE:
 					p["power_item"] = C.ITEM_POWER_SHOVE
 					p["push_cooldown"] = 0.0
-					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), "重推 2x!", Color(1.0, 0.74, 0.20))
+					pick_popup_txt = "重推 2x!"
+					pick_popup_col = Color(1.0, 0.74, 0.20)
+					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), pick_popup_txt, pick_popup_col)
 				else:
 					p["power_item"] = C.ITEM_SHOCKWAVE
 					p["push_cooldown"] = 0.0
-					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), "衝擊波 360°!", Color(1.0, 0.38, 0.24))
+					pick_popup_txt = "衝擊波 360°!"
+					pick_popup_col = Color(1.0, 0.38, 0.24)
+					_spawn_score_popup(Vector3(pflat.x, 2.5, pflat.y), pick_popup_txt, pick_popup_col)
 				if _sfx_ding != null:
 					_sfx_ding.play()
 				picked = true
 				break
 
 		if picked or float(ad["age"]) > 22.0:
+			if not _standalone_mode and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+				_rpc_airdrop_end.rpc(int(ad.get("id", 0)), picked, picker_nid, pick_popup_txt, pick_popup_col)
 			if node != null and is_instance_valid(node):
 				node.queue_free()
 			_airdrops.remove_at(i)
 		else:
 			_airdrops[i] = ad
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_airdrop_spawn(drop_id: int, itype: int, drop_pos: Vector2) -> void:
+	if _is_server_sim:
+		return
+	var node: Node3D = null
+	if not _is_self_test and _fx_root != null and M != null:
+		node = M.build_airdrop_item(itype)
+		node.position = Vector3(drop_pos.x, 0.0, drop_pos.y)
+		var vis := node.get_node_or_null("ItemVisual") as Node3D
+		if vis != null:
+			vis.position.y = 11.0
+		_fx_root.add_child(node)
+	_airdrops.append({
+		"id": drop_id,
+		"type": itype,
+		"pos": drop_pos,
+		"fall_timer": C.AIRDROP_FALL_SEC,
+		"landed": false,
+		"node": node,
+		"age": 0.0,
+	})
+	if _sfx_warn != null:
+		_sfx_warn.play()
+
+
+@rpc("authority", "call_remote", "reliable")
+func _rpc_airdrop_end(drop_id: int, picked: bool, picker_nid: int, popup_txt: String, popup_col: Color) -> void:
+	if _is_server_sim:
+		return
+	for i in range(_airdrops.size() - 1, -1, -1):
+		var ad: Dictionary = _airdrops[i]
+		if int(ad.get("id", -1)) == drop_id:
+			var n: Node3D = ad.get("node", null) as Node3D
+			if n != null and is_instance_valid(n):
+				n.queue_free()
+			_airdrops.remove_at(i)
+			break
+	if picked:
+		if not popup_txt.is_empty() and _players.has(picker_nid):
+			var vp: Vector3 = (_players[picker_nid] as Dictionary).get("pos", Vector3.ZERO)
+			_spawn_score_popup(Vector3(vp.x, 2.5, vp.z), popup_txt, popup_col)
+		if _sfx_ding != null:
+			_sfx_ding.play()
 
 
 func _compute_ai_input(p: Dictionary, delta: float, prep: bool) -> Dictionary:
@@ -1689,6 +1785,10 @@ func _rpc_snapshot(srv_time: float, phase: int, prep_remaining: float, time_rema
 	_phase = phase
 	_prep_remaining = prep_remaining
 	_time_remaining = time_remaining
+	if _phase == PH_LIVE:
+		_elapsed_time = maxf(_elapsed_time, C.ROUND_DURATION_SEC - _time_remaining)
+	elif _phase == PH_PREP:
+		_elapsed_time = 0.0
 	var snap: Dictionary = {"t": srv_time, "players": {}}
 	for net_id in p_snap.keys():
 		if not _players.has(net_id):
@@ -1727,22 +1827,28 @@ func _rpc_snapshot(srv_time: float, phase: int, prep_remaining: float, time_rema
 		_banner_label.text = str(cd)
 		if _sfx_beep != null:
 			_sfx_beep.play()
-	elif _phase == PH_LIVE and _banner_label.text == str(int(ceil(C.PREP_DURATION_SEC))):
+	elif _phase == PH_LIVE and _banner_label.text in ["3", "2", "1"]:
 		_banner_label.text = "GO!"
+		if _sfx_ding != null:
+			_sfx_ding.play()
 
 
 func _apply_snapshot_interpolation(delta: float) -> void:
-	## 客户端：按 render_time 在最近两个快照间插值；本地玩家额外做限速外推。
+	## 客户端：按 render_time 在包裹目标时刻的最近两个快照间插值；本地玩家额外做限速外推。
 	if _snap_buffer.size() < 2:
 		return
 	var target_t: float = _render_time()
-	var a: Dictionary = _snap_buffer[_snap_buffer.size() - 2]
-	var b: Dictionary = _snap_buffer[_snap_buffer.size() - 1]
+	var idx_b: int = _snap_buffer.size() - 1
+	for i in range(1, _snap_buffer.size()):
+		if float((_snap_buffer[i] as Dictionary)["t"]) >= target_t:
+			idx_b = i
+			break
+	var a: Dictionary = _snap_buffer[idx_b - 1]
+	var b: Dictionary = _snap_buffer[idx_b]
 	var t0: float = float(a["t"])
 	var t1: float = float(b["t"])
-	var alpha: float = 1.0
-	if t1 > t0:
-		alpha = clampf((target_t - t0) / (t1 - t0), 0.0, 1.0)
+	var dt_snap: float = maxf(0.001, t1 - t0)
+	var alpha: float = clampf((target_t - t0) / dt_snap, 0.0, 1.0) if t1 > t0 else 1.0
 	for net_id in _players.keys():
 		if not (a["players"] as Dictionary).has(net_id) or not (b["players"] as Dictionary).has(net_id):
 			continue
@@ -1751,15 +1857,15 @@ func _apply_snapshot_interpolation(delta: float) -> void:
 		var pos_a: Vector3 = pa["pos"]
 		var pos_b: Vector3 = pb["pos"]
 		var interp: Vector3 = pos_a.lerp(pos_b, alpha)
+		var est_vel := Vector2((pos_b.x - pos_a.x) / dt_snap, (pos_b.z - pos_a.z) / dt_snap)
 		# 外推：超出最新快照的时间用速度补，限幅避免高延迟下"瞬移"。
 		var lead: float = clampf(target_t - t1, 0.0, 0.12)
 		if lead > 0.0 and net_id == _local_net_id:
-			var p: Dictionary = _players[net_id]
-			var lv: Vector2 = p.get("last_vel", Vector2.ZERO)
-			interp += Vector3(lv.x, 0.0, lv.y) * lead * 0.55
+			interp += Vector3(est_vel.x, 0.0, est_vel.y) * lead * 0.55
 		var pl: Dictionary = _players[net_id]
 		var smooth: float = 1.0 - exp(-22.0 * delta)
 		pl["render_pos"] = (pl["render_pos"] as Vector3).lerp(interp, smooth)
+		pl["last_vel"] = est_vel
 		pl["facing"] = pb["facing"]
 		_players[net_id] = pl
 
@@ -1824,6 +1930,8 @@ func _animate_visuals(delta: float) -> void:
 		var alive: bool = bool(p["alive"])
 		node.set_meta(&"mpm_alive", alive)
 		var fallen: bool = int(p["state"]) == C.ST_FALLEN
+		if not _is_server_sim and float(p.get("shove_anim_timer", 0.0)) > 0.0:
+			p["shove_anim_timer"] = maxf(0.0, float(p["shove_anim_timer"]) - delta)
 		var shoving: bool = float(p.get("shove_anim_timer", 0.0)) > 0.0
 		var ap = p.get("anim_player", null)
 		if ap is AnimationPlayer:
@@ -1899,6 +2007,7 @@ func _animate_visuals(delta: float) -> void:
 				node.visible = (int(t * 12.0) % 2 == 0)
 
 	# 机关视觉：激光采用一体化滑车+细红瞄准线->无缝点燃；火带与电锯保留贴地警示带。
+	var vis_t: float = _srv_time if _is_server_sim else _render_time()
 	for hid in _hazards.keys():
 		if not _hazard_nodes.has(hid):
 			continue
@@ -1908,7 +2017,7 @@ func _animate_visuals(delta: float) -> void:
 		if bool(pack.get("is_laser_rig", false)):
 			var rig: Node3D = pack["active"]
 			var warn_dur: float = maxf(0.05, float(h.get("active_start", 1.0)) - float(h.get("warn_start", 0.0)))
-			var charge_prog: float = clampf((_srv_time - float(h.get("warn_start", 0.0))) / warn_dur, 0.0, 1.0)
+			var charge_prog: float = clampf((vis_t - float(h.get("warn_start", 0.0))) / warn_dur, 0.0, 1.0)
 			var pulse: float = clampf(charge_prog * 0.65 + 0.35 * (0.5 + 0.5 * sin(t * 22.0)), 0.0, 1.0)
 			M.update_laser_rig(
 				rig, h["a"], h["b"], float(h["width"]),
@@ -1952,6 +2061,35 @@ func _animate_visuals(delta: float) -> void:
 		var fan := raw_fan as Node3D
 		if fan != null and is_instance_valid(fan):
 			fan.rotate_z(delta * 4.5)
+	if not _is_server_sim:
+		for raw_ad in _airdrops:
+			var ad: Dictionary = raw_ad as Dictionary
+			var node: Node3D = ad.get("node", null) as Node3D
+			if node == null or not is_instance_valid(node):
+				continue
+			if not bool(ad.get("landed", false)):
+				ad["fall_timer"] = maxf(0.0, float(ad.get("fall_timer", 0.0)) - delta)
+				var prog: float = 1.0 - float(ad["fall_timer"]) / maxf(0.01, C.AIRDROP_FALL_SEC)
+				var vis := node.get_node_or_null("ItemVisual") as Node3D
+				if vis != null:
+					vis.position.y = lerpf(11.0, 0.0, prog * prog)
+					vis.rotation.y += delta * 2.8
+				var ring := node.get_node_or_null("DropRing") as Node3D
+				if ring != null:
+					var s: float = 0.85 + 0.25 * sin(t * 10.0)
+					ring.scale = Vector3(s, 1.0, s)
+				if float(ad["fall_timer"]) <= 0.0:
+					ad["landed"] = true
+					if vis != null:
+						vis.position.y = 0.0
+					if ring != null:
+						ring.scale = Vector3.ONE
+					_spawn_fx(_fx_dust_scene, Vector3(ad["pos"].x, 0.3, ad["pos"].y), 0.45, 0.8)
+			else:
+				var vis2 := node.get_node_or_null("ItemVisual") as Node3D
+				if vis2 != null:
+					vis2.position.y = 0.10 + 0.08 * sin(t * 3.5)
+					vis2.rotation.y += delta * 1.8
 	_step_fx_pools(delta)
 
 	# 观战：保持俯视全景相机不动，出局玩家仍能完整看到整个场地与所有存活玩家，

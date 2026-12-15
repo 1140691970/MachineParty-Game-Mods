@@ -32,6 +32,8 @@ static var _low_end_gpu_checked: bool = false
 static var _low_end_gpu_detected: bool = false
 static var _low_end_sticky: bool = false
 static var _very_low_fps_streak: int = 0
+static var _low_end_recover_streak: int = 0
+static var _sample_started_msec: int = 0
 
 
 static func is_low_end_gpu() -> bool:
@@ -119,7 +121,9 @@ static func reset_cache() -> void:
 	_low_fps_streak = 0
 	_high_fps_streak = 0
 	_very_low_fps_streak = 0
+	_low_end_recover_streak = 0
 	_adaptive_boost = 0
+	_sample_started_msec = Time.get_ticks_msec()
 	_tracked_syncs.clear()
 	_tracked_sync_iids.clear()
 
@@ -327,7 +331,12 @@ static func _tune_world_environment(we: WorldEnvironment, tier: int, low_end: bo
 		return
 	if tier < 2 and not low_end:
 		return
+	if not we.has_meta(&"_mpgm_env_duped"):
+		we.environment = we.environment.duplicate() as Environment
+		we.set_meta(&"_mpgm_env_duped", true)
 	var env: Environment = we.environment
+	if env == null:
+		return
 	env.ssao_enabled = false
 	env.ssil_enabled = false
 	env.ssr_enabled = false
@@ -341,9 +350,15 @@ static func _retune_tracked_synchronizers(count: int) -> void:
 	for i in range(_tracked_syncs.size() - 1, -1, -1):
 		var sync: MultiplayerSynchronizer = _tracked_syncs[i]
 		if sync == null or not is_instance_valid(sync) or not sync.is_inside_tree():
+			if sync != null:
+				_tracked_sync_iids.erase(sync.get_instance_id())
 			_tracked_syncs.remove_at(i)
 			continue
 		tune_synchronizer(sync, count, false)
+	for raw_iid in _tracked_sync_iids.keys().duplicate():
+		var inst = instance_from_id(int(raw_iid))
+		if inst == null or not is_instance_valid(inst):
+			_tracked_sync_iids.erase(raw_iid)
 
 
 static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
@@ -353,6 +368,12 @@ static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
 	if iid != _sampled_minigame_iid:
 		_sampled_minigame_iid = iid
 		reset_cache()
+	if not DisplayServer.window_is_focused():
+		_fps_accum_time = 0.0
+		_fps_frames = 0
+		return
+	if Time.get_ticks_msec() - _sample_started_msec < 3000:
+		return
 	_fps_accum_time += delta
 	_fps_frames += 1
 	if _fps_accum_time < 1.0:
@@ -362,10 +383,18 @@ static func sample_fps_and_adapt(minigame_root: Node, delta: float) -> void:
 	_fps_frames = 0
 	if not _low_end_sticky and avg_fps < 30.0:
 		_very_low_fps_streak += 1
+		_low_end_recover_streak = 0
 		if _very_low_fps_streak >= 4:
 			_low_end_sticky = true
+	elif _low_end_sticky and avg_fps >= 50.0:
+		_very_low_fps_streak = 0
+		_low_end_recover_streak += 1
+		if _low_end_recover_streak >= 8:
+			_low_end_sticky = false
+			_low_end_recover_streak = 0
 	else:
 		_very_low_fps_streak = 0
+		_low_end_recover_streak = 0
 	var count: int = live_player_count()
 	if count >= 5 and avg_fps < 35.0:
 		_high_fps_streak = 0

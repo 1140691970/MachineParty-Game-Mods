@@ -33,7 +33,7 @@ func _restore_vanilla_minigame_state() -> void:
 func _ready() -> void:
 	$Stage.round_finished.connect(_finish)
 	_restore_vanilla_minigame_state()
-	GameManager.can_set_cursor = true
+	GameManager.can_set_cursor = false
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		host_loaded.emit()
 		player_loaded(1)
@@ -119,9 +119,18 @@ func player_disconnected(network_id: int) -> void:
 		all_players_loaded.call_deferred()
 
 
+func _exit_tree() -> void:
+	GameManager.can_set_cursor = true
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 func _finish(scores: Dictionary) -> void:
 	if _finish_emitted:
 		return
 	_finish_emitted = true
+	GameManager.can_set_cursor = true
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	player_scores_finalized.emit(scores)
 	minigame_finished.emit(1)

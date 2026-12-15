@@ -3,10 +3,39 @@ extends RefCounted
 ## Lobby CRT team selector panel, swap request banner, UI sound effects, and text formatting.
 
 var tp: Node
+var _sb_normal: StyleBoxFlat = null
+var _sb_selected: StyleBoxFlat = null
+var _sb_hover: StyleBoxFlat = null
+var _sb_disabled: StyleBoxFlat = null
 
 
 func _init(owner: Node) -> void:
 	tp = owner
+
+
+func _ensure_btn_styles() -> void:
+	if _sb_normal != null:
+		return
+	_sb_normal = StyleBoxFlat.new()
+	_sb_normal.set_border_width_all(2)
+	_sb_normal.corner_detail = 1
+	_sb_normal.anti_aliasing = false
+	_sb_normal.content_margin_left = 12
+	_sb_normal.content_margin_right = 12
+	_sb_normal.content_margin_top = 4
+	_sb_normal.content_margin_bottom = 4
+	_sb_normal.bg_color = Color.BLACK
+	_sb_normal.border_color = Color.WHITE
+
+	_sb_hover = _sb_normal.duplicate() as StyleBoxFlat
+	_sb_hover.bg_color = Color.WHITE
+	_sb_hover.border_color = Color.WHITE
+
+	_sb_selected = _sb_hover.duplicate() as StyleBoxFlat
+
+	_sb_disabled = _sb_normal.duplicate() as StyleBoxFlat
+	_sb_disabled.bg_color = Color(0.0, 0.0, 0.0, 0.32)
+	_sb_disabled.border_color = Color(0.8, 0.8, 0.8, 0.33)
 
 
 func make_crt_panel_style(_border_col: Color = Color.WHITE, _bg_col: Color = Color.BLACK) -> StyleBoxEmpty:
@@ -27,47 +56,28 @@ func style_outline_label(lbl: Label, col: Color = Color.WHITE, font_sz: int = 16
 
 
 func style_crt_button(btn: Button, _accent: Color = Color.WHITE, highlighted: bool = false, font_sz: int = 20) -> void:
+	_ensure_btn_styles()
 	btn.focus_mode = Control.FOCUS_NONE
 	var f: Font = tp._reg.get_ui_font()
 	if f != null:
 		btn.add_theme_font_override("font", f)
 	btn.add_theme_font_size_override("font_size", font_sz)
 
-	var normal := StyleBoxFlat.new()
-	normal.set_border_width_all(2)
-	normal.corner_detail = 1
-	normal.anti_aliasing = false
-	normal.content_margin_left = 12
-	normal.content_margin_right = 12
-	normal.content_margin_top = 4
-	normal.content_margin_bottom = 4
-
-	var hover := normal.duplicate() as StyleBoxFlat
-	hover.bg_color = Color.WHITE
-	hover.border_color = Color.WHITE
-
-	var disabled_sb := normal.duplicate() as StyleBoxFlat
-	disabled_sb.bg_color = Color(0.0, 0.0, 0.0, 0.32)
-	disabled_sb.border_color = Color(0.8, 0.8, 0.8, 0.33)
-
 	if highlighted:
-		normal.bg_color = Color.WHITE
-		normal.border_color = Color.WHITE
 		btn.add_theme_color_override("font_color", Color.BLACK)
 		btn.add_theme_color_override("font_hover_color", Color.BLACK)
 		btn.add_theme_color_override("font_pressed_color", Color.BLACK)
+		btn.add_theme_stylebox_override("normal", _sb_selected)
 	else:
-		normal.bg_color = Color.BLACK
-		normal.border_color = Color.WHITE
 		btn.add_theme_color_override("font_color", Color.WHITE)
 		btn.add_theme_color_override("font_hover_color", Color.BLACK)
 		btn.add_theme_color_override("font_pressed_color", Color.BLACK)
+		btn.add_theme_stylebox_override("normal", _sb_normal)
 	btn.add_theme_color_override("font_disabled_color", Color(1.0, 1.0, 1.0, 0.36))
-	btn.add_theme_stylebox_override("normal", normal)
-	btn.add_theme_stylebox_override("hover", hover)
-	btn.add_theme_stylebox_override("pressed", hover)
-	btn.add_theme_stylebox_override("focus", hover)
-	btn.add_theme_stylebox_override("disabled", disabled_sb)
+	btn.add_theme_stylebox_override("hover", _sb_hover)
+	btn.add_theme_stylebox_override("pressed", _sb_hover)
+	btn.add_theme_stylebox_override("focus", _sb_hover)
+	btn.add_theme_stylebox_override("disabled", _sb_disabled)
 
 
 func play_ui_click() -> void:

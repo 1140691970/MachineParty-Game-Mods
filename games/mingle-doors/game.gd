@@ -226,10 +226,15 @@ var _round_idx: int = 1
 var _open_door_count: int = 0
 var _total_safe_slots: int = 0
 var _disc_yaw: float = 0.0
+var _net_disc_yaw: float = 0.0
 var _disc_ang_vel: float = 0.0
 var _sim_time: float = 0.0
 var _net_sync_acc: float = 0.0
 var _input_send_acc: float = 0.0
+var _last_top_lbl_txt: String = ""
+var _last_top_border_col: Color = Color.TRANSPARENT
+var _last_center_txt: String = ""
+var _last_center_col: Color = Color.TRANSPARENT
 var _shake_trauma: float = 0.0
 var _cam_yaw: float = 0.0
 var _cam_pitch: float = TP_CAM_PITCH
@@ -1252,8 +1257,13 @@ func start_round(roster: Array) -> void:
 	_open_door_count = 0
 	_total_safe_slots = 0
 	_disc_yaw = 0.0
+	_net_disc_yaw = 0.0
 	_disc_ang_vel = 0.0
 	_sim_time = 0.0
+	_last_top_lbl_txt = ""
+	_last_top_border_col = Color.TRANSPARENT
+	_last_center_txt = ""
+	_last_center_col = Color.TRANSPARENT
 	_shake_trauma = 0.0
 	_cam_yaw = 0.0
 	_cam_pitch = TP_CAM_PITCH
@@ -1281,6 +1291,10 @@ func start_round(roster: Array) -> void:
 		rm["is_open"] = false
 		rm["target"] = 0
 		rm["door_open_frac"] = 0.0
+		rm["net_door_frac"] = 0.0
+		rm["vis_state"] = ""
+		rm["vis_num"] = ""
+		rm["vis_sub"] = ""
 		rm["occupants"] = []
 		rm["status"] = 0
 		rm["evac_open"] = false
@@ -1295,6 +1309,8 @@ func start_round(roster: Array) -> void:
 	if DisplayServer.get_name() != "headless":
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
 
+	if roster.is_empty():
+		return
 	var n: int = maxi(1, roster.size())
 	for i in range(roster.size()):
 		var entry: Dictionary = roster[i] as Dictionary
@@ -1320,11 +1336,13 @@ func start_round(roster: Array) -> void:
 			"nick": nick,
 			"is_local": is_local,
 			"is_bot": is_bot,
+			"disconnected": false,
 			"alive": true,
 			"pos": sp,
 			"net_pos": sp,
 			"vel": Vector3.ZERO,
 			"yaw": 0.0,
+			"net_yaw": 0.0,
 			"grounded": true,
 			"shove_cd": 0.0,
 			"shove_anim": 0.0,
@@ -1345,7 +1363,19 @@ func start_round(roster: Array) -> void:
 
 func player_disconnected(network_id: int) -> void:
 	if _players.has(network_id):
-		(_players[network_id] as Dictionary)["is_bot"] = true
+		var p: Dictionary = _players[network_id] as Dictionary
+		p["disconnected"] = true
+		p["is_bot"] = true
+		p["alive"] = false
+		p["vel"] = Vector3.ZERO
+		var actor := _actors.get(network_id) as Node3D
+		if is_instance_valid(actor):
+			actor.visible = false
+		_remote_inputs.erase(network_id)
+		if _is_server_sim:
+			_recompute_rooms()
+			if not _ended:
+				_check_match_end()
 
 
 # ---------------------------------------------------------------------------
@@ -1353,6 +1383,10 @@ func player_disconnected(network_id: int) -> void:
 # ---------------------------------------------------------------------------
 func _unhandled_input(event: InputEvent) -> void:
 	if not _active or _ended:
+		return
+	if PauseMenu.active or (is_inside_tree() and get_tree().paused):
+		if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	if event is InputEventMouseMotion:
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -1402,33 +1436,37 @@ func _read_local_move_dir() -> Vector2:
 
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func _rpc_client_input(dx: float, dz: float, jump: bool, shove: bool) -> void:
+func _rpc_client_input(dx: float, dz: float, cam_yaw: float, jump: bool, shove: bool) -> void:
 	if not _is_server_sim:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not _players.has(sender):
 		return
-	var prev: Dictionary = _remote_inputs.get(sender, {"dir": Vector2.ZERO, "jump": false, "shove": false})
+	var prev: Dictionary = _remote_inputs.get(sender, {"dir": Vector2.ZERO, "cam_yaw": 0.0, "jump": false, "shove": false})
 	_remote_inputs[sender] = {
 		"dir": Vector2(clampf(dx, -1.0, 1.0), clampf(dz, -1.0, 1.0)),
+		"cam_yaw": wrapf(cam_yaw, -PI, PI),
 		"jump": bool(prev["jump"]) or jump,
 		"shove": bool(prev["shove"]) or shove,
 	}
 
 
 @rpc("authority", "call_local", "reliable")
-func _rpc_event_fx(kind: String, pos: Vector3, col: Color, msg: String) -> void:
+func _rpc_event_fx(kind: String, pos: Vector3, col: Color, msg: String, from_pos: Vector3 = Vector3.INF) -> void:
 	if kind == "shove":
 		_spawn_fx_ring(pos, col, 2.2)
 		_spawn_flash_light(pos + Vector3(0.0, 1.0, 0.0), col, 2.4, 5.5, 0.22)
 		_play_sfx(_sfx_shove, randf_range(0.94, 1.08))
 		_shake_trauma = maxf(_shake_trauma, 0.30)
 	elif kind == "laser_kill":
-		if _turret_muzzle != null:
+		if from_pos.is_finite():
+			_laser_beam_from = from_pos
+		elif _turret_muzzle != null:
 			_laser_beam_from = _turret_muzzle.global_position
 		else:
 			_laser_beam_from = Vector3(0.0, TURRET_Y, 0.0)
 		_laser_beam_to = pos + Vector3(0.0, 0.85, 0.0)
+		_exec_aim_pos = pos + Vector3(0.0, 0.95, 0.0)
 		_laser_beam_t = 0.28
 		_play_sfx(_sfx_laser, randf_range(0.92, 1.08))
 		_spawn_fx_ring(pos, col, 3.2)
@@ -1451,11 +1489,11 @@ func _rpc_event_fx(kind: String, pos: Vector3, col: Color, msg: String) -> void:
 		_play_sfx(_sfx_gear, 1.25)
 
 
-func _emit_fx(kind: String, pos: Vector3, col: Color, msg: String = "") -> void:
+func _emit_fx(kind: String, pos: Vector3, col: Color, msg: String = "", from_pos: Vector3 = Vector3.INF) -> void:
 	if multiplayer != null and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
-		_rpc_event_fx.rpc(kind, pos, col, msg)
+		_rpc_event_fx.rpc(kind, pos, col, msg, from_pos)
 	else:
-		_rpc_event_fx(kind, pos, col, msg)
+		_rpc_event_fx(kind, pos, col, msg, from_pos)
 
 
 # ---------------------------------------------------------------------------
@@ -1510,9 +1548,14 @@ func _resolve_arena_collision(prev_pos: Vector3, next_pos: Vector3) -> Vector3:
 		return Vector3(final_xz.x, next_pos.y, final_xz.y)
 	else:
 		if door_passable and absf(side) <= DOOR_HALF_W - PLAYER_R:
+			side = clampf(side, -DOOR_HALF_W + PLAYER_R, DOOR_HALF_W - PLAYER_R)
 			depth = minf(depth, R_ROOM_BACK - PLAYER_R)
 			var final_xz := rdir * depth + rright * side
 			return Vector3(final_xz.x, next_pos.y, final_xz.y)
+		elif door_passable and depth >= R_WALL - PLAYER_R and absf(side) > DOOR_HALF_W - PLAYER_R:
+			depth = R_WALL - PLAYER_R
+			var post_xz := rdir * depth + rright * side
+			return Vector3(post_xz.x, next_pos.y, post_xz.y)
 		else:
 			var clamped := nxz.normalized() * (R_WALL - PLAYER_R)
 			return Vector3(clamped.x, next_pos.y, clamped.y)
@@ -1930,7 +1973,8 @@ func _step_execution(delta: float) -> void:
 						var vp: Dictionary = _players[fpid]
 						vp["alive"] = false
 						vp["vel"] = Vector3.ZERO
-						_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]))
+						var muzzle_p: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
+						_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p)
 					if not victims.is_empty():
 						var npid: int = int((victims[0] as Dictionary)["pid"])
 						if _players.has(npid):
@@ -1961,7 +2005,8 @@ func _step_execution(delta: float) -> void:
 					var vp: Dictionary = _players[fpid]
 					vp["alive"] = false
 					vp["vel"] = Vector3.ZERO
-					_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]))
+					var muzzle_p2: Vector3 = _turret_muzzle.global_position if _turret_muzzle != null else Vector3(0.0, TURRET_Y, 0.0)
+					_emit_fx("laser_kill", vp["pos"] as Vector3, Color("#ff2a5f"), str(front["reason"]), muzzle_p2)
 				if not victims.is_empty():
 					var npid: int = int((victims[0] as Dictionary)["pid"])
 					if _players.has(npid):
@@ -2024,12 +2069,20 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 	var target_xz := Vector2.ZERO
 
 	if _phase == Phase.EVACUATE:
-		# 5 秒撤离阶段：AI 必须立刻离开房间并冲回中央圆盘（R_DISC 内）！
+		# 5 秒撤离阶段：AI 先对准门框中心离开房间，再冲回中央圆盘（R_DISC 内）！
 		var my_ri := int(p["room_idx"])
 		var cur_xz := Vector2(pos.x, pos.z)
 		if my_ri >= 0:
-			var rdir: Vector2 = _rooms[my_ri]["dir"] as Vector2
-			target_xz = rdir * (R_DISC - 2.4)
+			var rm_e: Dictionary = _rooms[my_ri]
+			var rdir: Vector2 = rm_e["dir"] as Vector2
+			var side_e: float = absf(cur_xz.dot(rm_e["right"] as Vector2))
+			var depth_e: float = cur_xz.dot(rdir)
+			if depth_e > R_WALL - 0.5 and side_e > DOOR_HALF_W - 0.55:
+				target_xz = rdir * (R_WALL + 0.35)
+			elif depth_e > R_WALL - 1.2:
+				target_xz = rdir * (R_WALL - 2.2)
+			else:
+				target_xz = rdir * (R_DISC - 2.4)
 		elif cur_xz.length() > R_DISC - 1.4:
 			target_xz = cur_xz.normalized() * (R_DISC - 2.6)
 		else:
@@ -2043,7 +2096,11 @@ func _bot_decide(pid: int, p: Dictionary, delta: float) -> Dictionary:
 		target_xz = Vector2(cos(wa) * 6.2, sin(wa) * 6.2)
 	elif _phase == Phase.SCRAMBLE:
 		var my_ri := int(p["room_idx"])
-		if my_ri >= 0 and bool(_rooms[my_ri]["is_open"]):
+		var cur_xz_s := Vector2(pos.x, pos.z)
+		if my_ri >= 0 and (not bool(_rooms[my_ri]["is_open"]) or (cur_xz_s.dot(_rooms[my_ri]["dir"] as Vector2) > R_WALL - 0.4 and absf(cur_xz_s.dot(_rooms[my_ri]["right"] as Vector2)) > DOOR_HALF_W - 0.55 and int(_rooms[my_ri]["status"]) == 3)):
+			var rm_cur: Dictionary = _rooms[my_ri]
+			target_xz = (rm_cur["dir"] as Vector2) * (R_WALL - 1.8)
+		elif my_ri >= 0 and bool(_rooms[my_ri]["is_open"]):
 			var rm: Dictionary = _rooms[my_ri]
 			var st := int(rm["status"])
 			var rdir: Vector2 = rm["dir"] as Vector2
@@ -2161,17 +2218,21 @@ func _step_server(delta: float) -> void:
 		p["stun"] = maxf(0.0, float(p["stun"]) - delta)
 
 		var inp := {"dir": Vector2.ZERO, "jump": false, "shove": false}
-		if bool(p["is_local"]):
+		if bool(p["is_local"]) and not PauseMenu.active and not (is_inside_tree() and get_tree().paused):
 			inp["dir"] = _read_local_move_dir()
+			inp["cam_yaw"] = _cam_yaw
 			inp["jump"] = _pending_jump
 			inp["shove"] = _pending_shove
+			_pending_jump = false
+			_pending_shove = false
+		elif bool(p["is_local"]):
 			_pending_jump = false
 			_pending_shove = false
 		elif bool(p["is_bot"]):
 			inp = _bot_decide(int(pid), p, delta)
 		elif _remote_inputs.has(pid):
 			inp = _remote_inputs[pid]
-			_remote_inputs[pid] = {"dir": inp["dir"], "jump": false, "shove": false}
+			_remote_inputs[pid] = {"dir": inp["dir"], "cam_yaw": float(inp.get("cam_yaw", p["yaw"])), "jump": false, "shove": false}
 
 		if not bool(p["alive"]):
 			# 倒在中央圆盘上的玩家尸体随圆盘同步旋转
@@ -2201,8 +2262,8 @@ func _step_server(delta: float) -> void:
 				if bool(p["is_local"]):
 					_play_sfx(_sfx_jump, 1.08)
 			if bool(inp["shove"]):
-				if bool(p["is_local"]) and dir2.length_squared() <= 0.02:
-					p["yaw"] = _cam_yaw
+				if dir2.length_squared() <= 0.02 and inp.has("cam_yaw"):
+					p["yaw"] = float(inp["cam_yaw"])
 				_do_shove(int(pid))
 		else:
 			vel.x = lerpf(vel.x, 0.0, clampf(delta * 4.5, 0.0, 1.0))
@@ -2237,12 +2298,35 @@ func _finish_round() -> void:
 	_ended = true
 	_phase = Phase.ENDED
 	var out: Dictionary = {}
+	var ranked_pids: Array = []
 	for pid in _players.keys():
-		out[pid] = int(_scores.get(pid, 0))
-	if Engine.has_meta(&"mpgm_score_balancer"):
-		var bal = Engine.get_meta(&"mpgm_score_balancer")
-		if bal is Dictionary and bal.has("rank_scores") and bal["rank_scores"] is Callable:
-			out = (bal["rank_scores"] as Callable).call(out)
+		if bool((_players[pid] as Dictionary).get("disconnected", false)):
+			out[pid] = 0
+		else:
+			ranked_pids.append(pid)
+	ranked_pids.sort_custom(func(a, b) -> bool:
+		var pa: Dictionary = _players[a] as Dictionary
+		var pb: Dictionary = _players[b] as Dictionary
+		var aa: int = 1 if bool(pa["alive"]) else 0
+		var ab: int = 1 if bool(pb["alive"]) else 0
+		if aa != ab:
+			return aa > ab
+		return int(_scores.get(a, 0)) > int(_scores.get(b, 0))
+	)
+	var bal = Engine.get_meta(&"mpgm_score_balancer") if Engine.has_meta(&"mpgm_score_balancer") else null
+	var n: int = ranked_pids.size()
+	var cur_rank: int = 1
+	for i in range(n):
+		var pid = ranked_pids[i]
+		if i > 0:
+			var prev_p = ranked_pids[i - 1]
+			var same_alive: bool = bool((_players[prev_p] as Dictionary)["alive"]) == bool((_players[pid] as Dictionary)["alive"])
+			if not (same_alive and int(_scores.get(prev_p, 0)) == int(_scores.get(pid, 0))):
+				cur_rank = i + 1
+		if bal != null:
+			out[pid] = int(bal.call("ranked_score_1based", cur_rank, n))
+		else:
+			out[pid] = int(_scores.get(pid, 0))
 	if multiplayer != null and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
 		_rpc_round_over.rpc(out)
 	else:
@@ -2291,7 +2375,7 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 	_round_idx = int(snap.get("ri", _round_idx))
 	_open_door_count = int(snap.get("od", _open_door_count))
 	_total_safe_slots = int(snap.get("ts", _total_safe_slots))
-	_disc_yaw = float(snap.get("dy", _disc_yaw))
+	_net_disc_yaw = float(snap.get("dy", _net_disc_yaw))
 	if snap.has("ex"):
 		_exec_aim_pos = snap["ex"] as Vector3
 	_exec_cam_mode = int(snap.get("em", _exec_cam_mode))
@@ -2304,7 +2388,7 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 		if _players.has(pid):
 			var p: Dictionary = _players[pid]
 			p["net_pos"] = row[1] as Vector3
-			p["yaw"] = float(row[2])
+			p["net_yaw"] = float(row[2])
 			p["alive"] = bool(row[3])
 			p["stun"] = float(row[4])
 			p["shove_anim"] = float(row[5])
@@ -2315,7 +2399,7 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 		var rr: Array = rlist[i]
 		_rooms[i]["is_open"] = bool(rr[0])
 		_rooms[i]["target"] = int(rr[1])
-		_rooms[i]["door_open_frac"] = float(rr[2])
+		_rooms[i]["net_door_frac"] = float(rr[2])
 		_rooms[i]["status"] = int(rr[3])
 		_rooms[i]["net_cnt"] = int(rr[4])
 		_rooms[i]["evac_open"] = bool(rr[5])
@@ -2324,29 +2408,43 @@ func _rpc_sync_snapshot(snap: Dictionary) -> void:
 # ---------------------------------------------------------------------------
 # 8. 主循环、鼠标环绕相机、骨骼推人动画与 HUD 更新
 # ---------------------------------------------------------------------------
-func _process(raw_delta: float) -> void:
+func _physics_process(delta: float) -> void:
 	if not _active:
 		return
-	var delta := minf(raw_delta, 0.05)
-	_sim_time += delta
-
+	var step_dt := minf(delta, 0.05)
 	if _is_server_sim:
-		_step_server(delta)
-		_net_sync_acc += delta
+		_step_server(step_dt)
+		_net_sync_acc += step_dt
 		if _net_sync_acc >= NET_SYNC_INTERVAL:
 			_net_sync_acc = 0.0
 			if multiplayer != null and multiplayer.has_multiplayer_peer() and not (multiplayer.multiplayer_peer is OfflineMultiplayerPeer):
 				_rpc_sync_snapshot.rpc(_build_snapshot())
 	else:
-		_input_send_acc += delta
+		_phase_t = maxf(0.0, _phase_t - step_dt)
+		_disc_yaw = lerp_angle(_disc_yaw, _net_disc_yaw, clampf(step_dt * 14.0, 0.0, 1.0))
+		for rm in _rooms:
+			rm["door_open_frac"] = lerpf(float(rm["door_open_frac"]), float(rm.get("net_door_frac", rm["door_open_frac"])), clampf(step_dt * 14.0, 0.0, 1.0))
+		if PauseMenu.active or (is_inside_tree() and get_tree().paused):
+			_pending_jump = false
+			_pending_shove = false
+			return
+		_input_send_acc += step_dt
 		var dir := _read_local_move_dir()
 		if _pending_jump or _pending_shove or _input_send_acc >= 0.033:
 			_input_send_acc = 0.0
 			if multiplayer != null and multiplayer.has_multiplayer_peer():
-				_rpc_client_input.rpc_id(1, dir.x, dir.y, _pending_jump, _pending_shove)
+				_rpc_client_input.rpc_id(1, dir.x, dir.y, _cam_yaw, _pending_jump, _pending_shove)
 			_pending_jump = false
 			_pending_shove = false
 
+
+func _process(raw_delta: float) -> void:
+	if not _active:
+		return
+	if PauseMenu.active and DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	var delta := minf(raw_delta, 0.05)
+	_sim_time += delta
 	_update_visuals(delta)
 	_update_tp_camera(delta)
 	_update_hud(delta)
@@ -2609,24 +2707,32 @@ func _update_visuals(delta: float) -> void:
 				_laser_hit_light.light_energy = 0.0
 
 	if _center_sign_num != null:
+		var ctxt := ""
+		var ccol := Color.WHITE
 		if _phase == Phase.INTRO:
-			_center_sign_num.text = "%d" % maxi(1, ceili(_phase_t))
-			_center_sign_num.modulate = Color("#ffe066")
+			ctxt = "%d" % maxi(1, ceili(_phase_t))
+			ccol = Color("#ffe066")
 		elif _phase == Phase.SPIN:
-			_center_sign_num.text = "○ △ □"
-			_center_sign_num.modulate = Color("#ff528e")
+			ctxt = "○ △ □"
+			ccol = Color("#ff528e")
 		elif _phase == Phase.SCRAMBLE:
-			_center_sign_num.text = "%ds" % maxi(0, ceili(_phase_t))
-			_center_sign_num.modulate = Color("#ff4766") if _phase_t <= 2.5 else Color("#4be39c")
+			ctxt = "%ds" % maxi(0, ceili(_phase_t))
+			ccol = Color("#ff4766") if _phase_t <= 2.5 else Color("#4be39c")
 		elif _phase == Phase.RESOLVE:
-			_center_sign_num.text = "✓"
-			_center_sign_num.modulate = Color("#4be39c")
+			ctxt = "✓"
+			ccol = Color("#4be39c")
 		elif _phase == Phase.EXECUTION:
-			_center_sign_num.text = "✕"
-			_center_sign_num.modulate = Color("#ff2a5f")
+			ctxt = "✕"
+			ccol = Color("#ff2a5f")
 		elif _phase == Phase.EVACUATE:
-			_center_sign_num.text = "%ds" % maxi(0, ceili(_phase_t))
-			_center_sign_num.modulate = Color("#ff5c78") if _phase_t <= 2.0 else Color("#ffe066")
+			ctxt = "%ds" % maxi(0, ceili(_phase_t))
+			ccol = Color("#ff5c78") if _phase_t <= 2.0 else Color("#ffe066")
+		if ctxt != _last_center_txt:
+			_last_center_txt = ctxt
+			_center_sign_num.text = ctxt
+		if not ccol.is_equal_approx(_last_center_col):
+			_last_center_col = ccol
+			_center_sign_num.modulate = ccol
 
 	for rm in _rooms:
 		var dm := rm["door_mesh"] as Node3D
@@ -2640,70 +2746,91 @@ func _update_visuals(delta: float) -> void:
 		var nlbl := rm["num_label"] as Label3D
 		var slbl := rm["sub_label"] as Label3D
 
+		var want_num := ""
+		var want_num_col := Color.WHITE
+		var want_sub := ""
+		var want_sub_col := Color.WHITE
 		if _phase == Phase.EVACUATE and bool(rm["evac_open"]):
-			# 5 秒撤离阶段：门楣与门槛闪烁提示撤离，地板保持写实混凝土原色
 			var blink_e := 0.55 + 0.45 * sin(_sim_time * 16.0)
-			tmat.albedo_color = Color("#ffae33")
-			tmat.emission_enabled = true
-			tmat.emission = Color("#ffae33")
+			if str(rm.get("vis_state", "")) != "evac":
+				rm["vis_state"] = "evac"
+				tmat.albedo_color = Color("#ffae33")
+				tmat.emission_enabled = true
+				tmat.emission = Color("#ffae33")
+				lmat.albedo_color = Color("#ffae33")
+				lmat.emission_enabled = true
+				lmat.emission = Color("#ffae33")
 			tmat.emission_energy_multiplier = 0.80 * blink_e
-			lmat.albedo_color = Color("#ffae33")
-			lmat.emission_enabled = true
-			lmat.emission = Color("#ffae33")
 			lmat.emission_energy_multiplier = 0.80 * blink_e
-			nlbl.text = "快出!"
-			nlbl.modulate = Color("#ffe066")
-			slbl.text = "剩 %ds 关门" % maxi(0, ceili(_phase_t))
-			slbl.modulate = Color("#ffb866")
+			want_num = "快出!"
+			want_num_col = Color("#ffe066")
+			want_sub = "剩 %ds 关门" % maxi(0, ceili(_phase_t))
+			want_sub_col = Color("#ffb866")
 		elif st == 0 or cap <= 0 or (not bool(rm["is_open"]) and _phase != Phase.RESOLVE and _phase != Phase.EXECUTION):
-			tmat.albedo_color = Color("#3a4554")
-			tmat.emission_enabled = false
-			lmat.albedo_color = Color("#3a4554")
-			lmat.emission_enabled = false
-			nlbl.text = "--"
-			nlbl.modulate = Color("#5a6674")
-			slbl.text = "关闭"
-			slbl.modulate = Color("#6c7a8a")
+			if str(rm.get("vis_state", "")) != "closed":
+				rm["vis_state"] = "closed"
+				tmat.albedo_color = Color("#3a4554")
+				tmat.emission_enabled = false
+				lmat.albedo_color = Color("#3a4554")
+				lmat.emission_enabled = false
+			want_num = "--"
+			want_num_col = Color("#5a6674")
+			want_sub = "关闭"
+			want_sub_col = Color("#6c7a8a")
 		elif st == 2:
-			tmat.albedo_color = Color("#2ce8a2")
-			tmat.emission_enabled = true
-			tmat.emission = Color("#2ce8a2")
-			tmat.emission_energy_multiplier = 0.70
-			lmat.albedo_color = Color("#2ce8a2")
-			lmat.emission_enabled = true
-			lmat.emission = Color("#2ce8a2")
-			lmat.emission_energy_multiplier = 0.75
-			nlbl.text = "%d" % cap
-			nlbl.modulate = Color("#5cffbe")
-			slbl.text = "%d/%d ✓" % [cnt, cap]
-			slbl.modulate = Color("#5cffbe")
+			if str(rm.get("vis_state", "")) != "ok":
+				rm["vis_state"] = "ok"
+				tmat.albedo_color = Color("#2ce8a2")
+				tmat.emission_enabled = true
+				tmat.emission = Color("#2ce8a2")
+				tmat.emission_energy_multiplier = 0.70
+				lmat.albedo_color = Color("#2ce8a2")
+				lmat.emission_enabled = true
+				lmat.emission = Color("#2ce8a2")
+				lmat.emission_energy_multiplier = 0.75
+			want_num = "%d" % cap
+			want_num_col = Color("#5cffbe")
+			want_sub = "%d/%d ✓" % [cnt, cap]
+			want_sub_col = Color("#5cffbe")
 		elif st == 3:
 			var blink := 0.55 + 0.45 * sin(_sim_time * 18.0)
-			tmat.albedo_color = Color("#ff385c")
-			tmat.emission_enabled = true
-			tmat.emission = Color("#ff385c")
+			if str(rm.get("vis_state", "")) != "over":
+				rm["vis_state"] = "over"
+				tmat.albedo_color = Color("#ff385c")
+				tmat.emission_enabled = true
+				tmat.emission = Color("#ff385c")
+				lmat.albedo_color = Color("#ff385c")
+				lmat.emission_enabled = true
+				lmat.emission = Color("#ff385c")
 			tmat.emission_energy_multiplier = 0.85 * blink
-			lmat.albedo_color = Color("#ff385c")
-			lmat.emission_enabled = true
-			lmat.emission = Color("#ff385c")
 			lmat.emission_energy_multiplier = 0.90 * blink
-			nlbl.text = "%d" % cap
-			nlbl.modulate = Color("#ff5c78")
-			slbl.text = "%d/%d 超员!" % [cnt, cap]
-			slbl.modulate = Color("#ff5c78")
+			want_num = "%d" % cap
+			want_num_col = Color("#ff5c78")
+			want_sub = "%d/%d 超员!" % [cnt, cap]
+			want_sub_col = Color("#ff5c78")
 		else:
-			tmat.albedo_color = Color("#ffd86b")
-			tmat.emission_enabled = true
-			tmat.emission = Color("#ffd86b")
-			tmat.emission_energy_multiplier = 0.58
-			lmat.albedo_color = Color("#ffd86b")
-			lmat.emission_enabled = true
-			lmat.emission = Color("#ffd86b")
-			lmat.emission_energy_multiplier = 0.58
-			nlbl.text = "%d" % cap
-			nlbl.modulate = Color("#ffe480")
-			slbl.text = "%d/%d 人" % [cnt, cap]
-			slbl.modulate = Color("#ffe480")
+			if str(rm.get("vis_state", "")) != "need":
+				rm["vis_state"] = "need"
+				tmat.albedo_color = Color("#ffd86b")
+				tmat.emission_enabled = true
+				tmat.emission = Color("#ffd86b")
+				tmat.emission_energy_multiplier = 0.58
+				lmat.albedo_color = Color("#ffd86b")
+				lmat.emission_enabled = true
+				lmat.emission = Color("#ffd86b")
+				lmat.emission_energy_multiplier = 0.58
+			want_num = "%d" % cap
+			want_num_col = Color("#ffe480")
+			want_sub = "%d/%d 人" % [cnt, cap]
+			want_sub_col = Color("#ffe480")
+		if want_num != str(rm.get("vis_num", "")):
+			rm["vis_num"] = want_num
+			nlbl.text = want_num
+			nlbl.modulate = want_num_col
+		if want_sub != str(rm.get("vis_sub", "")):
+			rm["vis_sub"] = want_sub
+			slbl.text = want_sub
+			slbl.modulate = want_sub_col
 
 	for pid in _players.keys():
 		var p: Dictionary = _players[pid]
@@ -2711,10 +2838,11 @@ func _update_visuals(delta: float) -> void:
 		if actor == null:
 			continue
 		var alive := bool(p["alive"])
-		actor.visible = true
+		actor.visible = not bool(p.get("disconnected", false))
 
 		if not _is_server_sim:
 			p["pos"] = (p["pos"] as Vector3).lerp(p["net_pos"] as Vector3, clampf(delta * 16.0, 0.0, 1.0))
+			p["yaw"] = lerp_angle(float(p["yaw"]), float(p.get("net_yaw", p["yaw"])), clampf(delta * 16.0, 0.0, 1.0))
 		var pos: Vector3 = p["pos"] as Vector3
 		var prev_pos := actor.position
 		var vis := p.get("visual") as Node3D
@@ -2855,26 +2983,35 @@ func _update_hud(delta: float) -> void:
 	var alive_n := _alive_pids().size()
 	if _top_lbl != null and _top_style != null:
 		var sec := maxi(0, ceili(_phase_t))
+		var top_txt := ""
+		var top_col := Color.WHITE
 		if _phase == Phase.INTRO:
-			_top_lbl.text = "%ds" % sec
-			_top_style.border_color = Color("#ff4785")
+			top_txt = "%ds" % sec
+			top_col = Color("#ff4785")
 		elif _phase == Phase.SPIN:
-			_top_lbl.text = "第 %d 轮 · 存活 %d · %ds" % [_round_idx, alive_n, sec]
-			_top_style.border_color = Color("#2ce8b5")
+			top_txt = "第 %d 轮 · 存活 %d · %ds" % [_round_idx, alive_n, sec]
+			top_col = Color("#2ce8b5")
 		elif _phase == Phase.SCRAMBLE:
-			_top_lbl.text = "抢房 %ds" % sec
-			_top_style.border_color = Color("#ff385c") if _phase_t <= 2.5 else Color("#ffd86b")
+			top_txt = "抢房 %ds" % sec
+			top_col = Color("#ff385c") if _phase_t <= 2.5 else Color("#ffd86b")
 		elif _phase == Phase.RESOLVE:
-			_top_lbl.text = "第 %d 轮 · 全员存活" % _round_idx
-			_top_style.border_color = Color("#2ce8b5")
+			top_txt = "第 %d 轮 · 全员存活" % _round_idx
+			top_col = Color("#2ce8b5")
 		elif _phase == Phase.EXECUTION:
-			_top_lbl.text = "核查中" if _exec_cam_mode == 1 else "处决中"
-			_top_style.border_color = Color("#2ce8b5") if "通过" in _exec_banner else Color("#ff2a5f")
+			top_txt = "核查中" if _exec_cam_mode == 1 else "处决中"
+			top_col = Color("#2ce8b5") if "通过" in _exec_banner else Color("#ff2a5f")
 		elif _phase == Phase.EVACUATE:
-			_top_lbl.text = "回盘 %ds" % sec
-			_top_style.border_color = Color("#ff8a2e")
+			top_txt = "回盘 %ds" % sec
+			top_col = Color("#ff8a2e")
 		else:
-			_top_lbl.text = "唯一幸存者" if alive_n == 1 else "全员出局"
+			top_txt = "唯一幸存者" if alive_n == 1 else "全员出局"
+			top_col = Color("#ff2a5f")
+		if top_txt != _last_top_lbl_txt:
+			_last_top_lbl_txt = top_txt
+			_top_lbl.text = top_txt
+		if not top_col.is_equal_approx(_last_top_border_col):
+			_last_top_border_col = top_col
+			_top_style.border_color = top_col
 
 	_update_score_hud()
 

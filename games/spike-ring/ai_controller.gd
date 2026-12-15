@@ -3,6 +3,16 @@ extends RefCounted
 ## Tactical AI controller for Spike Ring (hazard dodging, airdrop pickup, enemy-only shoving).
 
 
+static func _bot_skill(nid: int) -> float:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var fn = (meta as Dictionary).get("get_skill", null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return clampf(float((fn as Callable).call(nid)), 0.05, 1.0)
+	return 0.55
+
+
 func compute_input(stage: Node3D, p: Dictionary, delta: float, prep: bool) -> Dictionary:
 	var cfg = stage.C
 	var rng: RandomNumberGenerator = stage._rng
@@ -13,9 +23,11 @@ func compute_input(stage: Node3D, p: Dictionary, delta: float, prep: bool) -> Di
 	var players: Dictionary = stage._players
 	var team = stage._team
 
+	var my_id: int = int(p["network_id"])
+	var skill: float = _bot_skill(my_id)
 	p["ai_timer"] = float(p.get("ai_timer", 0.0)) - delta
 	if float(p["ai_timer"]) <= 0.0:
-		p["ai_timer"] = rng.randf_range(0.35, 0.95)
+		p["ai_timer"] = rng.randf_range(lerpf(0.65, 0.18, skill), lerpf(1.25, 0.45, skill))
 		var a: float = rng.randf() * TAU
 		p["ai_dir"] = Vector2(cos(a), sin(a))
 
@@ -97,7 +109,6 @@ func compute_input(stage: Node3D, p: Dictionary, delta: float, prep: bool) -> Di
 			avoid += (best_ad_pos - pos).normalized() * 1.15
 
 	# 3. Shove nearby opponents (excluding teammates in team mode).
-	var my_id: int = int(p["network_id"])
 	var closest_rival := Vector2.ZERO
 	var closest_dist: float = 999.0
 	if not prep and avoid.length() < 1.2 and float(p["push_cooldown"]) <= 0.0:

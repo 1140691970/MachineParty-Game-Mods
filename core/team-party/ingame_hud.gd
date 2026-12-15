@@ -118,6 +118,22 @@ func _gather_hud_teams() -> Dictionary:
 					var st: Dictionary = stats[tid]
 					st["total"] = int(st["total"]) + 1
 					st["alive"] = int(st["alive"]) + 1
+		elif ap is Array:
+			for item in (ap as Array):
+				var nid: int = 0
+				if item is int:
+					nid = int(item)
+				elif item is Object and &"player_presence" in item:
+					nid = tp._vanilla.presence_network_id((item as Object).get(&"player_presence"))
+				if nid != 0:
+					seen_nids[nid] = true
+					var tid: int = tp._reg.get_team(nid)
+					if tid > 0:
+						if not stats.has(tid):
+							stats[tid] = {"total": 0, "alive": 0, "trapped": 0}
+						var st: Dictionary = stats[tid]
+						st["total"] = int(st["total"]) + 1
+						st["alive"] = int(st["alive"]) + 1
 		var dp = tp.current_minigame.get("dead_players") if (&"dead_players" in tp.current_minigame) else null
 		if dp is Array:
 			for raw_k in (dp as Array):

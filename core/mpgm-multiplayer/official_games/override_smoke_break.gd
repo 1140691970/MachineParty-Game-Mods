@@ -1324,6 +1324,8 @@ func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
 		else:
 			var hard_cap: int = ((total - 1) if total <= 8 else 8) + 1
 			out[pid] = mini(hard_cap, base_sc + bonus)
-	player_scores = out
+	player_scores.clear()
+	for ok in out.keys():
+		player_scores[int(ok)] = int(out[ok])
 	set_meta(&"mpgm_scores_balanced", true)
 	return out

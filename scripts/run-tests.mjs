@@ -114,4 +114,62 @@ test("player/dynamic-authority entity overrides never declare @rpc(\"authority\"
   }
 });
 
+test("official_games overrides never assign untyped Dictionary directly to player_scores", () => {
+  const officialDir = path.join(REPO_ROOT, "core", "mpgm-multiplayer", "official_games");
+  const files = fs
+    .readdirSync(officialDir)
+    .filter((f) => f.endsWith(".gd"))
+    .sort();
+  assert.ok(files.length > 0, "Expected official_games .gd files");
+  for (const file of files) {
+    const src = fs.readFileSync(path.join(officialDir, file), "utf8");
+    const lines = src.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*#/.test(line)) continue;
+      assert.ok(
+        !/\bplayer_scores\s*=\s*/.test(line),
+        `${file}:${i + 1} assigns directly to typed vanilla player_scores Dictionary[int, int]; mutate keys or clear()+assign instead`
+      );
+    }
+  }
+});
+
+test("custom game entry points never call take_over_path on vanilla res://minigames assets", () => {
+  const catalog = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "catalog", "games.json"), "utf8"));
+  for (const game of catalog.games) {
+    const mainPath = path.join(REPO_ROOT, game.sourceDir, "main.gd");
+    const src = fs.readFileSync(mainPath, "utf8");
+    const lines = src.split(/\r?\n/);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      if (/^\s*#/.test(line)) continue;
+      assert.ok(
+        !/take_over_path\s*\(/.test(line) || !src.includes("res://minigames/"),
+        `${game.id}/main.gd:${i + 1} references res://minigames/ alongside take_over_path(); register dynamic slots (>= 1000) via mpm-core Hub instead`
+      );
+    }
+    assert.ok(
+      !/["']res:\/\/minigames\/[^"']+\.(?:tscn|png)["']/.test(src),
+      `${game.id}/main.gd hardcodes a vanilla res://minigames/ scene/icon path`
+    );
+  }
+});
+
+test("every custom game official_minigame.gd handles synthetic bots (2147480000) and active peers", () => {
+  const catalog = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, "catalog", "games.json"), "utf8"));
+  for (const game of catalog.games) {
+    const omPath = path.join(REPO_ROOT, game.sourceDir, "official_minigame.gd");
+    const src = fs.readFileSync(omPath, "utf8");
+    assert.ok(
+      src.includes("2147480000"),
+      `${game.id}/official_minigame.gd must skip/flag synthetic lobby bots (nid >= 2147480000)`
+    );
+    assert.ok(
+      src.includes("get_peers"),
+      `${game.id}/official_minigame.gd must filter player_presences by multiplayer.get_peers() in all_players_loaded()`
+    );
+  }
+});
+
 console.log(`\nAll ${passed} contract tests passed!`);

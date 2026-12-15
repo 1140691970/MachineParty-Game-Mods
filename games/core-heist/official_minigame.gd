@@ -55,13 +55,31 @@ func player_loaded(network_id: int):
 	all_players_loaded()
 
 
+func _restore_cursor_state() -> void:
+	GameManager.can_set_cursor = true
+	var pm: Node = get_tree().root.get_node_or_null("PauseMenu") if (get_tree() != null and get_tree().root != null) else null
+	if pm != null and &"game_target_can_set_cursor" in pm:
+		pm.set(&"game_target_can_set_cursor", true)
+
+
+func _exit_tree() -> void:
+	_restore_cursor_state()
+
+
 func all_players_loaded():
 	if is_all_player_loaded or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
 	var bot_ids: Dictionary = _collect_lobby_bot_ids()
+	var has_peer: bool = multiplayer.has_multiplayer_peer()
+	var active_peers := {1: true}
+	if has_peer:
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
 	for id in PlayerManager.player_presences:
 		var nid: int = int(id)
 		if bot_ids.has(nid) or nid >= 2147480000 or nid < 0:
+			continue
+		if has_peer and not active_peers.has(nid):
 			continue
 		var presence = PlayerManager.player_presences[id]
 		if presence != null and bool(presence.get("debug_player")):
@@ -116,10 +134,9 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 			tp_team_count = int(tp_dict.get("team_count", 0))
 			if tp_enabled:
 				tp_node = tp_dict.get("node", null)
-	if not tp_enabled or tp_node == null or not is_instance_valid(tp_node) or tp_team_count < 2 or tp_team_count > 4:
-		push_error("[mpm] %s requires active Team Party (2-4 teams) at match start; aborting round." % name)
-		minigame_finished.emit(1)
-		return
+	if tp_enabled and (tp_node == null or not is_instance_valid(tp_node) or tp_team_count < 2 or tp_team_count > 4):
+		tp_enabled = false
+		tp_node = null
 	var bot_ids: Dictionary = _collect_lobby_bot_ids()
 	var roster: Array = []
 	var ids: Array = PlayerManager.player_presences.keys()
@@ -128,7 +145,7 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 		var nid: int = int(id)
 		var presence = PlayerManager.player_presences[id]
 		var cust = presence.get("customization")
-		var is_bot: bool = bot_ids.has(nid) or (nid < 0)
+		var is_bot: bool = bot_ids.has(nid) or nid >= 2147480000 or (nid < 0)
 		var entry := {
 			"id": roster.size(),
 			"network_id": nid,
@@ -179,6 +196,10 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 				var e2: Dictionary = raw_entry as Dictionary
 				e2["team_id"] = best_tid
 				team_counts[best_tid] = int(team_counts.get(best_tid, 0)) + 1
+	if roster.size() < 2:
+		push_error("[mpm] %s requires at least 2 participants; aborting round." % name)
+		minigame_finished.emit(1)
+		return
 	if multiplayer.has_multiplayer_peer():
 		$Stage.start_round.rpc(roster)
 	else:
@@ -200,6 +221,7 @@ func _finish(scores: Dictionary) -> void:
 	if _finish_emitted:
 		return
 	_finish_emitted = true
+	_restore_cursor_state()
 	set_meta(&"_mpm_celebration_scores_pending", true)
 	player_scores_finalized.emit(scores)
 	var stage: Node = get_node_or_null("Stage")

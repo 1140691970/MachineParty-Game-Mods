@@ -871,7 +871,7 @@ func _setup_post_fx() -> void:
 		post_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var pm := ShaderMaterial.new()
 		pm.shader = post_shader
-		pm.set_shader_parameter("SCREEN_WIDTH", 320.0)
+		pm.set_shader_parameter("SCREEN_WIDTH", 1920.0)
 		pm.set_shader_parameter("RED_COMPONENT", 12.0)
 		pm.set_shader_parameter("GREEN_COMPONENT", 12.0)
 		pm.set_shader_parameter("BLUE_COMPONENT", 12.0)
@@ -895,10 +895,10 @@ func _make_audio_player(res_path: String, vol_db: float) -> AudioStreamPlayer:
 func _init_audio() -> void:
 	if _sfx_ding != null:
 		return
-	_sfx_ding = _make_audio_player("res://audio/sfx/ding.wav", -6.0)
-	_sfx_warn = _make_audio_player("res://audio/sfx/beep.wav", -5.0)
-	_sfx_buzz = _make_audio_player("res://audio/sfx/buzz.wav", -8.0)
-	_sfx_blast = _make_audio_player("res://audio/sfx/explosion.wav", -4.0)
+	_sfx_ding = _make_audio_player("res://audio/sfx/airplane ding.ogg", -6.0)
+	_sfx_warn = _make_audio_player("res://audio/sfx/ekg_beep.ogg", -5.0)
+	_sfx_buzz = _make_audio_player("res://audio/unique/exploding collar race/mine_detected.ogg", -8.0)
+	_sfx_blast = _make_audio_player("res://audio/sfx/bad_explosion.ogg", -4.0)
 
 
 func _play_sfx(ap: AudioStreamPlayer) -> void:
@@ -965,8 +965,10 @@ func _is_kick_input_down() -> bool:
 	var kick_down: bool = Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN)
 	if InputMap.has_action("action_2"):
 		kick_down = kick_down or Input.is_action_pressed("action_2")
-	if Input.get_connected_joypads().size() > 0:
-		kick_down = kick_down or Input.is_joy_button_pressed(0, JOY_BUTTON_X) or Input.is_joy_button_pressed(0, JOY_BUTTON_B)
+	for jid in Input.get_connected_joypads():
+		if Input.is_joy_button_pressed(int(jid), JOY_BUTTON_X) or Input.is_joy_button_pressed(int(jid), JOY_BUTTON_B):
+			kick_down = true
+			break
 	return kick_down
 
 
@@ -1001,8 +1003,10 @@ func _poll_local_input() -> void:
 	var hold_now: bool = Input.is_key_pressed(KEY_SPACE) or Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP)
 	if InputMap.has_action("action_1"):
 		hold_now = hold_now or Input.is_action_pressed("action_1")
-	if Input.get_connected_joypads().size() > 0:
-		hold_now = hold_now or Input.is_joy_button_pressed(0, JOY_BUTTON_A)
+	for jid in Input.get_connected_joypads():
+		if Input.is_joy_button_pressed(int(jid), JOY_BUTTON_A):
+			hold_now = true
+			break
 
 	var kick_down: bool = _is_kick_input_down()
 
@@ -1220,7 +1224,8 @@ func _step_live(dt: float) -> void:
 	# Advance public transformer voltage (False Alarm pauses actual rise!)
 	if holders > 0 and _event_id != int(C.EVENT_FALSE_ALARM):
 		var round_volt_scale: float = 1.0 + 0.14 * float(_round_idx)
-		var volt_rate: float = (4.5 + sqrt(float(holders)) * 3.0) * round_volt_scale
+		var eff_holders: float = float(holders) if holders <= 6 else (6.0 + sqrt(float(holders - 6)) * 1.4)
+		var volt_rate: float = (4.5 + sqrt(eff_holders) * 3.0) * round_volt_scale
 		_public_voltage += volt_rate * dt
 
 	if _event_id == int(C.EVENT_GLITCH_METER):
@@ -1458,9 +1463,15 @@ func _finish_match() -> void:
 	)
 
 	_summary_rows.clear()
+	var prev_rank: int = 1
 	for i in range(entries.size()):
-		var row: Dictionary = (entries[i] as Dictionary).duplicate(false)
-		row["rank"] = i + 1
+		var cur_e: Dictionary = entries[i] as Dictionary
+		var row: Dictionary = cur_e.duplicate(false)
+		if i > 0:
+			var prev_e: Dictionary = entries[i - 1] as Dictionary
+			if int(cur_e["kpi"]) != int(prev_e["kpi"]) or bool(cur_e["alive"]) != bool(prev_e["alive"]) or int(cur_e["lives"]) != int(prev_e["lives"]):
+				prev_rank = i + 1
+		row["rank"] = prev_rank
 		_summary_rows.append(row)
 
 	var raw_scores: Dictionary = {}
@@ -1494,9 +1505,15 @@ func _finish_match() -> void:
 		)
 		var team_pts: Dictionary = {}
 		var t_total: int = ranked_teams.size()
+		var t_rank_idx: int = 0
 		for ti in range(t_total):
 			var rt: Dictionary = ranked_teams[ti] as Dictionary
-			team_pts[int(rt["tid"])] = maxi(1, t_total - ti)
+			if ti > 0:
+				var prev_rt: Dictionary = ranked_teams[ti - 1] as Dictionary
+				var same_alive: bool = (not _early_victory) or (bool(rt["alive"]) == bool(prev_rt["alive"]))
+				if not same_alive or int(rt["kpi"]) != int(prev_rt["kpi"]):
+					t_rank_idx = ti
+			team_pts[int(rt["tid"])] = maxi(1, t_total - t_rank_idx)
 		if not ranked_teams.is_empty():
 			winner_tid = int((ranked_teams[0] as Dictionary)["tid"])
 		for raw_e in entries:
@@ -1826,24 +1843,33 @@ func _animate_visuals(dt: float) -> void:
 
 	# Overhead CRT monitor
 	if _crt_label != null and is_instance_valid(_crt_label):
+		var crt_txt: String = ""
+		var crt_col := Color.WHITE
 		if _phase == PH_PREP:
-			_crt_label.text = "R%d/%d" % [_round_idx + 1, int(C.TOTAL_ROUNDS)]
-			_crt_label.modulate = Color(1.0, 0.82, 0.28)
+			crt_txt = "R%d/%d" % [_round_idx + 1, int(C.TOTAL_ROUNDS)]
+			crt_col = Color(1.0, 0.82, 0.28)
 		elif _event_id == int(C.EVENT_GLITCH_METER):
-			_crt_label.text = "ERR // ???"
-			_crt_label.modulate = Color(1.0, 0.36, 0.22)
+			crt_txt = "ERR // ???"
+			crt_col = Color(1.0, 0.36, 0.22)
 		else:
-			_crt_label.text = "%d%%" % int(roundf(_display_voltage))
-			_crt_label.modulate = Color(1.0, 0.28, 0.22) if _display_voltage >= 70.0 else Color(0.38, 0.96, 0.54)
+			crt_txt = "%d%%" % int(roundf(_display_voltage))
+			crt_col = Color(1.0, 0.28, 0.22) if _display_voltage >= 70.0 else Color(0.38, 0.96, 0.54)
+		if _crt_label.text != crt_txt:
+			_crt_label.text = crt_txt
+		if not _crt_label.modulate.is_equal_approx(crt_col):
+			_crt_label.modulate = crt_col
 	if _crt_sub_label != null and is_instance_valid(_crt_sub_label):
+		var sub_txt: String = ""
 		if _phase == PH_PREP:
-			_crt_sub_label.text = _pick_loc("GET READY", "准备拉闸", "準備拉閘")
+			sub_txt = _pick_loc("GET READY", "准备拉闸", "準備拉閘")
 		elif _phase == PH_INTER_ROUND:
-			_crt_sub_label.text = _pick_loc("ROUND %d END", "第 %d 回合结束", "第 %d 回合結束") % (_round_idx + 1)
+			sub_txt = _pick_loc("ROUND %d END", "第 %d 回合结束", "第 %d 回合結束") % (_round_idx + 1)
 		elif _phase == PH_ENDED:
-			_crt_sub_label.text = _pick_loc("MATCH OVER", "比赛结束", "比賽結束")
+			sub_txt = _pick_loc("MATCH OVER", "比赛结束", "比賽結束")
 		else:
-			_crt_sub_label.text = "R%d/%d  %.1fs" % [_round_idx + 1, int(C.TOTAL_ROUNDS), _round_remaining]
+			sub_txt = "R%d/%d  %.1fs" % [_round_idx + 1, int(C.TOTAL_ROUNDS), _round_remaining]
+		if _crt_sub_label.text != sub_txt:
+			_crt_sub_label.text = sub_txt
 
 	# Update per-chair visuals
 	for raw_nid in _player_order:

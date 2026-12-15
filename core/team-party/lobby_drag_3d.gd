@@ -3,10 +3,22 @@ extends RefCounted
 ## 3D lobby chair rings/halos, ragdoll drag/drop animations, remote drag sync, and nametag coloring.
 
 var tp: Node
+var _has_3d_lobby_checked: bool = false
+var _has_3d_lobby: bool = false
+var _ring_refresh_accum: float = 0.0
+var _last_ring_state_sig: String = ""
+var _cached_seat_count: int = -1
 
 
 func _init(owner: Node) -> void:
 	tp = owner
+
+
+func _check_has_3d_lobby() -> bool:
+	if not _has_3d_lobby_checked:
+		_has_3d_lobby_checked = true
+		_has_3d_lobby = ResourceLoader.exists("res://scenes/lobby/lobby_scene.tscn")
+	return _has_3d_lobby
 
 
 func set_lobby_cursor(kind: StringName) -> void:
@@ -214,6 +226,10 @@ func enter_lobby(node: Node) -> void:
 	cancel_lobby_drag()
 	tp._last_roster_sig = ""
 	tp._orig_nametag_alpha.clear()
+	tp._hud_wins.clear()
+	_ring_refresh_accum = 1.0
+	_last_ring_state_sig = ""
+	_cached_seat_count = -1
 	clear_lobby_3d_rings()
 	tp._hud.hide_hud()
 	if tp.lobby.is_node_ready():
@@ -581,6 +597,11 @@ func animate_lobby_seats(delta: float) -> void:
 	var nametags = handler.get("nametags")
 	if not (players_arr is Array) or not (nametags is Array):
 		return
+	var cur_seat_count: int = (players_arr as Array).size()
+	if _cached_seat_count >= 0 and cur_seat_count != _cached_seat_count:
+		tp._lobby_seat_rest_floor.clear()
+		tp._lobby_seat_rest_slot_xform.clear()
+	_cached_seat_count = cur_seat_count
 
 	if not tp._seat_drop_bounce.is_empty():
 		var finished: Array = []
@@ -622,30 +643,6 @@ func animate_lobby_seats(delta: float) -> void:
 			var hop_tilt: float = sin(tp._anim_time * 7.5) * 0.06
 			set_slot_pivot_pose(hnode as Node3D, want_hop, Vector3(0.0, hop_y, 0.0), Vector3(0.0, 0.0, hop_tilt), Vector3.ONE)
 
-	if not tp._reg.is_team_mode_active() or not ResourceLoader.exists("res://scenes/lobby/lobby_scene.tscn"):
-		return
-	var cap: int = tp._reg.team_capacity()
-	var local_id: int = tp._assign.local_peer_id()
-	var participants: Array[Dictionary] = tp._assign.collect_lobby_participants()
-	var fixed_zone: bool = (tp.team_format in [tp.FORMAT_DUO, tp.FORMAT_SQUAD, tp.FORMAT_TRIO])
-	for seat in range(total_seats):
-		var slot_node: Node3D = (players_arr as Array)[seat] as Node3D if (players_arr as Array)[seat] is Node3D else null
-		if slot_node == null:
-			continue
-		var lbl: Label3D = (nametags as Array)[seat] as Label3D if (nametags is Array and seat < (nametags as Array).size()) else null
-		var nid: int = int(seats[seat])
-		var occupied: bool = (nid != 0) and slot_node.visible
-		var zone_tid: int = tp._reg.seat_zone_team(seat, total_seats)
-		var is_hov: bool = (seat == tp._hovered_seat) and not tp.locked
-		if occupied and tp._reg.get_team(nid) > 0:
-			var tid: int = tp._reg.get_team(nid)
-			var chair_col: Color = tp._reg.get_team_color(zone_tid) if (fixed_zone and zone_tid > 0) else tp._reg.get_team_color(tid)
-			_apply_chair_ring_and_halo(seat, slot_node, lbl, chair_col, true, is_hov, tp._drag_active and seat == tp._drag_seat, false)
-		elif not occupied:
-			var empty_col: Color = tp._reg.get_team_color(zone_tid) if zone_tid > 0 else Color(0.88, 0.88, 0.88)
-			var zone_full_humans: bool = _seat_zone_blocked_for_local(zone_tid, cap, local_id, participants)
-			_apply_chair_ring_and_halo(seat, slot_node, lbl, empty_col, false, is_hov, false, zone_full_humans)
-
 
 func can_interact_with_seat(_seat: int, occ_id: int) -> bool:
 	if not tp._reg.is_team_mode_active() or tp.locked:
@@ -657,7 +654,7 @@ func can_interact_with_seat(_seat: int, occ_id: int) -> bool:
 	return tp._assign.is_host_authoritative() or tp._reg.get_team(occ_id) != tp._reg.get_team(tp._assign.local_peer_id())
 
 
-func update_lobby_nametags() -> void:
+func update_lobby_nametags(participants_in = null, refresh_rings: bool = true) -> void:
 	if not is_instance_valid(tp.lobby):
 		return
 	var handler = tp.lobby.get("lobby_handler")
@@ -671,14 +668,22 @@ func update_lobby_nametags() -> void:
 	var resolved: Dictionary = tp._assign.resolved_lobby_seats()
 	var seats: Array = resolved["seats"]
 	var total_seats: int = mini(seats.size(), mini((nametags as Array).size(), (players_arr as Array).size()))
+	if _cached_seat_count >= 0 and (players_arr as Array).size() != _cached_seat_count:
+		tp._lobby_seat_rest_floor.clear()
+		tp._lobby_seat_rest_slot_xform.clear()
+	_cached_seat_count = (players_arr as Array).size()
 	var active_teams: bool = tp._reg.is_team_mode_active()
 	var cap: int = tp._reg.team_capacity()
 	var participants: Array[Dictionary] = []
-	if active_teams:
+	if participants_in is Array:
+		for item in (participants_in as Array):
+			if item is Dictionary:
+				participants.append(item as Dictionary)
+	elif active_teams:
 		participants = tp._assign.collect_lobby_participants()
 	var local_id: int = tp._assign.local_peer_id()
 	var ui_font: Font = tp._reg.get_ui_font()
-	var has_3d_lobby: bool = ResourceLoader.exists("res://scenes/lobby/lobby_scene.tscn")
+	var has_3d_lobby: bool = _check_has_3d_lobby()
 
 	for seat in range(total_seats):
 		var slot_obj = (players_arr as Array)[seat]
@@ -693,6 +698,11 @@ func update_lobby_nametags() -> void:
 		var slot_visible: bool = slot_node == null or slot_node.visible
 		var occupied: bool = (nid != 0) and slot_visible
 		if slot_node != null and slot_node.is_inside_tree() and not (tp._drag_active and seat == tp._drag_seat) and not tp._seat_drop_bounce.has(seat) and seat != tp._hop_seat:
+			if tp._lobby_seat_rest_floor.has(seat):
+				var cur_xz := Vector2(slot_node.global_position.x, slot_node.global_position.z)
+				var rf := tp._lobby_seat_rest_floor[seat] as Vector3
+				if Vector2(rf.x, rf.z).distance_squared_to(cur_xz) > 0.0025:
+					tp._lobby_seat_rest_floor.erase(seat)
 			tp._lobby_seat_rest_slot_xform[seat] = slot_node.transform
 		var zone_tid: int = tp._reg.seat_zone_team(seat, total_seats)
 		var is_hov: bool = (seat == tp._hovered_seat) and not tp.locked
@@ -714,13 +724,13 @@ func update_lobby_nametags() -> void:
 				lbl.modulate = target_col
 			lbl.outline_modulate = Color(0.0, 0.0, 0.0, 0.94)
 
-			if slot_node != null and has_3d_lobby:
+			if refresh_rings and slot_node != null and has_3d_lobby:
 				var chair_col: Color = tp._reg.get_team_color(zone_tid) if (fixed_zone and zone_tid > 0) else tcol
 				_apply_chair_ring_and_halo(seat, slot_node, lbl, chair_col, true, is_hov, tp._drag_active and seat == tp._drag_seat, false)
 		elif show_empty_chair:
 			if ui_font != null and lbl.font != ui_font:
 				lbl.font = ui_font
-			if slot_node != null and has_3d_lobby:
+			if refresh_rings and slot_node != null and has_3d_lobby:
 				var zone_full_humans: bool = _seat_zone_blocked_for_local(zone_tid, cap, local_id, participants)
 				var empty_col: Color = tp._reg.get_team_color(zone_tid) if zone_tid > 0 else Color(0.88, 0.88, 0.88)
 				_apply_chair_ring_and_halo(seat, slot_node, lbl, empty_col, false, is_hov, false, zone_full_humans)
@@ -797,9 +807,28 @@ func screen_to_lobby_drag_pos(mouse_pos: Vector2) -> Variant:
 	if hit == null:
 		return null
 	var world_hit: Vector3 = hit as Vector3
-	world_hit.x = clampf(world_hit.x, -7.5, 7.5)
+	var min_x: float = -7.5
+	var max_x: float = 7.5
+	var min_z: float = -2.0
+	var max_z: float = 18.0
+	if not tp._lobby_seat_rest_floor.is_empty():
+		var first_b: bool = true
+		for fp_b_v in tp._lobby_seat_rest_floor.values():
+			var fp_b: Vector3 = fp_b_v as Vector3
+			if first_b:
+				min_x = fp_b.x - 2.0
+				max_x = fp_b.x + 2.0
+				min_z = fp_b.z - 2.0
+				max_z = fp_b.z + 2.0
+				first_b = false
+			else:
+				min_x = minf(min_x, fp_b.x - 2.0)
+				max_x = maxf(max_x, fp_b.x + 2.0)
+				min_z = minf(min_z, fp_b.z - 2.0)
+				max_z = maxf(max_z, fp_b.z + 2.0)
+	world_hit.x = clampf(world_hit.x, min_x, max_x)
 	world_hit.y = clampf(world_hit.y, 0.65, 6.2)
-	world_hit.z = clampf(world_hit.z, -2.0, 18.0)
+	world_hit.z = clampf(world_hit.z, min_z, max_z)
 	return world_hit
 
 
@@ -1060,5 +1089,11 @@ func step_lobby(delta: float) -> void:
 				set_slot_pivot_pose(dnode as Node3D, tp._drag_seat, offset_vec, Vector3(tilt_x, yaw_y, tilt_z), Vector3(sxz, sy, sxz), 2.05)
 				apply_drag_dangling_pose()
 				broadcast_drag_pose_if_due(delta)
-	update_lobby_nametags()
+	_ring_refresh_accum += delta
+	var ring_sig: String = "%s|%d|%d" % [sig, tp._hovered_seat, tp._drag_seat if tp._drag_active else -1]
+	var refresh_rings: bool = _ring_refresh_accum >= 0.1 or ring_sig != _last_ring_state_sig
+	if refresh_rings:
+		_ring_refresh_accum = 0.0
+		_last_ring_state_sig = ring_sig
+	update_lobby_nametags(participants, refresh_rings)
 	animate_lobby_seats(delta)

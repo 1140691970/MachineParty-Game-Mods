@@ -265,8 +265,6 @@ func _recheck_minigame_load_gate(mg: Node, force_timeout: bool = false) -> void:
 				loaded.append(raw_id)
 			continue
 		if not active_peers.has(nid):
-			if not loaded.has(raw_id) and not loaded.has(nid):
-				loaded.append(raw_id)
 			continue
 		if not loaded.has(raw_id) and not loaded.has(nid):
 			missing_humans += 1
@@ -617,6 +615,12 @@ func _on_node_added(node: Node) -> void:
 			_net_perf.call("tune_synchronizer", node)
 		if _remote_smoother != null:
 			_remote_smoother.call("register_synchronizer", node)
+		return
+	if node is GPUParticles3D:
+		if _active_minigame != null and is_instance_valid(_active_minigame) and _net_perf != null:
+			var tier_now: int = int(_net_perf.call("effective_tier"))
+			if tier_now >= 2 or bool(_net_perf.call("is_low_end_mode")):
+				_net_perf.call_deferred("tune_particles", node, tier_now)
 		return
 	var sc: Script = node.get_script()
 	if sc == null:

@@ -203,7 +203,7 @@ class ChiselGauntletBrain extends BasePuzzleBrain:
 				nid = int(pres.get("network_id"))
 			actor.set("submitted", true)
 			if actor.has_method("solution_submitted_rpc"):
-				actor.call("solution_submitted_rpc", nid, solution)
+				actor.solution_submitted_rpc.rpc(nid, solution)
 			elif actor.has_signal("solution_submitted"):
 				actor.emit_signal("solution_submitted", nid, solution)
 			if actor.has_method("set_timer_label_text_rpc"):
@@ -538,7 +538,7 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 						_roll_next_puff(skill, timer_rush)
 						_state = ST_INHALE
 
-		if watchdog != null and watchdog.tick_stationary(snappedf(cig_left, 0.02), delta, not is_choking):
+		if watchdog != null and watchdog.tick_stationary(snappedf(cig_left, 0.02), delta, not is_choking and _state == ST_INHALE):
 			if _state != ST_INHALE and not is_choking and cig_left > 0.0:
 				_roll_next_puff(skill, true)
 				_state = ST_INHALE
@@ -580,7 +580,7 @@ class SmokeBreakBrain extends BasePuzzleBrain:
 			_finished_sent = true
 			_set_bot_inhaling(actor, false)
 			if ah != null and is_instance_valid(ah) and ah.has_method("cigarette_finished"):
-				var seat_idx: int = int(actor.get("player_seat")) if "player_seat" in actor else 0
+				var seat_idx: int = int(actor.get("active_player_seat_index")) if "active_player_seat_index" in actor else (int(actor.get("player_seat")) if "player_seat" in actor else 0)
 				ah.cigarette_finished.rpc(seat_idx)
 			if actor.has_method("set_finished_rpc"):
 				actor.set_finished_rpc.rpc(true)

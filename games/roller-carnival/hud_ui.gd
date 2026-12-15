@@ -334,7 +334,8 @@ func update_you_marker(stage: Node3D, delta: float) -> void:
 		you_marker.visible = false
 		return
 	var px := float(lp["x"])
-	var py := float(lp["y"]) + (lp["visual"] as Node3D).position.y
+	var vis_node: Node3D = lp.get("visual", null) as Node3D
+	var py: float = vis_node.position.y if (vis_node != null and is_instance_valid(vis_node)) else float(lp["y"])
 	var pz := float(lp["z"])
 	var h := 0.85 if bool(lp["crouching"]) else 1.55
 	var center := Vector3(px, py + h * 0.5, pz)

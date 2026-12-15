@@ -109,7 +109,7 @@ func _make_resonance_beam() -> Node3D:
 	mi.name = "BeamMesh"
 	mi.mesh = _get_beam_mesh()
 	mi.rotation.x = PI * 0.5
-	mi.material_override = _get_or_make_mat("res_beam", Color(0.35, 0.92, 1.0, 0.82), 3.2)
+	mi.material_override = _get_or_make_mat("res_beam", Color(0.35, 0.92, 1.0, 0.82), 3.2).duplicate() as StandardMaterial3D
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(mi)
 	return root

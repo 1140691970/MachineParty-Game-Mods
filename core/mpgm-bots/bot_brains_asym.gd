@@ -58,6 +58,7 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 
 	var _strafe_sign: float = 1.0
 	var _zigzag_cd: float = 0.0
+	var _hunters_buf: Array = []
 	var _crouch_cd: float = 0.0
 	var _crouch_hold: float = 0.0
 	var _recover_approach_t: float = 0.0
@@ -211,16 +212,16 @@ class DuckHuntDuckBrain extends BaseAsymBrain:
 		# Lateral laser/sightline dodge ONLY in open field (Z > -8.0); inside funnel go strictly to center corridor
 		var under_aim := false
 		if not in_tower_funnel and _detour_t <= 0.0:
-			var hunters: Array = []
+			_hunters_buf.clear()
 			var h_arr = game.get("_hunter_players")
 			if h_arr is Array and not (h_arr as Array).is_empty():
-				hunters.append_array(h_arr as Array)
+				_hunters_buf.append_array(h_arr as Array)
 			elif game.get("hunter_player") != null:
-				hunters.append(game.get("hunter_player"))
+				_hunters_buf.append(game.get("hunter_player"))
 
 			var best_threat_align := -1.0
 			var best_threat_perp := Vector3.ZERO
-			for h in hunters:
+			for h in _hunters_buf:
 				if not (h is Node3D) or not is_instance_valid(h):
 					continue
 				var cam = h.get("camera")
@@ -278,14 +279,23 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 	var _target_duck = null
 	var _aim_offset: Vector2 = Vector2.ZERO
 	var _laser_active: bool = false
+	var _los_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
+	var _los_excl: Array[RID] = []
+	var _los_cache_duck_id: int = 0
+	var _los_cache_val: bool = true
+	var _los_cache_until_ms: int = 0
 
 	func _aim_point_for_duck(duck: Node3D) -> Vector3:
 		var is_crouching: bool = "is_crouching" in duck and bool(duck.get("is_crouching"))
 		return duck.global_position + Vector3(0.0, 0.55 if is_crouching else 0.95, 0.0)
 
-	func _has_line_of_sight(actor: Node3D, duck: Node3D, game: Node) -> bool:
+	func _has_line_of_sight(actor: Node3D, duck: Node3D, game: Node, force: bool = false) -> bool:
 		if not is_instance_valid(actor) or not is_instance_valid(duck):
 			return false
+		var did: int = duck.get_instance_id()
+		var now_ms: int = Time.get_ticks_msec()
+		if not force and did == _los_cache_duck_id and now_ms < _los_cache_until_ms:
+			return _los_cache_val
 		var world := actor.get_world_3d()
 		if world == null or world.direct_space_state == null:
 			return false
@@ -295,31 +305,38 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 		if l_ray is Node3D and is_instance_valid(l_ray):
 			origin = (l_ray as Node3D).global_position
 		var aim_pt := _aim_point_for_duck(duck)
-		var query := PhysicsRayQueryParameters3D.create(origin, aim_pt)
+		_los_query.from = origin
+		_los_query.to = aim_pt
 		if l_ray is RayCast3D and is_instance_valid(l_ray):
-			query.collision_mask = (l_ray as RayCast3D).collision_mask
-			query.collide_with_areas = (l_ray as RayCast3D).collide_with_areas
-			query.collide_with_bodies = (l_ray as RayCast3D).collide_with_bodies
+			_los_query.collision_mask = (l_ray as RayCast3D).collision_mask
+			_los_query.collide_with_areas = (l_ray as RayCast3D).collide_with_areas
+			_los_query.collide_with_bodies = (l_ray as RayCast3D).collide_with_bodies
 		else:
-			query.collide_with_areas = true
-			query.collide_with_bodies = true
+			_los_query.collide_with_areas = true
+			_los_query.collide_with_bodies = true
+		_los_excl.clear()
 		if actor is CollisionObject3D:
-			query.exclude = [(actor as CollisionObject3D).get_rid()]
-		var hit: Dictionary = world.direct_space_state.intersect_ray(query)
+			_los_excl.append((actor as CollisionObject3D).get_rid())
+		_los_query.exclude = _los_excl
+		var hit: Dictionary = world.direct_space_state.intersect_ray(_los_query)
+		var visible_res: bool = false
 		if hit.is_empty():
-			return true
-		var collider = hit.get("collider", null)
-		if collider == duck:
-			return true
-		if collider is Node and duck.is_ancestor_of(collider as Node):
-			return true
-		# Also accept hitting another alive duck's hitbox rather than static cover
-		var ducks = game.get("duck_players")
-		if collider is Node and ducks is Dictionary:
-			for d in (ducks as Dictionary).values():
-				if d is Node and is_instance_valid(d) and (collider == d or (d as Node).is_ancestor_of(collider as Node)):
-					return true
-		return false
+			visible_res = true
+		else:
+			var collider = hit.get("collider", null)
+			if collider == duck or (collider is Node and duck.is_ancestor_of(collider as Node)):
+				visible_res = true
+			else:
+				var ducks = game.get("duck_players")
+				if collider is Node and ducks is Dictionary:
+					for d in (ducks as Dictionary).values():
+						if d is Node and is_instance_valid(d) and (collider == d or (d as Node).is_ancestor_of(collider as Node)):
+							visible_res = true
+							break
+		_los_cache_duck_id = did
+		_los_cache_val = visible_res
+		_los_cache_until_ms = now_ms + 100 + ((_bot_num * 17) % 30)
+		return visible_res
 
 	func _pick_duck(actor: Node3D, game: Node):
 		var ducks = game.get("duck_players")
@@ -342,7 +359,7 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 				continue
 			var d3 := d as Node3D
 			var sc: float = d3.global_position.z + float(hp) * 8.0
-			if _has_line_of_sight(actor, d3, game):
+			if _has_line_of_sight(actor, d3, game, true):
 				if sc < best_visible_score:
 					best_visible_score = sc
 					best_visible = d
@@ -373,7 +390,6 @@ class DuckHuntHunterBrain extends BaseAsymBrain:
 				actor.call("update_laser")
 			if l_ray is RayCast3D and is_instance_valid(l_ray):
 				var ray := l_ray as RayCast3D
-				ray.force_raycast_update()
 				var dist: float = 180.0
 				if ray.is_colliding():
 					dist = maxf(0.5, ray.global_position.distance_to(ray.get_collision_point()))
@@ -557,6 +573,10 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 	var _flee_target: Vector3 = Vector3.ZERO
 	var _has_flee_target: bool = false
 	var _survivor_light_off_done: bool = false
+	var _los_query: PhysicsRayQueryParameters3D = PhysicsRayQueryParameters3D.new()
+	var _los_excl: Array[RID] = []
+	var _los_cache: Dictionary = {} # key -> [bool, expire_ms]
+	var _last_claims_prune_ms: int = 0
 
 	func _init(prof: Dictionary, wd, bot_number: int = 1) -> void:
 		super._init(prof, wd, bot_number)
@@ -579,7 +599,17 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 		if not game.has_meta(_META_CLAIMS):
 			game.set_meta(_META_CLAIMS, {})
 		var c = game.get_meta(_META_CLAIMS)
-		return c as Dictionary if c is Dictionary else {}
+		var claims: Dictionary = c as Dictionary if c is Dictionary else {}
+		var now_ms: int = Time.get_ticks_msec()
+		if now_ms >= _last_claims_prune_ms and not claims.is_empty():
+			_last_claims_prune_ms = now_ms + 500
+			for raw_id in claims.keys().duplicate():
+				var obj = instance_from_id(int(raw_id))
+				if obj == null or not is_instance_valid(obj) or not (obj is Node) or not (obj as Node).is_inside_tree():
+					claims.erase(raw_id)
+				elif ("is_alive" in obj and not bool(obj.get("is_alive"))) or ("active" in obj and not bool(obj.get("active"))):
+					claims.erase(raw_id)
+		return claims
 
 	func _set_claim(actor: Node3D, game: Node, key: String, val: int) -> void:
 		var claims := _get_claims(game)
@@ -725,7 +755,7 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 			for p in (players_dict as Dictionary).values():
 				if p == null or not is_instance_valid(p) or p == actor or targets.has(p):
 					continue
-				if p is Node3D and _xz((p as Node3D).global_position - pos).length() <= 2.15 and _has_line_of_sight(actor, p as Node3D):
+				if p is Node3D and _xz((p as Node3D).global_position - pos).length() <= 2.15 and _has_line_of_sight(actor, p as Node3D, true):
 					targets.append(p)
 
 		for victim in targets:
@@ -739,31 +769,41 @@ class KnifeOfficeBrain extends BaseAsymBrain:
 				victim.infected_rpc.rpc(my_id)
 		return true
 
-	func _has_line_of_sight(actor: Node3D, target: Node3D) -> bool:
+	func _has_line_of_sight(actor: Node3D, target: Node3D, force: bool = false) -> bool:
+		var now_ms: int = Time.get_ticks_msec()
+		var cache_key: String = "%d>%d" % [actor.get_instance_id(), target.get_instance_id()]
+		if not force and _los_cache.has(cache_key):
+			var rec: Array = _los_cache[cache_key] as Array
+			if now_ms < int(rec[1]):
+				return bool(rec[0])
 		var world := actor.get_world_3d()
 		if world == null:
 			return true
 		var space := world.direct_space_state
 		if space == null:
 			return true
-		var from_pos := actor.global_position + Vector3(0.0, 1.0, 0.0)
-		var to_pos := target.global_position + Vector3(0.0, 1.0, 0.0)
-		var query := PhysicsRayQueryParameters3D.create(from_pos, to_pos)
-		var excl: Array[RID] = []
+		_los_query.from = actor.global_position + Vector3(0.0, 1.0, 0.0)
+		_los_query.to = target.global_position + Vector3(0.0, 1.0, 0.0)
+		_los_excl.clear()
 		if actor is CollisionObject3D:
-			excl.append((actor as CollisionObject3D).get_rid())
+			_los_excl.append((actor as CollisionObject3D).get_rid())
 		if target is CollisionObject3D:
-			excl.append((target as CollisionObject3D).get_rid())
-		query.exclude = excl
-		query.collide_with_areas = false
-		query.collide_with_bodies = true
-		var hit := space.intersect_ray(query)
+			_los_excl.append((target as CollisionObject3D).get_rid())
+		_los_query.exclude = _los_excl
+		_los_query.collide_with_areas = false
+		_los_query.collide_with_bodies = true
+		var hit := space.intersect_ray(_los_query)
+		var res: bool = false
 		if hit.is_empty():
-			return true
-		var collider = hit.get("collider", null)
-		if collider == target or (collider is Node and target.is_ancestor_of(collider as Node)):
-			return true
-		return false
+			res = true
+		else:
+			var collider = hit.get("collider", null)
+			if collider == target or (collider is Node and target.is_ancestor_of(collider as Node)):
+				res = true
+		if _los_cache.size() > 32:
+			_los_cache.clear()
+		_los_cache[cache_key] = [res, now_ms + 100 + ((_bot_num * 19) % 40)]
+		return res
 
 	func _pick_searchable(actor: Node3D, game: Node):
 		var pool = game.get("_mpgm_searchables")

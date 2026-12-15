@@ -270,11 +270,13 @@ func reset_lobby_state() -> void:
 	tp._drag.cancel_lobby_drag()
 	tp._pending_swap_requests.clear()
 	tp._incoming_swap_from = 0
+	tp._hud_wins.clear()
 	tp.locked = false
 	tp._hovered_seat = -1
 	tp._last_roster_sig = ""
 	tp._reg.publish_state()
 	tp._drag.update_lobby_nametags()
+	tp._hud.refresh_hud(true)
 
 
 func set_team_format(new_fmt: int) -> void:
@@ -370,26 +372,10 @@ func assign_balanced_order(participants: Array[Dictionary], do_shuffle: bool) ->
 			ids[i] = ids[j]
 			ids[j] = tmp
 	tp.teams.clear()
-	if not do_shuffle and (tp.team_format in [tp.FORMAT_DUO, tp.FORMAT_SQUAD, tp.FORMAT_TRIO]):
-		var resolved := resolved_lobby_seats()
-		var seats: Array = resolved["seats"]
-		var total_seats: int = seats.size()
-		if total_seats > 0:
-			for nid in ids:
-				var sidx: int = seats.find(nid)
-				if sidx >= 0:
-					var zt: int = tp._reg.seat_zone_team(sidx, total_seats)
-					if zt >= 1 and zt <= tp.team_count:
-						tp.teams[nid] = zt
-		for nid in ids:
-			if not tp.teams.has(nid):
-				tp.teams[nid] = tp._reg.smallest_team(nid)
-	else:
-		for i in range(ids.size()):
-			tp.teams[ids[i]] = (i % tp.team_count) + 1
-		if do_shuffle and (tp.team_format in [tp.FORMAT_DUO, tp.FORMAT_SQUAD, tp.FORMAT_TRIO]):
-			if arrange_seats_for_teams(participants):
-				sync_bots_to_seat_zones()
+	for i in range(ids.size()):
+		tp.teams[ids[i]] = (i % tp.team_count) + 1
+	if tp.team_format in [tp.FORMAT_DUO, tp.FORMAT_SQUAD, tp.FORMAT_TRIO]:
+		arrange_seats_for_teams(participants)
 
 
 func cycle_team_mode() -> void:
@@ -700,6 +686,17 @@ func swap_lobby_seats(from_seat: int, from_id: int, to_seat: int, to_id: int) ->
 				sm[k] = -1
 		sm[from_seat] = to_id
 	else:
+		var bot_mod: Node = lobby_bots_mod()
+		if bot_mod != null and (bot_mod.get("bots") is Dictionary):
+			var bots_dict: Dictionary = bot_mod.get("bots") as Dictionary
+			if bots_dict.has(from_id) and bots_dict.has(to_id):
+				var reordered: Dictionary = {}
+				for bk in bots_dict.keys():
+					var swap_k = to_id if int(bk) == from_id else (from_id if int(bk) == to_id else bk)
+					reordered[swap_k] = bots_dict[swap_k]
+				bots_dict.clear()
+				for rk in reordered.keys():
+					bots_dict[rk] = reordered[rk]
 		return
 	_commit_lobby_seat_map(sm)
 
@@ -1006,7 +1003,7 @@ func apply_sync_teams(count: int, mapping: Dictionary, fmt: int = -1, wins: Dict
 		tp._incoming_swap_from = 0
 		tp._incoming_swap_name = ""
 		tp._incoming_swap_expires = 0.0
-	elif not wins.is_empty():
+	else:
 		tp._hud_wins.clear()
 		for wk in wins.keys():
 			tp._hud_wins[int(wk)] = int(wins[wk])

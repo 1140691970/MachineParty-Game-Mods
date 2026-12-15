@@ -54,6 +54,8 @@ func _finish_register(sync: MultiplayerSynchronizer, iid: int) -> void:
 		var target_node: Node = root_node if (node_rel.is_empty() or node_rel == ".") else root_node.get_node_or_null(NodePath(node_rel))
 		if not (target_node is Node3D) or not is_instance_valid(target_node):
 			continue
+		if target_node is RigidBody3D and not (target_node as RigidBody3D).freeze:
+			continue
 		var target_n3: Node3D = target_node as Node3D
 
 		if prop0 == "position" and prop1 == "":
@@ -266,38 +268,39 @@ func step(delta: float) -> void:
 					vel = vel.lerp(Vector3.ZERO, clampf(dt * 12.0, 0.0, 1.0))
 					tr["vel"] = vel
 				var aim_pos: Vector3 = target_pos + vel * lookahead_t
-				if disp_pos.distance_squared_to(aim_pos) <= POS_EPSILON_SQ:
-					disp_pos = target_pos
-				else:
-					disp_pos = disp_pos.lerp(aim_pos, alpha_pos)
-				tr["display"] = disp_pos
-				node3d.position = disp_pos
+				var next_disp: Vector3 = target_pos if disp_pos.distance_squared_to(aim_pos) <= POS_EPSILON_SQ else disp_pos.lerp(aim_pos, alpha_pos)
+				if next_disp.distance_squared_to(disp_pos) > POS_EPSILON_SQ or cur_pos.distance_squared_to(next_disp) > POS_EPSILON_SQ:
+					tr["display"] = next_disp
+					node3d.position = next_disp
 			elif kind == "rot":
 				var disp_r: Vector3 = tr["display"] as Vector3
 				var targ_r: Vector3 = tr["target"] as Vector3
-				disp_r.x = lerp_angle(disp_r.x, targ_r.x, alpha_rot)
-				disp_r.y = lerp_angle(disp_r.y, targ_r.y, alpha_rot)
-				disp_r.z = lerp_angle(disp_r.z, targ_r.z, alpha_rot)
-				tr["display"] = disp_r
-				node3d.rotation = disp_r
+				if absf(angle_difference(disp_r.x, targ_r.x)) > ROT_EPSILON or absf(angle_difference(disp_r.y, targ_r.y)) > ROT_EPSILON or absf(angle_difference(disp_r.z, targ_r.z)) > ROT_EPSILON:
+					disp_r.x = lerp_angle(disp_r.x, targ_r.x, alpha_rot)
+					disp_r.y = lerp_angle(disp_r.y, targ_r.y, alpha_rot)
+					disp_r.z = lerp_angle(disp_r.z, targ_r.z, alpha_rot)
+					tr["display"] = disp_r
+					node3d.rotation = disp_r
 			elif kind == "rot_y":
 				var disp_y: float = float(tr["display"])
 				var targ_y: float = float(tr["target"])
 				if absf(angle_difference(disp_y, targ_y)) > ROT_EPSILON:
 					disp_y = lerp_angle(disp_y, targ_y, alpha_rot)
-				else:
-					disp_y = targ_y
-				tr["display"] = disp_y
-				node3d.rotation.y = disp_y
+					tr["display"] = disp_y
+					node3d.rotation.y = disp_y
+				elif absf(angle_difference(node3d.rotation.y, targ_y)) > ROT_EPSILON:
+					tr["display"] = targ_y
+					node3d.rotation.y = targ_y
 			elif kind == "rot_x":
 				var disp_x: float = float(tr["display"])
 				var targ_x: float = float(tr["target"])
 				if absf(angle_difference(disp_x, targ_x)) > ROT_EPSILON:
 					disp_x = lerp_angle(disp_x, targ_x, alpha_rot)
-				else:
-					disp_x = targ_x
-				tr["display"] = disp_x
-				node3d.rotation.x = disp_x
+					tr["display"] = disp_x
+					node3d.rotation.x = disp_x
+				elif absf(angle_difference(node3d.rotation.x, targ_x)) > ROT_EPSILON:
+					tr["display"] = targ_x
+					node3d.rotation.x = targ_x
 
 	for sid in stale_ids:
 		_entries.erase(sid)

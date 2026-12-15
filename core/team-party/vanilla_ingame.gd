@@ -3,43 +3,8 @@ extends RefCounted
 ## Official/vanilla minigame lifecycle hooks, early team victory, 3D badges/rings, and shove filtering.
 
 var tp: Node
-
-
-class _DiscoBrainTeamWrapper:
-	var _inner
-	var _tp: Node
-
-	func _init(inner, tp_node: Node) -> void:
-		_inner = inner
-		_tp = tp_node
-
-	func tick(actor, arena, number: int, delta: float) -> void:
-		if _inner == null:
-			return
-		if _tp == null or not is_instance_valid(_tp) or not bool(_tp.call("is_team_mode_active")) or arena == null:
-			_inner.tick(actor, arena, number, delta)
-			return
-		var ap = arena.get("active_players") if (&"active_players" in arena) else null
-		if not (ap is Dictionary):
-			_inner.tick(actor, arena, number, delta)
-			return
-		var active_dict: Dictionary = ap as Dictionary
-		var my_id: int = int(_tp.call("_presence_network_id", actor.get(&"player_presence")))
-		if my_id == 0:
-			_inner.tick(actor, arena, number, delta)
-			return
-		var saved: Dictionary = {}
-		for k in active_dict.keys():
-			var other = active_dict[k]
-			if other != null and other != actor and is_instance_valid(other) and (&"player_presence" in other):
-				var other_id: int = int(_tp.call("_presence_network_id", other.get(&"player_presence")))
-				if other_id != 0 and bool(_tp.call("are_teammates", my_id, other_id)):
-					saved[k] = other
-		for k in saved.keys():
-			active_dict.erase(k)
-		_inner.tick(actor, arena, number, delta)
-		for k in saved.keys():
-			active_dict[k] = saved[k]
+var _shared_ring_mesh: TorusMesh = null
+var _shared_ring_mats: Dictionary = {}
 
 
 func _init(owner: Node) -> void:
@@ -62,7 +27,18 @@ func on_game_exiting() -> void:
 	tp.locked = false
 	for rec in tp._tracked_actors.values():
 		cleanup_actor_record(rec)
-	tp._tracked_actors.clear()
+func on_game_exiting() -> void:
+	tp.game = null
+	tp.current_minigame = null
+	tp._minigame_synced = false
+	tp._early_win_triggered = false
+	tp._initial_teams_seen.clear()
+	tp._hud_wins.clear()
+	tp._pending_actors.clear()
+	for key in tp._tracked_actors.keys():
+		var rec: Dictionary = tp._tracked_actors[key]
+		cleanup_actor_record(rec)
+		tp._tracked_actors.erase(key)
 	tp._hud.hide_hud()
 
 
@@ -151,16 +127,13 @@ func check_vanilla_early_team_victory() -> void:
 		return
 	if (&"finished" in mg and bool(mg.get(&"finished"))) or (&"game_end" in mg and bool(mg.get(&"game_end"))):
 		return
-	var ap = mg.get("active_players")
-	if not (ap is Dictionary):
-		return
-	var active_dict: Dictionary = ap as Dictionary
-	if active_dict.size() < 2:
+	var alive_ids: Array[int] = extract_alive_ids(mg)
+	if alive_ids.size() < 2:
 		return
 
 	var active_teams: Dictionary = {}
-	for raw_nid in active_dict.keys():
-		var tid: int = tp._reg.get_team(int(raw_nid))
+	for nid in alive_ids:
+		var tid: int = tp._reg.get_team(nid)
 		if tid > 0:
 			active_teams[tid] = true
 			tp._initial_teams_seen[tid] = true
@@ -179,13 +152,10 @@ func trigger_vanilla_team_win(mg: Node) -> void:
 		return
 	if (&"finished" in mg and bool(mg.get(&"finished"))) or (&"game_end" in mg and bool(mg.get(&"game_end"))):
 		return
-	var ap = mg.get("active_players")
-	if not (ap is Dictionary):
-		return
-	var active_dict: Dictionary = ap as Dictionary
+	var alive_ids: Array[int] = extract_alive_ids(mg)
 	var active_teams: Dictionary = {}
-	for raw_nid in active_dict.keys():
-		var tid: int = tp._reg.get_team(int(raw_nid))
+	for nid in alive_ids:
+		var tid: int = tp._reg.get_team(nid)
 		if tid > 0:
 			active_teams[tid] = true
 	if active_teams.size() > 1:
@@ -206,10 +176,17 @@ func trigger_vanilla_team_win(mg: Node) -> void:
 
 	for i in range(dead_list.size()):
 		pscores[dead_list[i]] = i
-	var top_score: int = int(mg.get("player_count")) if &"player_count" in mg else (dead_list.size() + active_dict.size())
+	var top_score: int = int(mg.get("player_count")) if &"player_count" in mg else (dead_list.size() + alive_ids.size())
 	top_score = maxi(1, top_score)
-	for raw_nid in active_dict.keys():
-		pscores[raw_nid] = top_score
+	for nid in alive_ids:
+		pscores[nid] = top_score
+
+	var synced_scores: Dictionary = tp._reg.compute_team_synchronized_scores(pscores, alive_ids)
+	for sk in synced_scores.keys():
+		pscores[sk] = int(synced_scores[sk])
+	tp._minigame_synced = true
+	mg.set_meta(&"mpm_team_scores_applied", true)
+	tp._hud.record_team_win(pscores, mg)
 
 	if mg.has_method("calculate_score") and mg.has_method("finish_game"):
 		mg.player_scores_finalized.emit(pscores)
@@ -275,14 +252,19 @@ func find_actor_label(actor: Node3D) -> Label3D:
 	return null
 
 
-func track_actor(actor: Node3D) -> void:
+func track_actor(actor: Node3D, allow_retry: bool = true) -> void:
 	if actor == null or not is_instance_valid(actor) or not actor.is_inside_tree():
-		return
-	var nid: int = presence_network_id(actor.get(&"player_presence"))
-	if nid == 0:
 		return
 	var key: int = actor.get_instance_id()
 	if tp._tracked_actors.has(key):
+		return
+	var nid: int = presence_network_id(actor.get(&"player_presence"))
+	if nid == 0:
+		if allow_retry:
+			for p in tp._pending_actors:
+				if p.get("actor", null) == actor:
+					return
+			tp._pending_actors.append({"actor": actor, "elapsed": 0.0})
 		return
 	if is_first_person_rig(actor):
 		return
@@ -390,11 +372,16 @@ func sync_actor_visual(rec: Dictionary) -> void:
 		if is_instance_valid(badge) and badge is Label3D:
 			var b3: Label3D = badge as Label3D
 			var show_badge: bool = (not label_shows_text) or (float(rec.get("age", 99.0)) < 3.5)
-			b3.visible = show_badge
-			b3.text = "▼ %s" % tp._reg.get_team_tag(tid)
-			b3.modulate = tcol
+			if b3.visible != show_badge:
+				b3.visible = show_badge
+			var btxt: String = "▼ %s" % tp._reg.get_team_tag(tid)
+			if b3.text != btxt:
+				b3.text = btxt
+			if not b3.modulate.is_equal_approx(tcol):
+				b3.modulate = tcol
 	elif is_instance_valid(badge) and badge is Label3D:
-		(badge as Label3D).visible = false
+		if (badge as Label3D).visible:
+			(badge as Label3D).visible = false
 
 	var ring = rec.get("ring", null)
 	if tid > 0 and alive:
@@ -403,12 +390,37 @@ func sync_actor_visual(rec: Dictionary) -> void:
 			rec["ring"] = ring
 		if is_instance_valid(ring) and ring is MeshInstance3D:
 			var rmesh := ring as MeshInstance3D
-			rmesh.visible = true
-			var rmat := rmesh.material_override as StandardMaterial3D
-			if rmat != null:
-				rmat.albedo_color = Color(tcol.r, tcol.g, tcol.b, 0.72)
+			if not rmesh.visible:
+				rmesh.visible = true
+			var desired_mat: StandardMaterial3D = _get_shared_ring_material(tid)
+			if rmesh.material_override != desired_mat:
+				rmesh.material_override = desired_mat
 	elif is_instance_valid(ring) and ring is MeshInstance3D:
-		(ring as MeshInstance3D).visible = false
+		if (ring as MeshInstance3D).visible:
+			(ring as MeshInstance3D).visible = false
+
+
+func _get_shared_ring_mesh() -> TorusMesh:
+	if _shared_ring_mesh == null:
+		var torus := TorusMesh.new()
+		torus.inner_radius = 0.48
+		torus.outer_radius = 0.58
+		torus.rings = 20
+		torus.ring_segments = 4
+		_shared_ring_mesh = torus
+	return _shared_ring_mesh
+
+
+func _get_shared_ring_material(tid: int) -> StandardMaterial3D:
+	if _shared_ring_mats.has(tid) and _shared_ring_mats[tid] is StandardMaterial3D:
+		return _shared_ring_mats[tid] as StandardMaterial3D
+	var mat := StandardMaterial3D.new()
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var tcol: Color = tp._reg.get_team_color(tid)
+	mat.albedo_color = Color(tcol.r, tcol.g, tcol.b, 0.72)
+	_shared_ring_mats[tid] = mat
+	return mat
 
 
 func ensure_actor_team_ring(actor: Node3D, tid: int) -> MeshInstance3D:
@@ -420,20 +432,10 @@ func ensure_actor_team_ring(actor: Node3D, tid: int) -> MeshInstance3D:
 	var ring := MeshInstance3D.new()
 	ring.name = "MpmTeamRing"
 	ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	var torus := TorusMesh.new()
-	torus.inner_radius = 0.48
-	torus.outer_radius = 0.58
-	torus.rings = 20
-	torus.ring_segments = 4
-	ring.mesh = torus
+	ring.mesh = _get_shared_ring_mesh()
 	ring.scale = Vector3(1.0, 0.14, 1.0)
 	ring.position = Vector3(0.0, 0.04, 0.0)
-	var mat := StandardMaterial3D.new()
-	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var tcol: Color = tp._reg.get_team_color(tid)
-	mat.albedo_color = Color(tcol.r, tcol.g, tcol.b, 0.72)
-	ring.material_override = mat
+	ring.material_override = _get_shared_ring_material(tid)
 	actor.add_child(ring)
 	return ring
 
@@ -460,10 +462,6 @@ func step_physics() -> void:
 		var actor = rec.get("actor", null)
 		if actor == null or not is_instance_valid(actor):
 			continue
-		if (actor as Node).has_meta(&"lobby_bots_disco_brain"):
-			var brain = (actor as Node).get_meta(&"lobby_bots_disco_brain")
-			if brain != null and not (brain is _DiscoBrainTeamWrapper):
-				(actor as Node).set_meta(&"lobby_bots_disco_brain", _DiscoBrainTeamWrapper.new(brain, tp))
 		if not bool(rec["has_shove"]):
 			continue
 		var prox = actor.get(&"players_in_shove_proximity")
@@ -480,13 +478,25 @@ func step_physics() -> void:
 
 
 func step_actors(delta: float) -> void:
+	if not tp._pending_actors.is_empty():
+		for i in range(tp._pending_actors.size() - 1, -1, -1):
+			var p: Dictionary = tp._pending_actors[i]
+			var pa = p.get("actor", null)
+			var elapsed: float = float(p.get("elapsed", 0.0)) + delta
+			if pa == null or not is_instance_valid(pa) or not (pa as Node).is_inside_tree() or elapsed > 3.0:
+				tp._pending_actors.remove_at(i)
+				continue
+			p["elapsed"] = elapsed
+			if presence_network_id((pa as Node).get(&"player_presence")) != 0:
+				tp._pending_actors.remove_at(i)
+				track_actor(pa as Node3D, false)
 	if tp._tracked_actors.is_empty():
 		return
 	var stale: Array = []
 	for key in tp._tracked_actors.keys():
 		var rec: Dictionary = tp._tracked_actors[key]
 		var actor = rec.get("actor", null)
-		if actor == null or not is_instance_valid(actor) or not (actor as Node).is_inside_tree():
+		if actor == null or not is_instance_valid(actor) or not (actor as Node).is_inside_tree() or is_first_person_rig(actor as Node3D):
 			stale.append(key)
 		else:
 			rec["age"] = float(rec.get("age", 0.0)) + delta

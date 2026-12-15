@@ -40,17 +40,39 @@ class BaseSpatialBrain:
 		if vis is Node3D and is_instance_valid(vis):
 			(vis as Node3D).rotation.y = atan2(-flat.x, -flat.z)
 
+	func _are_teammates(a: Node, b: Node) -> bool:
+		if a == null or b == null or a == b or not Engine.has_meta(&"mpm_team_party"):
+			return false
+		var tp_meta = Engine.get_meta(&"mpm_team_party")
+		if not (tp_meta is Dictionary) or not bool((tp_meta as Dictionary).get("enabled", false)):
+			return false
+		var pa = a.get("player_presence") if "player_presence" in a else null
+		var pb = b.get("player_presence") if "player_presence" in b else null
+		if pa == null or pb == null or not ("network_id" in pa) or not ("network_id" in pb):
+			return false
+		var tp_node = (tp_meta as Dictionary).get("node", null)
+		if tp_node != null and is_instance_valid(tp_node) and tp_node.has_method("are_teammates"):
+			return bool(tp_node.call("are_teammates", int(pa.get("network_id")), int(pb.get("network_id"))))
+		return false
+
 	func _nearest_rival(actor: Node3D, game: Node, max_dist: float = 999.0):
-		var players_dict = game.get("active_players") if game != null else null
-		if not (players_dict is Dictionary):
+		var players_raw = game.get("active_players") if game != null else null
+		var pool: Array = []
+		if players_raw is Dictionary:
+			pool = (players_raw as Dictionary).values()
+		elif players_raw is Array:
+			pool = players_raw as Array
+		else:
 			return null
 		var pos := actor.global_position
 		var best = null
 		var best_d2 := max_dist * max_dist
-		for p in (players_dict as Dictionary).values():
+		for p in pool:
 			if p == null or not is_instance_valid(p) or p == actor:
 				continue
 			if "active" in p and not bool(p.get("active")):
+				continue
+			if _are_teammates(actor, p):
 				continue
 			var d2 := pos.distance_squared_to((p as Node3D).global_position)
 			if d2 < best_d2:
@@ -73,16 +95,22 @@ class BaseSpatialBrain:
 			return
 		var prox: Array = raw_prox as Array
 		prox.clear()
-		var players_dict = game.get("active_players") if game != null else null
-		var active_map: Dictionary = players_dict as Dictionary if players_dict is Dictionary else {}
+		var players_raw = game.get("active_players") if game != null else null
+		var active_map: Dictionary = players_raw as Dictionary if players_raw is Dictionary else {}
+		var active_arr: Array = players_raw as Array if players_raw is Array else []
 		for body in area.get_overlapping_bodies():
 			if body is CharacterBody3D and body != actor and (not ("active" in body) or bool(body.get("active"))):
+				if _are_teammates(actor, body):
+					continue
 				var pres = body.get("player_presence") if "player_presence" in body else null
 				var body_ok: bool = false
-				if pres != null and is_instance_valid(pres) and "network_id" in pres:
-					body_ok = active_map.has(int(pres.get("network_id")))
-				elif not active_map.is_empty():
-					body_ok = active_map.values().has(body)
+				if not active_map.is_empty():
+					if pres != null and is_instance_valid(pres) and "network_id" in pres:
+						body_ok = active_map.has(int(pres.get("network_id")))
+					else:
+						body_ok = active_map.values().has(body)
+				elif not active_arr.is_empty():
+					body_ok = active_arr.has(body)
 				if body_ok:
 					prox.append(body)
 
@@ -168,21 +196,26 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 		return MODE_SWEEP
 
 	func _find_human_leader(actor: Node3D, game: Node, fwd: Vector3) -> Node3D:
-		var players_dict = game.get("active_players")
-		if not (players_dict is Dictionary):
+		var players_raw = game.get("active_players")
+		var pool: Array = []
+		if players_raw is Dictionary:
+			pool = (players_raw as Dictionary).values()
+		elif players_raw is Array:
+			pool = players_raw as Array
+		else:
 			return null
 		var pos := actor.global_position
 		var best_human: Node3D = null
 		var best_human_score: float = INF
 		var best_any: Node3D = null
 		var best_any_score: float = INF
-		for pid_key in (players_dict as Dictionary).keys():
-			var pid: int = int(pid_key)
-			var other = (players_dict as Dictionary)[pid_key]
+		for other in pool:
 			if other == actor or not (other is Node3D) or not is_instance_valid(other):
 				continue
 			if "active" in other and not bool(other.get("active")):
 				continue
+			var pres = other.get("player_presence") if "player_presence" in other else null
+			var pid: int = int(pres.get("network_id")) if (pres != null and is_instance_valid(pres) and "network_id" in pres) else 0
 			var opos := (other as Node3D).global_position
 			var rel := _xz(opos - pos)
 			var ahead: float = rel.dot(fwd)
@@ -444,15 +477,19 @@ class ExplodingCollarBrain extends BaseSpatialBrain:
 			steer += fwd * 1.4
 
 		# Soft player separation to reduce clump-stalling
-		var players_dict = game.get("active_players")
-		if players_dict is Dictionary:
-			for other in (players_dict as Dictionary).values():
-				if other == actor or not (other is Node3D) or not is_instance_valid(other):
-					continue
-				var sep := _xz(pos - (other as Node3D).global_position)
-				var sd := sep.length()
-				if sd > 0.01 and sd < 1.05:
-					steer += (sep / sd) * 0.6
+		var players_raw = game.get("active_players")
+		var sep_pool: Array = []
+		if players_raw is Dictionary:
+			sep_pool = (players_raw as Dictionary).values()
+		elif players_raw is Array:
+			sep_pool = players_raw as Array
+		for other in sep_pool:
+			if other == actor or not (other is Node3D) or not is_instance_valid(other):
+				continue
+			var sep := _xz(pos - (other as Node3D).global_position)
+			var sd := sep.length()
+			if sd > 0.01 and sd < 1.05:
+				steer += (sep / sd) * 0.6
 
 		var move_dir := _safe_dir(steer)
 		move_dir = _apply_watchdog(actor, move_dir, delta, false)
@@ -476,6 +513,8 @@ class EscalatorPitBrain extends BaseSpatialBrain:
 			return
 		var active_p = gi.get("active_players")
 		if active_p is Dictionary and (active_p as Dictionary).size() <= 1:
+			return
+		elif active_p is Array and (active_p as Array).size() <= 1:
 			return
 
 		var esc_speed: float = float(actor.get("escalator_speed")) if "escalator_speed" in actor else 0.5
@@ -531,7 +570,7 @@ class DiscoDodgeBrain extends BaseSpatialBrain:
 		var ts: float = maxf(0.01, float(arena.get("tile_size")))
 		var rows: float = float(arena.get("tile_rows"))
 		var cols: float = float(arena.get("tile_columns"))
-		return Vector2i(floori(pos.x / ts + rows * 0.5), floori(pos.z / ts + cols * 0.5))
+		return Vector2i(floori(pos.x / ts + cols * 0.5), floori(pos.z / ts + rows * 0.5))
 
 	func _tile_at(arena: Node, idx: Vector2i):
 		var raw = arena.get("tiles")
@@ -677,7 +716,9 @@ class DiscoDodgeBrain extends BaseSpatialBrain:
 
 		var dir := _xz(_waypoint - actor.global_position)
 		var desired := dir.normalized() if dir.length() > 0.16 else Vector3.ZERO
-		desired = _apply_watchdog(actor, desired, delta, false)
+		var cur_tile = _tile_at(arena, _cell(arena, actor.global_position))
+		var standing_safe: bool = desired == Vector3.ZERO and _solid(cur_tile) and (_known_symbol < 0 or int(cur_tile.get("symbol_index")) == _known_symbol)
+		desired = _apply_watchdog(actor, desired, delta, standing_safe)
 		_desired_move = desired
 		apply_inputs(actor)
 
@@ -868,6 +909,8 @@ class TrainRaceBrain extends BaseSpatialBrain:
 				_target_nook = null
 		elif not need_shelter:
 			move_dir = _apply_watchdog(actor, Vector3(0.0, 0.0, _patrol_dir), delta, false)
+		else:
+			_apply_watchdog(actor, Vector3.ZERO, delta, true)
 
 		_desired_move = move_dir
 		apply_inputs(actor)
@@ -906,10 +949,12 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 		return _cached_junks
 
 	func _nearest_platform_center(actor: Node3D, game: Node) -> Vector3:
+		if _has_own_platform:
+			return _own_platform_pos
 		var plats = game.get("platforms")
 		var pos := actor.global_position
 		if not (plats is Array) or (plats as Array).is_empty():
-			return _own_platform_pos if _has_own_platform else Vector3(pos.x, 0.0, pos.z)
+			return Vector3(pos.x, 0.0, pos.z)
 		var best_pos := pos
 		var best_d2 := INF
 		for p in (plats as Array):
@@ -939,7 +984,7 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 		v3.rotation.y = wrapf(v3.rotation.y + clampf(diff, -max_step, max_step), -PI, PI)
 		return absf(wrapf(target_yaw - v3.rotation.y, -PI, PI))
 
-	func _nearest_platform_cube(actor: Node3D, plat_center: Vector3, junks: Array):
+	func _nearest_platform_cube(actor: Node3D, plat_center: Vector3, junks: Array, max_r: float = 3.4):
 		if junks.is_empty():
 			return null
 		var pos := actor.global_position
@@ -959,7 +1004,7 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 			# 只捡落在自己平台表面上的垃圾，不追已经掉出边缘或别人平台上的方块
 			if absf(cpos.y - pos.y) > 1.8:
 				continue
-			if _xz(cpos - plat_center).length() > 3.4:
+			if _xz(cpos - plat_center).length() > max_r:
 				continue
 			var d2 := pos.distance_squared_to(cpos)
 			if d2 < best_d2:
@@ -1039,8 +1084,9 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 		var held = actor.get("held_item") if "held_item" in actor else null
 		var is_carrying: bool = (held != null and is_instance_valid(held))
 
-		# 1. 平台边缘保护（防掉下去，低难度稍宽松）
-		var edge_limit: float = lerpf(2.35, 2.05, sk)
+		# 1. 平台边缘保护（防掉下去，低难度稍宽松；9-12P 平台缩放到 0.80x）
+		var plat_scale: float = float(game.get("_mpgm_platform_scale")) if "_mpgm_platform_scale" in game else 1.0
+		var edge_limit: float = lerpf(2.35, 2.05, sk) * clampf(plat_scale, 0.72, 1.0)
 		if dist_from_center > edge_limit:
 			steer += to_center.normalized() * lerpf(1.5, 2.3, sk)
 
@@ -1073,8 +1119,13 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 				if _action_cd <= 0.0 and not in_grab.is_empty():
 					for item in in_grab:
 						if item != null and is_instance_valid(item):
+							if "active" in item and not bool(item.get("active")):
+								continue
 							var holder = item.get("held_by_player") if "held_by_player" in item else null
 							if holder != null and is_instance_valid(holder) and holder != actor:
+								continue
+							var holder_alt = item.get("held_by") if "held_by" in item else null
+							if holder_alt != null and is_instance_valid(holder_alt) and holder_alt != actor:
 								continue
 							actor.set("held_item", item)
 							var ga = actor.get("grab_area")
@@ -1083,6 +1134,8 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 								ga.set_collision_layer_value(int(gl), false)
 							if item.has_method("set_held_rpc"):
 								item.set_held_rpc.rpc(true, actor.get_path())
+							if actor.has_method("grab_item_rpc"):
+								actor.grab_item_rpc.rpc()
 							if "freeze" in item:
 								item.set("freeze", true)
 							_throw_dir = _pick_outward_throw_dir(pos, plat_center)
@@ -1092,7 +1145,7 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 							grabbed = true
 							break
 				if not grabbed and dodge_vec.length_squared() < 0.01:
-					var cube = _nearest_platform_cube(actor, plat_center, junks)
+					var cube = _nearest_platform_cube(actor, plat_center, junks, 3.4 * clampf(plat_scale, 0.75, 1.0))
 					if cube != null:
 						var to_cube := _xz((cube as Node3D).global_position - pos)
 						if to_cube.length() > 0.35:
@@ -1112,7 +1165,8 @@ class JunkPlatformBrain extends BaseSpatialBrain:
 				steer = to_roam.normalized() * 0.65
 
 		var move_dir := _safe_dir(steer)
-		move_dir = _apply_watchdog(actor, move_dir, delta, is_stunned)
+		var safe_idle: bool = is_stunned or (move_dir == Vector3.ZERO and not is_carrying and dist_from_center <= edge_limit)
+		move_dir = _apply_watchdog(actor, move_dir, delta, safe_idle)
 		_desired_move = move_dir
 		if not is_carrying and move_dir.length_squared() > 0.001:
 			_smooth_face_dir(actor, move_dir, turn_speed, delta)

@@ -8,6 +8,7 @@ const MOD_ID := "mpgm-bots"
 const META_KEY := &"mpgm_bots"
 const REG_RES_DIR := "res://mods_mpgm_bots/"
 const LOBBY := "res://scenes/lobby/scripts/lobby_scene.gd"
+const MULTIPLAYER_MENU := "res://modules/multiplayer_lobby/multiplayer_menu.gd"
 const JUNK_GAME := "res://minigames/junk_platform/scripts/junk_platform.gd"
 const BOT_FIRST_ID := 2147483647
 var FIRST_ID: int = BOT_FIRST_ID
@@ -94,8 +95,10 @@ var _last_default_diff_text: String = ""
 var _bot_pose_sync_accum: float = 0.0
 var _bot_pose_heartbeat: float = 0.0
 var _bot_camera_check_accum: float = 0.0
-var _last_sent_bot_poses: Dictionary = {} # instance_id -> [pos, yaw, alive, ratio]
-var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, ratio, has_vis}
+var _last_sent_bot_poses: Dictionary = {} # instance_id -> [pos, yaw, flags, ratio]
+var _remote_bot_targets: Dictionary = {} # instance_id -> {node, pos, yaw, alive, moving, crouching, has_vis, ratio}
+var _pending_presence_retries: Array[Dictionary] = []
+var _presence_retry_accum: float = 0.0
 var _roster_synced_from_server: bool = false
 var _last_minigame_iid: int = 0
 
@@ -115,6 +118,7 @@ func _mod_init(loader) -> void:
 		junk_override_ready = result is GDScript or (result is bool and result)
 	if loader.has_method("on_scene_script"):
 		loader.on_scene_script(LOBBY, _enter_lobby)
+		loader.on_scene_script(MULTIPLAYER_MENU, _enter_lobby)
 	if loader.has_method("on_node_added"):
 		loader.on_node_added(_node_added)
 	if loader.has_method("note"):
@@ -279,8 +283,7 @@ func _peer_connected(id: int) -> void:
 	if _is_connected_server():
 		if not bots.is_empty():
 			evict_bots_for_human(0)
-		if not bots.is_empty():
-			_sync_roster.rpc_id(id, bots, outfits, bot_difficulties)
+		_sync_roster.rpc_id(id, bots, outfits, bot_difficulties)
 
 
 func _match_script_chain(node: Node) -> String:
@@ -304,7 +307,10 @@ func _node_added(node: Node) -> void:
 	if is_instance_valid(game):
 		var kind := _match_script_chain(node)
 		if kind != "" and (not bots.is_empty() or not _is_connected_server()):
-			_track_actor(node, kind)
+			if _is_connected_server():
+				_track_actor(node, kind)
+			else:
+				_track_client_actor_when_ready(node, kind)
 		if not _is_connected_server() or bots.is_empty():
 			return
 		if node.has_signal("minigame_ready") and node.has_method("player_loaded"):
@@ -355,6 +361,28 @@ func _track_actor(actor: Node, kind: String) -> void:
 	actor.tree_exiting.connect(func(): tracked_actors.erase(entry), CONNECT_ONE_SHOT)
 
 
+func _track_client_actor_when_ready(actor: Node, kind: String) -> void:
+	call_deferred("_check_client_actor_is_bot", actor, kind, Time.get_ticks_msec() + 5000)
+
+
+func _check_client_actor_is_bot(actor: Node, kind: String, deadline_ms: int) -> void:
+	if actor == null or not is_instance_valid(actor) or not actor.is_inside_tree():
+		return
+	var pres = actor.get("player_presence") if "player_presence" in actor else null
+	if pres != null and is_instance_valid(pres) and "network_id" in pres:
+		var nid: int = int(pres.get("network_id"))
+		if bots.has(nid) or nid >= 2147480000:
+			_track_actor(actor, kind)
+		return
+	if Time.get_ticks_msec() < deadline_ms:
+		var tree := get_tree()
+		if tree != null:
+			tree.create_timer(0.2, false).timeout.connect(
+				_check_client_actor_is_bot.bind(actor, kind, deadline_ms),
+				CONNECT_ONE_SHOT
+			)
+
+
 func _enter_lobby(node: Node) -> void:
 	if _is_connected_server() or not _roster_synced_from_server:
 		_reset()
@@ -377,6 +405,9 @@ func _enter_lobby(node: Node) -> void:
 
 func _on_capacity_changed(_payload: Dictionary = {}) -> void:
 	shown_seats.clear()
+	if not _is_connected_server():
+		_draw_rows()
+		return
 	var cap: int = _capacity()
 	var erased: bool = false
 	while _humans() + bots.size() > cap and not bots.is_empty():
@@ -880,29 +911,59 @@ func _apply_presence_config(players: Node, p: Node, id: int, number: int, outfit
 	players.player_presences[id] = p
 
 
-func _retry_configure_presence(id: int, path: NodePath, number: int, outfit: Array, deadline_msec: int) -> void:
-	if Time.get_ticks_msec() > deadline_msec:
+func _queue_presence_retry(id: int, path: NodePath, number: int, outfit: Array) -> void:
+	var deadline_msec: int = Time.get_ticks_msec() + 15000
+	for i in range(_pending_presence_retries.size()):
+		if int(_pending_presence_retries[i]["id"]) == id:
+			_pending_presence_retries[i] = {
+				"id": id,
+				"path": path,
+				"number": number,
+				"outfit": outfit,
+				"deadline": deadline_msec,
+			}
+			return
+	_pending_presence_retries.append({
+		"id": id,
+		"path": path,
+		"number": number,
+		"outfit": outfit,
+		"deadline": deadline_msec,
+	})
+
+
+func _process_presence_retries(delta: float) -> void:
+	if _pending_presence_retries.is_empty():
 		return
+	_presence_retry_accum += delta
+	if _presence_retry_accum < 0.2:
+		return
+	_presence_retry_accum = 0.0
+	var now_msec: int = Time.get_ticks_msec()
 	var players = get_node_or_null("/root/PlayerManager")
-	if players == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, deadline_msec)
-		return
-	var p = players.get_node_or_null(path)
-	if p == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, deadline_msec)
-		return
-	_apply_presence_config(players, p, id, number, outfit)
+	for i in range(_pending_presence_retries.size() - 1, -1, -1):
+		var item: Dictionary = _pending_presence_retries[i]
+		if now_msec > int(item["deadline"]):
+			_pending_presence_retries.remove_at(i)
+			continue
+		if players == null:
+			continue
+		var p = players.get_node_or_null(item["path"] as NodePath)
+		if p == null:
+			continue
+		_apply_presence_config(players, p, int(item["id"]), int(item["number"]), item["outfit"] as Array)
+		_pending_presence_retries.remove_at(i)
 
 
 @rpc("authority", "call_remote", "reliable")
 func _configure_presence(id: int, path: NodePath, number: int, outfit: Array) -> void:
 	var players = get_node_or_null("/root/PlayerManager")
 	if players == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, Time.get_ticks_msec() + 3000)
+		_queue_presence_retry(id, path, number, outfit)
 		return
 	var p = players.get_node_or_null(path)
 	if p == null:
-		call_deferred("_retry_configure_presence", id, path, number, outfit, Time.get_ticks_msec() + 3000)
+		_queue_presence_retry(id, path, number, outfit)
 		return
 	_apply_presence_config(players, p, id, number, outfit)
 
@@ -1252,6 +1313,10 @@ func _broadcast_bot_poses_batch(force_all: bool = false) -> void:
 		var yaw: float = (vis as Node3D).rotation.y if (vis is Node3D and is_instance_valid(vis)) else a3.rotation.y
 		var has_vis: bool = vis is Node3D and is_instance_valid(vis)
 		var alive: bool = _is_actor_alive(actor)
+		var vel: Vector3 = actor.get("velocity") as Vector3 if ("velocity" in actor and actor.get("velocity") is Vector3) else Vector3.ZERO
+		var moving: bool = Vector2(vel.x, vel.z).length_squared() > 0.09
+		var crouching: bool = "is_crouching" in actor and bool(actor.get("is_crouching"))
+		var flags: int = (1 if alive else 0) | (2 if moving else 0) | (4 if crouching else 0)
 		var ratio: float = -1.0
 		if "path_follow_3d" in actor:
 			var pf = actor.get("path_follow_3d")
@@ -1261,10 +1326,10 @@ func _broadcast_bot_poses_batch(force_all: bool = false) -> void:
 		if not force_all and _last_sent_bot_poses.has(iid):
 			var prev: Array = _last_sent_bot_poses[iid] as Array
 			var prev_pos: Vector3 = prev[0] as Vector3
-			if prev_pos.distance_squared_to(pos) < 0.0004 and absf(angle_difference(float(prev[1]), yaw)) < 0.025 and bool(prev[2]) == alive and absf(float(prev[3]) - ratio) < 0.002:
+			if prev_pos.distance_squared_to(pos) < 0.0004 and absf(angle_difference(float(prev[1]), yaw)) < 0.025 and int(prev[2]) == flags and absf(float(prev[3]) - ratio) < 0.002:
 				continue
-		_last_sent_bot_poses[iid] = [pos, yaw, alive, ratio]
-		batch.append([actor.get_path(), pos, yaw, has_vis, alive, ratio, nid])
+		_last_sent_bot_poses[iid] = [pos, yaw, flags, ratio]
+		batch.append([actor.get_path(), pos, yaw, has_vis, flags, ratio, nid])
 	if not batch.is_empty():
 		_sync_bot_poses.rpc(batch)
 
@@ -1304,10 +1369,25 @@ func _sync_bot_poses(batch: Array) -> void:
 		var pos: Vector3 = arr[1] as Vector3
 		var yaw: float = float(arr[2])
 		var has_vis: bool = bool(arr[3])
-		var alive: bool = bool(arr[4])
+		var raw_flags = arr[4]
+		var alive: bool = true
+		var moving: bool = false
+		var crouching: bool = false
+		if raw_flags is int:
+			var f: int = int(raw_flags)
+			alive = (f & 1) != 0
+			moving = (f & 2) != 0
+			crouching = (f & 4) != 0
+		else:
+			alive = bool(raw_flags)
 		var ratio: float = float(arr[5])
 		var n3: Node3D = node as Node3D
-		if ratio >= 0.0 and "path_follow_3d" in node:
+		if node.has_method("mpgm_apply_remote_bot_pose"):
+			if "is_crouching" in node:
+				node.set("is_crouching", crouching)
+			var is_first_snap: bool = not _remote_bot_targets.has(node.get_instance_id())
+			node.call("mpgm_apply_remote_bot_pose", pos, yaw, moving, alive, is_first_snap, 1.0 if is_first_snap else 0.35)
+		elif ratio >= 0.0 and "path_follow_3d" in node:
 			var pf = node.get("path_follow_3d")
 			if pf != null and is_instance_valid(pf) and "progress_ratio" in pf:
 				pf.set("progress_ratio", ratio)
@@ -1327,6 +1407,9 @@ func _sync_bot_poses(batch: Array) -> void:
 			"pos": pos,
 			"yaw": yaw,
 			"has_vis": has_vis,
+			"alive": alive,
+			"moving": moving,
+			"crouching": crouching,
 			"ratio": ratio,
 		}
 
@@ -1343,7 +1426,17 @@ func _step_remote_bot_interpolation(delta: float) -> void:
 			stale_keys.append(id_key)
 			continue
 		var node3d: Node3D = n3 as Node3D
-		if float(row.get("ratio", -1.0)) < 0.0:
+		if node3d.has_method("mpgm_apply_remote_bot_pose"):
+			node3d.call(
+				"mpgm_apply_remote_bot_pose",
+				row["pos"] as Vector3,
+				float(row["yaw"]),
+				bool(row.get("moving", false)),
+				bool(row.get("alive", true)),
+				false,
+				t
+			)
+		elif float(row.get("ratio", -1.0)) < 0.0:
 			var target_pos: Vector3 = row["pos"] as Vector3
 			if node3d.global_position.distance_squared_to(target_pos) > 0.0001:
 				node3d.global_position = node3d.global_position.lerp(target_pos, t)
@@ -1359,6 +1452,7 @@ func _step_remote_bot_interpolation(delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
+	_process_presence_retries(delta)
 	if not is_instance_valid(game):
 		_remote_bot_targets.clear()
 		_last_sent_bot_poses.clear()
@@ -1408,7 +1502,7 @@ func _physics_process(delta: float) -> void:
 		if brain != null:
 			brain.tick(actor, mg, delta)
 
-	if is_srv and mg != null and not bots.is_empty():
+	if mg != null and not bots.is_empty():
 		_bot_camera_check_accum += delta
 		if _bot_camera_check_accum >= 0.25:
 			_bot_camera_check_accum = 0.0
@@ -1445,6 +1539,8 @@ func _reset() -> void:
 	tracked_actors.clear()
 	_remote_bot_targets.clear()
 	_last_sent_bot_poses.clear()
+	_pending_presence_retries.clear()
+	_presence_retry_accum = 0.0
 	_bot_pose_sync_accum = 0.0
 	_bot_pose_heartbeat = 0.0
 	shown_seats.clear()

@@ -360,6 +360,7 @@ func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
 		out[dead_players[i]] = i
 	for network_id in active_players.keys():
 		out[network_id] = dead_players.size()
-		break
-	player_scores = out
+	player_scores.clear()
+	for ok in out.keys():
+		player_scores[int(ok)] = int(out[ok])
 	return out

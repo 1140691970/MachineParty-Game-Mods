@@ -469,6 +469,46 @@ func _ready() -> void:
 	_build_static_highway()
 	_build_hud()
 	_setup_audio()
+	_prewarm_shaders()
+
+
+func _prewarm_shaders() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var holder := Node3D.new()
+	holder.name = "ShaderPrewarm"
+	holder.position = Vector3(0.0, -90.0, 0.0)
+	add_child(holder)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.05, 0.05)
+	var mats: Array = [
+		_get_hazard_stripe_mat(),
+		_get_concrete_barrier_mat(),
+		_create_realistic_water_shader_mat(1.0),
+		_get_boost_pad_shader_mat(),
+		_get_water_mist_shader(),
+	]
+	for i in range(mats.size()):
+		var raw_m = mats[i]
+		var mat_use: Material = null
+		if raw_m is Material:
+			mat_use = raw_m as Material
+		elif raw_m is Shader:
+			var sm := ShaderMaterial.new()
+			sm.shader = raw_m as Shader
+			mat_use = sm
+		if mat_use != null:
+			var mi := MeshInstance3D.new()
+			mi.mesh = qm
+			mi.material_override = mat_use
+			mi.position = Vector3(float(i) * 0.1, 0.0, 0.0)
+			holder.add_child(mi)
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		tree.create_timer(0.3, false).timeout.connect(func():
+			if is_instance_valid(holder):
+				holder.queue_free()
+		, CONNECT_ONE_SHOT)
 
 
 func _exit_tree() -> void:
@@ -1835,36 +1875,111 @@ func _get_banana_petal_mesh() -> ArrayMesh:
 	return mesh
 
 
+func _collect_subtree_meshes(node: Node, acc_xf: Transform3D, groups: Dictionary) -> void:
+	for ch in node.get_children():
+		if ch is Node3D:
+			var ch3 := ch as Node3D
+			var ch_xf: Transform3D = acc_xf * ch3.transform
+			if ch3 is MeshInstance3D:
+				var mi := ch3 as MeshInstance3D
+				if mi.mesh != null:
+					var surf_cnt: int = mi.mesh.get_surface_count()
+					for s_i in range(surf_cnt):
+						var mat: Material = mi.get_active_material(s_i)
+						if mat == null and mi.mesh != null:
+							mat = mi.mesh.surface_get_material(s_i)
+						var mk: int = mat.get_instance_id() if mat != null else 0
+						if not groups.has(mk):
+							groups[mk] = {"mat": mat, "items": []}
+						(groups[mk]["items"] as Array).append([mi.mesh, s_i, ch_xf])
+			_collect_subtree_meshes(ch3, ch_xf, groups)
+
+
+func _bake_subtree_to_array_mesh(temp_root: Node3D) -> ArrayMesh:
+	var groups: Dictionary = {}
+	_collect_subtree_meshes(temp_root, Transform3D.IDENTITY, groups)
+	var baked := ArrayMesh.new()
+	for mk in groups.keys():
+		var g: Dictionary = groups[mk]
+		var mat: Material = g.get("mat", null) as Material
+		var st := SurfaceTool.new()
+		st.begin(Mesh.PRIMITIVE_TRIANGLES)
+		if mat != null:
+			st.set_material(mat)
+		for item in (g["items"] as Array):
+			var m: Mesh = item[0] as Mesh
+			var s_i: int = int(item[1])
+			var xf: Transform3D = item[2] as Transform3D
+			var arrs: Array = (m as ArrayMesh).surface_get_arrays(s_i) if (m is ArrayMesh) else m.get_mesh_arrays()
+			if arrs.size() <= Mesh.ARRAY_VERTEX:
+				continue
+			var verts = arrs[Mesh.ARRAY_VERTEX]
+			if not (verts is PackedVector3Array) or (verts as PackedVector3Array).is_empty():
+				continue
+			var norms = arrs[Mesh.ARRAY_NORMAL] if arrs.size() > Mesh.ARRAY_NORMAL else null
+			var uvs = arrs[Mesh.ARRAY_TEX_UV] if arrs.size() > Mesh.ARRAY_TEX_UV else null
+			var idxs = arrs[Mesh.ARRAY_INDEX] if arrs.size() > Mesh.ARRAY_INDEX else null
+			var has_n: bool = norms is PackedVector3Array and (norms as PackedVector3Array).size() == (verts as PackedVector3Array).size()
+			var has_uv: bool = uvs is PackedVector2Array and (uvs as PackedVector2Array).size() == (verts as PackedVector3Array).size()
+			var nrm_basis: Basis = xf.basis.inverse().transposed()
+			var emit_v := func(vi: int) -> void:
+				if has_n:
+					st.set_normal((nrm_basis * (norms as PackedVector3Array)[vi]).normalized())
+				if has_uv:
+					st.set_uv((uvs as PackedVector2Array)[vi])
+				st.add_vertex(xf * (verts as PackedVector3Array)[vi])
+			if idxs is PackedInt32Array and not (idxs as PackedInt32Array).is_empty():
+				var ia := idxs as PackedInt32Array
+				for k in range(ia.size()):
+					emit_v.call(ia[k])
+			else:
+				for k in range((verts as PackedVector3Array).size()):
+					emit_v.call(k)
+		st.commit(baked)
+		if mat != null and baked.get_surface_count() > 0:
+			baked.surface_set_material(baked.get_surface_count() - 1, mat)
+	return baked
+
+
+func _attach_baked_mesh(parent: Node3D, cache_key: String, builder: Callable, node_name: String = "BakedMesh") -> MeshInstance3D:
+	if not _mesh_cache.has(cache_key):
+		var tmp := Node3D.new()
+		builder.call(tmp)
+		var baked: ArrayMesh = _bake_subtree_to_array_mesh(tmp)
+		tmp.free()
+		_mesh_cache[cache_key] = baked
+	var mi := MeshInstance3D.new()
+	mi.name = node_name
+	mi.mesh = _mesh_cache[cache_key] as ArrayMesh
+	mi.visibility_range_end = 155.0
+	parent.add_child(mi)
+	return mi
+
+
 func _spawn_obstacle_barricade(pos: Vector3, mat_rust: Material, mat_dark: Material, _mat_hazard: Material, mat_beacon: Material) -> void:
 	var body := _make_obstacle_body(pos, Vector3(2.40, 1.35, 0.96))
 	_add_contact_shadow(body, 3.05, 1.48, 0.56)
-
-	# 1. 真实梯形混凝土泽西防撞墩本体 + 顶部槽口细节
-	var jersey_mi := MeshInstance3D.new()
-	jersey_mi.mesh = _get_jersey_barrier_mesh()
-	jersey_mi.material_override = _get_concrete_barrier_mat()
-	body.add_child(jersey_mi)
-
-	# 2. 顶部工业磨损黄黑斜纹警示挡板 + 左右槽钢立柱 + 底部锚固钢板
-	var hazard_smat: Material = _get_hazard_stripe_mat()
-	_add_box(body, Vector3(2.38, 0.28, 0.08), Vector3(0.0, 1.08, 0.08), hazard_smat)
-	_add_box(body, Vector3(2.38, 0.28, 0.08), Vector3(0.0, 1.08, -0.08), hazard_smat)
-	_add_box(body, Vector3(2.42, 0.06, 0.24), Vector3(0.0, 0.93, 0.0), mat_dark)
-	_add_box(body, Vector3(2.42, 0.05, 0.24), Vector3(0.0, 1.23, 0.0), mat_dark)
-
-	# 3. 两侧重型工字钢防撞护柱 + 笼式琥珀警示灯
-	for sx in [-1.06, 1.06]:
-		var fsx: float = float(sx)
-		_add_box(body, Vector3(0.18, 0.08, 0.96), Vector3(fsx, 0.04, 0.0), mat_dark)
-		_add_box(body, Vector3(0.14, 1.24, 0.16), Vector3(fsx, 0.64, 0.0), mat_rust)
-		_add_box(body, Vector3(0.18, 0.20, 0.22), Vector3(fsx, 1.24, 0.0), mat_dark)
-		# 警示灯玻璃罩 + 顶盖 + 护笼竖条
-		_add_cyl(body, 0.09, 0.10, 0.18, Vector3(fsx, 1.40, 0.0), mat_beacon, 12)
-		_add_cyl(body, 0.11, 0.11, 0.04, Vector3(fsx, 1.50, 0.0), mat_dark, 12)
-		for cg in [-0.10, 0.10]:
-			_add_box(body, Vector3(0.025, 0.18, 0.025), Vector3(fsx + float(cg), 1.40, 0.0), mat_dark)
-			_add_box(body, Vector3(0.025, 0.18, 0.025), Vector3(fsx, 1.40, float(cg)), mat_dark)
-
+	_attach_baked_mesh(body, "baked_barricade_v1", func(tmp: Node3D) -> void:
+		var jersey_mi := MeshInstance3D.new()
+		jersey_mi.mesh = _get_jersey_barrier_mesh()
+		jersey_mi.material_override = _get_concrete_barrier_mat()
+		tmp.add_child(jersey_mi)
+		var hazard_smat: Material = _get_hazard_stripe_mat()
+		_add_box(tmp, Vector3(2.38, 0.28, 0.08), Vector3(0.0, 1.08, 0.08), hazard_smat)
+		_add_box(tmp, Vector3(2.38, 0.28, 0.08), Vector3(0.0, 1.08, -0.08), hazard_smat)
+		_add_box(tmp, Vector3(2.42, 0.06, 0.24), Vector3(0.0, 0.93, 0.0), mat_dark)
+		_add_box(tmp, Vector3(2.42, 0.05, 0.24), Vector3(0.0, 1.23, 0.0), mat_dark)
+		for sx in [-1.06, 1.06]:
+			var fsx: float = float(sx)
+			_add_box(tmp, Vector3(0.18, 0.08, 0.96), Vector3(fsx, 0.04, 0.0), mat_dark)
+			_add_box(tmp, Vector3(0.14, 1.24, 0.16), Vector3(fsx, 0.64, 0.0), mat_rust)
+			_add_box(tmp, Vector3(0.18, 0.20, 0.22), Vector3(fsx, 1.24, 0.0), mat_dark)
+			_add_cyl(tmp, 0.09, 0.10, 0.18, Vector3(fsx, 1.40, 0.0), mat_beacon, 12)
+			_add_cyl(tmp, 0.11, 0.11, 0.04, Vector3(fsx, 1.50, 0.0), mat_dark, 12)
+			for cg in [-0.10, 0.10]:
+				_add_box(tmp, Vector3(0.025, 0.18, 0.025), Vector3(fsx + float(cg), 1.40, 0.0), mat_dark)
+				_add_box(tmp, Vector3(0.025, 0.18, 0.025), Vector3(fsx, 1.40, float(cg)), mat_dark)
+	, "BarricadeMesh")
 
 
 func _spawn_obstacle_barrels(pos: Vector3, mat_r: Material, mat_g: Material, mat_dark: Material) -> void:
@@ -1878,37 +1993,33 @@ func _spawn_obstacle_barrels(pos: Vector3, mat_r: Material, mat_g: Material, mat
 	var mat_wood: Material = _mat_cache["wood_pallet"] as Material
 	var mat_cap: Material = _mat_cache["drum_chrome"] as Material
 	var mat_warn: Material = _get_hazard_stripe_mat()
-
-	# 1. 底部工业木托盘（3 根纵梁 + 5 条承重木板）
-	for sx in [-0.88, 0.0, 0.88]:
-		_add_box(body, Vector3(0.14, 0.10, 1.64), Vector3(float(sx), 0.05, 0.0), mat_wood)
-	for sz in [-0.68, -0.34, 0.0, 0.34, 0.68]:
-		_add_box(body, Vector3(2.04, 0.04, 0.22), Vector3(0.0, 0.12, float(sz)), mat_wood)
-
-	# 2. 4 只 55 加仑钢制油桶（带上下卷边、双加强滚筋、内凹桶盖与注油口金属栓）
-	var offsets: Array[Vector3] = [
-		Vector3(-0.56, 0.68, 0.26),
-		Vector3(0.54, 0.68, 0.30),
-		Vector3(-0.04, 0.68, -0.40),
-		Vector3(-0.06, 1.58, 0.04),
-	]
-	for i in range(offsets.size()):
-		var bmat: Material = mat_r if (i % 2 == 0) else mat_g
-		var bp: Vector3 = offsets[i]
-		var h_drum: float = 1.06 if i < 3 else 0.78
-		var half_h: float = h_drum * 0.5
-		_add_cyl(body, 0.39, 0.39, h_drum, bp, bmat, 18)
-		# 上下卷边与双道压筋滚环
-		_add_cyl(body, 0.415, 0.415, 0.055, bp + Vector3(0.0, half_h - 0.025, 0.0), mat_dark, 18)
-		_add_cyl(body, 0.415, 0.415, 0.055, bp + Vector3(0.0, -half_h + 0.025, 0.0), mat_dark, 18)
-		_add_cyl(body, 0.418, 0.418, 0.05, bp + Vector3(0.0, half_h * 0.34, 0.0), mat_dark, 18)
-		_add_cyl(body, 0.418, 0.418, 0.05, bp + Vector3(0.0, -half_h * 0.34, 0.0), mat_dark, 18)
-		# 顶部内凹圆盖 + 大小金属注油塞
-		_add_cyl(body, 0.36, 0.36, 0.02, bp + Vector3(0.0, half_h + 0.005, 0.0), mat_dark, 18)
-		_add_cyl(body, 0.055, 0.055, 0.04, bp + Vector3(0.16, half_h + 0.025, 0.08), mat_cap, 10)
-		_add_cyl(body, 0.032, 0.032, 0.035, bp + Vector3(-0.15, half_h + 0.022, -0.10), mat_cap, 8)
-		if i == 3:
-			_add_cyl(body, 0.405, 0.405, 0.16, bp + Vector3(0.0, 0.06, 0.0), mat_warn, 18)
+	_attach_baked_mesh(body, "baked_barrels_v1", func(tmp: Node3D) -> void:
+		for sx in [-0.88, 0.0, 0.88]:
+			_add_box(tmp, Vector3(0.14, 0.10, 1.64), Vector3(float(sx), 0.05, 0.0), mat_wood)
+		for sz in [-0.68, -0.34, 0.0, 0.34, 0.68]:
+			_add_box(tmp, Vector3(2.04, 0.04, 0.22), Vector3(0.0, 0.12, float(sz)), mat_wood)
+		var offsets: Array[Vector3] = [
+			Vector3(-0.56, 0.68, 0.26),
+			Vector3(0.54, 0.68, 0.30),
+			Vector3(-0.04, 0.68, -0.40),
+			Vector3(-0.06, 1.58, 0.04),
+		]
+		for i in range(offsets.size()):
+			var bmat: Material = mat_r if (i % 2 == 0) else mat_g
+			var bp: Vector3 = offsets[i]
+			var h_drum: float = 1.06 if i < 3 else 0.78
+			var half_h: float = h_drum * 0.5
+			_add_cyl(tmp, 0.39, 0.39, h_drum, bp, bmat, 18)
+			_add_cyl(tmp, 0.415, 0.415, 0.055, bp + Vector3(0.0, half_h - 0.025, 0.0), mat_dark, 18)
+			_add_cyl(tmp, 0.415, 0.415, 0.055, bp + Vector3(0.0, -half_h + 0.025, 0.0), mat_dark, 18)
+			_add_cyl(tmp, 0.418, 0.418, 0.05, bp + Vector3(0.0, half_h * 0.34, 0.0), mat_dark, 18)
+			_add_cyl(tmp, 0.418, 0.418, 0.05, bp + Vector3(0.0, -half_h * 0.34, 0.0), mat_dark, 18)
+			_add_cyl(tmp, 0.36, 0.36, 0.02, bp + Vector3(0.0, half_h + 0.005, 0.0), mat_dark, 18)
+			_add_cyl(tmp, 0.055, 0.055, 0.04, bp + Vector3(0.16, half_h + 0.025, 0.08), mat_cap, 10)
+			_add_cyl(tmp, 0.032, 0.032, 0.035, bp + Vector3(-0.15, half_h + 0.022, -0.10), mat_cap, 8)
+			if i == 3:
+				_add_cyl(tmp, 0.405, 0.405, 0.16, bp + Vector3(0.0, 0.06, 0.0), mat_warn, 18)
+	, "BarrelsMesh")
 
 
 func _create_realistic_water_shader_mat(seed_val: float) -> ShaderMaterial:
@@ -2192,19 +2303,18 @@ func _spawn_supply_crate_visual(pos: Vector3) -> Node3D:
 	var mat_ar: Material = _mat_cache["crate_armor"] as Material
 	var mat_gl: Material = _mat_cache["crate_glow"] as Material
 
-	# 内凹发光核心 + 外层防撞钢骨架 + 八角护甲块 + 十字能量观察窗
-	_add_box(spin, Vector3(0.56, 0.56, 0.56), Vector3.ZERO, mat_gl)
-	_add_box(spin, Vector3(0.72, 0.72, 0.72), Vector3.ZERO, mat_ar)
-	# 12 条高强度钢棱框架
-	for s1 in [-0.36, 0.36]:
-		for s2 in [-0.36, 0.36]:
-			_add_box(spin, Vector3(0.80, 0.10, 0.10), Vector3(0.0, float(s1), float(s2)), mat_fr)
-			_add_box(spin, Vector3(0.10, 0.80, 0.10), Vector3(float(s1), 0.0, float(s2)), mat_fr)
-			_add_box(spin, Vector3(0.10, 0.10, 0.80), Vector3(float(s1), float(s2), 0.0), mat_fr)
-	# 六面嵌入式琥珀能量条
-	_add_box(spin, Vector3(0.28, 0.28, 0.76), Vector3.ZERO, mat_gl)
-	_add_box(spin, Vector3(0.76, 0.28, 0.28), Vector3.ZERO, mat_gl)
-	_add_box(spin, Vector3(0.28, 0.76, 0.28), Vector3.ZERO, mat_gl)
+	_attach_baked_mesh(spin, "baked_supply_crate_v1", func(tmp: Node3D) -> void:
+		_add_box(tmp, Vector3(0.56, 0.56, 0.56), Vector3.ZERO, mat_gl)
+		_add_box(tmp, Vector3(0.72, 0.72, 0.72), Vector3.ZERO, mat_ar)
+		for s1 in [-0.36, 0.36]:
+			for s2 in [-0.36, 0.36]:
+				_add_box(tmp, Vector3(0.80, 0.10, 0.10), Vector3(0.0, float(s1), float(s2)), mat_fr)
+				_add_box(tmp, Vector3(0.10, 0.80, 0.10), Vector3(float(s1), 0.0, float(s2)), mat_fr)
+				_add_box(tmp, Vector3(0.10, 0.10, 0.80), Vector3(float(s1), float(s2), 0.0), mat_fr)
+		_add_box(tmp, Vector3(0.28, 0.28, 0.76), Vector3.ZERO, mat_gl)
+		_add_box(tmp, Vector3(0.76, 0.28, 0.28), Vector3.ZERO, mat_gl)
+		_add_box(tmp, Vector3(0.28, 0.76, 0.28), Vector3.ZERO, mat_gl)
+	, "CrateMesh")
 	return root
 
 
@@ -2365,7 +2475,9 @@ func _spawn_moving_forklift_visual(pos: Vector3, mat_y: Material, mat_dark: Mate
 	inner.name = "Model"
 	inner.rotation_degrees.y = 90.0
 	root.add_child(inner)
-	_build_detailed_forklift_mesh(inner, mat_y, mat_dark, mat_rust, mat_beacon)
+	_attach_baked_mesh(inner, "baked_forklift_v1", func(tmp: Node3D) -> void:
+		_build_detailed_forklift_mesh(tmp, mat_y, mat_dark, mat_rust, mat_beacon)
+	, "ForkliftMesh")
 	return root
 
 
@@ -2438,7 +2550,10 @@ func _spawn_obstacle_forklift(pos: Vector3, mat_y: Material, mat_dark: Material,
 	_add_contact_shadow(body, 2.55, 3.45, 0.58)
 	if not _mat_cache.has("forklift_beacon"):
 		_mat_cache["forklift_beacon"] = _pbr_mat(Color("#c46939"), 0.36, 0.05, 0, 0.0, 0.0, Color("#d46d2c"), 1.05)
-	_build_detailed_forklift_mesh(body, mat_y, mat_dark, mat_rust, _mat_cache["forklift_beacon"] as Material)
+	var mat_beacon: Material = _mat_cache["forklift_beacon"] as Material
+	_attach_baked_mesh(body, "baked_forklift_v1", func(tmp: Node3D) -> void:
+		_build_detailed_forklift_mesh(tmp, mat_y, mat_dark, mat_rust, mat_beacon)
+	, "ForkliftMesh")
 
 
 # ===========================================================================
@@ -2959,6 +3074,13 @@ func start_round(roster: Array) -> void:
 			_rpc_sync_seed(seed_val)
 
 	var bot_ids: Dictionary = _mpgm_bot_ids()
+	if roster.is_empty():
+		return
+	var is_offline_peer: bool = has_peer and (multiplayer.multiplayer_peer is OfflineMultiplayerPeer)
+	var active_peers := {1: true}
+	if has_peer and not is_offline_peer and multiplayer.is_server():
+		for ap in multiplayer.get_peers():
+			active_peers[int(ap)] = true
 	var count: int = mini(12, maxi(1, roster.size()))
 	var per_row: int = mini(6, count)
 
@@ -2976,7 +3098,7 @@ func start_round(roster: Array) -> void:
 		var sz: float = -1.5 + float(row_i) * 4.2
 
 		var is_local: bool = (pid == _local_pid)
-		var is_bot: bool = bot_ids.has(pid) or ((not has_peer) and (not is_local))
+		var is_bot: bool = pid >= 2147480000 or pid < 0 or bot_ids.has(pid) or ((not has_peer or is_offline_peer) and (not is_local)) or (has_peer and not is_offline_peer and multiplayer.is_server() and not is_local and not active_peers.has(pid))
 		var built: Dictionary = _build_rider_actor(i, pid, nick, cust, Vector3(sx, 0.05, sz))
 		var body := built["body"] as CharacterBody3D
 		if is_local:
@@ -3485,7 +3607,9 @@ func _physics_process(delta: float) -> void:
 		else:
 			_local_punch_queued = 0
 			_local_banana_queued = false
+		_race_elapsed += delta
 		_step_moving_hazards()
+		_step_wrench_projectiles(delta, false)
 		for pid in _riders.keys():
 			var r: Dictionary = _riders[pid]
 			var body := r["body"] as CharacterBody3D
@@ -3500,7 +3624,7 @@ func _physics_process(delta: float) -> void:
 	_local_banana_queued = false
 	_race_elapsed += delta
 	_step_moving_hazards()
-	_step_wrench_projectiles(delta)
+	_step_wrench_projectiles(delta, true)
 	var all_finished: bool = true
 
 	for pid in _riders.keys():
@@ -3605,7 +3729,7 @@ func _step_moving_hazards() -> void:
 				model.rotation_degrees.y = -90.0 if nx > prev_x else 90.0
 
 
-func _step_wrench_projectiles(delta: float) -> void:
+func _step_wrench_projectiles(delta: float, check_hits: bool = true) -> void:
 	var has_peer: bool = is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer()
 	for wi in range(_wrench_projectiles.size() - 1, -1, -1):
 		var wp: Dictionary = _wrench_projectiles[wi]
@@ -3617,20 +3741,21 @@ func _step_wrench_projectiles(delta: float) -> void:
 			wnode.rotate_y(delta * 16.0)
 		var hit_pid: int = -1
 		var owner_pid: int = int(wp["owner"])
-		for pid in _riders.keys():
-			if pid == owner_pid:
-				continue
-			var vr: Dictionary = _riders[pid]
-			if bool(vr["disconnected"]) or bool(vr["finished"]):
-				continue
-			var vb := vr["body"] as CharacterBody3D
-			if not is_instance_valid(vb) or vb.position.y > 1.35:
-				continue
-			var dx: float = vb.position.x - float(wp["x"])
-			var dz: float = vb.position.z - float(wp["z"])
-			if (dx * dx + dz * dz) <= (WRENCH_HIT_RADIUS * WRENCH_HIT_RADIUS):
-				hit_pid = pid
-				break
+		if check_hits:
+			for pid in _riders.keys():
+				if pid == owner_pid:
+					continue
+				var vr: Dictionary = _riders[pid]
+				if bool(vr["disconnected"]) or bool(vr["finished"]):
+					continue
+				var vb := vr["body"] as CharacterBody3D
+				if not is_instance_valid(vb) or vb.position.y > 1.35:
+					continue
+				var dx: float = vb.position.x - float(wp["x"])
+				var dz: float = vb.position.z - float(wp["z"])
+				if (dx * dx + dz * dz) <= (WRENCH_HIT_RADIUS * WRENCH_HIT_RADIUS):
+					hit_pid = pid
+					break
 		if hit_pid != -1:
 			var victim: Dictionary = _riders[hit_pid]
 			if float(victim["nitro_timer"]) <= 0.0:
@@ -3996,6 +4121,16 @@ func _step_rider_physics(r: Dictionary, throttle: bool, brake: bool, steer: floa
 				break
 
 
+func _safe_push_rider_x(body: CharacterBody3D, push_x: float, margin: float = 0.85) -> void:
+	if not is_instance_valid(body):
+		return
+	var target_x: float = clampf(body.position.x + push_x, -TRACK_HALF_W + margin, TRACK_HALF_W - margin)
+	var actual_dx: float = target_x - body.position.x
+	if absf(actual_dx) > 0.0001:
+		body.move_and_collide(Vector3(actual_dx, 0.0, 0.0))
+		body.position.x = clampf(body.position.x, -TRACK_HALF_W + margin, TRACK_HALF_W - margin)
+
+
 func _execute_punch(attacker: Dictionary, side: int) -> void:
 	attacker["punch_cd"] = PUNCH_COOLDOWN
 	attacker["punch_anim"] = PUNCH_ANIM_TIME
@@ -4032,8 +4167,8 @@ func _execute_punch(attacker: Dictionary, side: int) -> void:
 		# 对拼判定：双方几乎同时出拳 -> 拼拳弹开
 		if float(victim["punch_anim"]) > 0.12 and float(victim["nitro_timer"]) <= 0.0:
 			if is_instance_valid(vbody):
-				vbody.position.x = clampf(vbody.position.x + float(side) * 0.85, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
-				abody.position.x = clampf(abody.position.x - float(side) * 0.85, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+				_safe_push_rider_x(vbody, float(side) * 0.85, 0.9)
+				_safe_push_rider_x(abody, -float(side) * 0.85, 0.9)
 			_push_event_feed("%s 与 %s 硬碰硬拼拳弹开！" % [str(attacker["nick"]), str(victim["nick"])])
 			if has_peer:
 				_rpc_on_punch_hit.rpc(apid, best_vpid, side)
@@ -4052,8 +4187,7 @@ func _execute_punch(attacker: Dictionary, side: int) -> void:
 			victim["last_attacker_pid"] = apid
 			victim["last_attacked_timer"] = 1.6
 			if is_instance_valid(vbody):
-				var push_x: float = float(side) * PUNCH_PUSH_DIST
-				vbody.position.x = clampf(vbody.position.x + push_x, -TRACK_HALF_W + 0.9, TRACK_HALF_W - 0.9)
+				_safe_push_rider_x(vbody, float(side) * PUNCH_PUSH_DIST, 0.9)
 		if has_peer:
 			_rpc_on_punch_hit.rpc(apid, best_vpid, side)
 		else:
@@ -4112,7 +4246,7 @@ func _apply_rider_separation(delta: float) -> void:
 					victim["forward_speed"] = float(victim["forward_speed"]) * 0.72
 					victim["last_attacker_pid"] = int(slammer["pid"])
 					victim["last_attacked_timer"] = 1.6
-					vbody.position.x = clampf(vbody.position.x + slam_dir * SLAM_PUSH_DIST, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
+					_safe_push_rider_x(vbody, slam_dir * SLAM_PUSH_DIST, 0.85)
 					_push_event_feed("%s 狠狠别了 %s 一下！" % [str(slammer["nick"]), str(victim["nick"])])
 					if has_peer:
 						_rpc_on_punch_hit.rpc(int(slammer["pid"]), int(victim["pid"]), 0)
@@ -4122,8 +4256,8 @@ func _apply_rider_separation(delta: float) -> void:
 
 				var overlap: float = (1.48 - absf(dx)) * 0.5
 				var step: float = minf(overlap, 5.8 * delta)
-				bi.position.x = clampf(bi.position.x + push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
-				bj.position.x = clampf(bj.position.x - push_dir * step, -TRACK_HALF_W + 0.85, TRACK_HALF_W - 0.85)
+				_safe_push_rider_x(bi, push_dir * step, 0.85)
+				_safe_push_rider_x(bj, -push_dir * step, 0.85)
 				var max_spd_pair: float = maxf(float(ri["forward_speed"]), float(rj["forward_speed"]))
 				if absf(dx) < 1.42 and max_spd_pair > 8.0:
 					var pkey: String = "pair_%d_%d" % [mini(int(ri["pid"]), int(rj["pid"])), maxi(int(ri["pid"]), int(rj["pid"]))]
@@ -5386,6 +5520,26 @@ func _update_hud(delta: float) -> void:
 		_vignette.color = _vignette.color.lerp(Color(1.0, 0.14, 0.05, target_a), clampf(delta * 10.0, 0.0, 1.0))
 
 
+@rpc("authority", "call_remote", "reliable")
+func _rpc_round_end(final_ranks: Dictionary = {}) -> void:
+	if _is_server_sim or _ended:
+		return
+	_ended = true
+	_active = false
+	for wp in _wrench_projectiles:
+		var wn = wp.get("node", null)
+		if wn is Node and is_instance_valid(wn):
+			(wn as Node).queue_free()
+	_wrench_projectiles.clear()
+	if _spectate_label != null:
+		_spectate_label.visible = false
+	if _confetti_2d != null:
+		_confetti_2d.reset_confetti()
+	if _center_label != null and final_ranks.has(_local_pid):
+		_center_label.text = "比赛结束  第 %d 名" % int(final_ranks[_local_pid])
+		_center_label.visible = true
+
+
 func _finalize_round() -> void:
 	if _ended:
 		return
@@ -5395,6 +5549,9 @@ func _finalize_round() -> void:
 	var ranked: Array = []
 	for pid in _riders.keys():
 		var r: Dictionary = _riders[pid]
+		if bool(r.get("disconnected", false)):
+			_scores[pid] = 0
+			continue
 		var body := r["body"] as CharacterBody3D
 		var progress_z: float = -body.position.z if is_instance_valid(body) else 0.0
 		ranked.append({
@@ -5417,9 +5574,11 @@ func _finalize_round() -> void:
 
 	var n: int = ranked.size()
 	var local_rank: int = 1
+	var rank_map: Dictionary = {}
 	var sb = Engine.get_meta(&"mpgm_score_balancer") if Engine.has_meta(&"mpgm_score_balancer") else null
 	for idx in range(n):
 		var pid: int = int(ranked[idx]["pid"])
+		rank_map[pid] = idx + 1
 		if pid == _local_pid:
 			local_rank = idx + 1
 		if sb != null:
@@ -5436,5 +5595,8 @@ func _finalize_round() -> void:
 	if _center_label != null:
 		_center_label.text = "比赛结束  第 %d 名" % local_rank
 		_center_label.visible = true
+
+	if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+		_rpc_round_end.rpc(rank_map)
 
 	round_finished.emit(_scores)

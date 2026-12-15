@@ -50,6 +50,10 @@ const FALLBACK_PLAYER_COLORS := [
 	Color(0.22, 0.88, 0.86, 1.0),
 	Color(0.84, 0.38, 0.96, 1.0),
 	Color(0.76, 0.92, 0.28, 1.0),
+	Color(1.00, 0.46, 0.74, 1.0),
+	Color(0.46, 0.62, 1.00, 1.0),
+	Color(0.18, 0.78, 0.58, 1.0),
+	Color(0.96, 0.70, 0.52, 1.0),
 ]
 
 
@@ -84,13 +88,15 @@ static func compute_seat_layout(player_count: int) -> Array:
 			seats.append(_make_seat(Vector3(px, 0.0, pz), 0))
 		return seats
 
-	# 5-8+P: staggered two-tier interrogation bench, BOTH rows facing +Z toward camera
+	# 5-12P: staggered two-tier interrogation bench, BOTH rows facing +Z toward camera
 	var front_count: int = ceili(float(count) * 0.5)
 	var back_count: int = count - front_count
+	var front_half_w: float = 2.85 if count <= 8 else 3.45
+	var back_half_w: float = 3.15 if count <= 8 else 3.75
 
 	for i in range(front_count):
 		var tf: float = 0.0 if front_count == 1 else (float(i) / float(front_count - 1) * 2.0 - 1.0)
-		var fx: float = tf * 2.85
+		var fx: float = tf * front_half_w
 		var fz: float = 0.45 + 0.20 * (tf * tf)
 		seats.append(_make_seat(Vector3(fx, 0.0, fz), 0))
 
@@ -104,11 +110,11 @@ static func compute_seat_layout(player_count: int) -> Array:
 	else:
 		for j in range(back_count):
 			var tb: float = 0.0 if back_count == 1 else (float(j) / float(back_count - 1) * 2.0 - 1.0)
-			back_xs.append(tb * 3.15)
+			back_xs.append(tb * back_half_w)
 
 	for raw_bx in back_xs:
 		var bx: float = float(raw_bx)
-		var norm_bx: float = clampf(absf(bx) / 3.15, 0.0, 1.0)
+		var norm_bx: float = clampf(absf(bx) / back_half_w, 0.0, 1.0)
 		var bz: float = -1.24 + 0.16 * (norm_bx * norm_bx)
 		seats.append(_make_seat(Vector3(bx, 0.92, bz), 1))
 
@@ -122,10 +128,16 @@ static func camera_pose_for_count(player_count: int) -> Dictionary:
 			"look_at": Vector3(0.0, 1.52, -1.55),
 			"fov": 44.0,
 		}
+	if player_count <= 8:
+		return {
+			"pos": Vector3(0.0, 3.65, 5.95),
+			"look_at": Vector3(0.0, 1.72, -1.45),
+			"fov": 46.5,
+		}
 	return {
-		"pos": Vector3(0.0, 3.65, 5.95),
-		"look_at": Vector3(0.0, 1.72, -1.45),
-		"fov": 46.5,
+		"pos": Vector3(0.0, 4.05, 6.85),
+		"look_at": Vector3(0.0, 1.76, -1.40),
+		"fov": 48.0,
 	}
 
 

@@ -40,7 +40,8 @@ func kill_rpc():
 		return
 
 	bottom_reached.emit()
-	if is_multiplayer_authority() and is_instance_valid(game_instance) and is_instance_valid(game_instance.sequence_character_parent):
+	var my_nid: int = int(player_presence.network_id) if (player_presence != null and &"network_id" in player_presence) else (multiplayer.get_unique_id() if multiplayer != null else 1)
+	if multiplayer != null and my_nid == multiplayer.get_unique_id() and is_instance_valid(game_instance) and is_instance_valid(game_instance.sequence_character_parent):
 		game_instance.sequence_character_parent.visible = false
 
 	active = false
@@ -65,7 +66,7 @@ func kill_rpc():
 
 	show_death_indicator()
 
-	dead.emit(multiplayer.get_unique_id())
+	dead.emit(my_nid)
 
 	await tree.create_timer(0.5, false).timeout
 	if not is_inside_tree():

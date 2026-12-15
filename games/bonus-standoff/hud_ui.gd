@@ -341,11 +341,19 @@ func setup(parent: Node) -> void:
 	_apply_outlined(_summary_title, 28, Color(1.0, 0.84, 0.28), 5)
 	vbox.add_child(_summary_title)
 
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(490.0, 220.0)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
 	_summary_body = Label.new()
+	_summary_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_summary_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_summary_body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_apply_outlined(_summary_body, 19, Color(0.88, 0.92, 0.96), 4)
-	vbox.add_child(_summary_body)
+	scroll.add_child(_summary_body)
 
 
 func set_you_marker(camera: Camera3D, world_pos: Vector3, visible: bool) -> void:

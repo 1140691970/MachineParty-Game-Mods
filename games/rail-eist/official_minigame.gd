@@ -118,9 +118,18 @@ func player_disconnected(network_id: int):
 		all_players_loaded.call_deferred()
 
 
+func _exit_tree() -> void:
+	GameManager.can_set_cursor = true
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+
+
 func _finish(scores: Dictionary) -> void:
 	if _finish_emitted:
 		return
 	_finish_emitted = true
+	GameManager.can_set_cursor = true
+	if DisplayServer.get_name() != "headless" and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	player_scores_finalized.emit(scores)
 	minigame_finished.emit(1)

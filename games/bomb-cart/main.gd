@@ -35,9 +35,9 @@ static func _display_name() -> String:
 
 static func _brief_content() -> String:
 	return _pick_loc(
-		"Team-only 2-4 team 75s adaptive rail assault (requires Team Party)! Step inside the 2.6m Push Aura to drive the Bomb Cart into a rival Blast Door (Straight rail for 2 teams, Y-turntable for 3, Cross-turntable for 4).\nFlank Steam Valves for a 2.5s Rocket Surge. Beware the 40s Shockwave Pulse & 60s Critical Overload!\n[WASD / Arrows] Move & Push  |  [Space] Shove rivals (no friendly fire) / Power Ram cart / Quick Valve Slam.",
-		"组队专属 2–4 队 75 秒自适应轨道攻防（需开启组队模式）！进入 2.6 米推进光环即可将炸弹推车压向敌方防爆门（2 队直轨拔河、3 队 Y 型转盘、4 队十字转盘）。\n抢占侧翼蒸汽阀门触发 2.5 秒火箭助推！注意 40 秒震荡脉冲与 60 秒临界过载！\n[WASD / 方向键] 移动推进  |  [空格] 推搡敌人（友军免伤）/ 强力撞车 / 拍阀增压。",
-		"組隊專屬 2–4 隊 75 秒自適應軌道攻防（需開啟組隊模式）！進入 2.6 公尺推進光環即可將炸彈推車壓向敵方防爆門（2 隊直軌拔河、3 隊 Y 型轉盤、4 隊十字轉盤）。\n搶佔側翼蒸氣閥門觸發 2.5 秒火箭助推！注意 40 秒震盪脈衝與 60 秒臨界過載！\n[WASD / 方向鍵] 移動推進  |  [空白鍵] 推搡敵人（友軍免傷）/ 強力撞車 / 拍閥增壓。"
+		"75s 2–4 team adaptive rail assault (uses Team Party teams, or auto Red vs Blue if Team Party is OFF)! Step inside the 2.6m Push Aura to drive the Bomb Cart into a rival Blast Door (Straight rail for 2 teams, Y-turntable for 3, Cross-turntable for 4).\nFlank Steam Valves for a 2.5s Rocket Surge. Beware the 40s Shockwave Pulse & 60s Critical Overload!\n[WASD / Arrows] Move & Push  |  [Space] Shove rivals (no friendly fire) / Power Ram cart / Quick Valve Slam.",
+		"75 秒 2–4 队自适应轨道攻防（优先采用组队模式分队；未开组队时自动分为红蓝两队）！进入 2.6 米推进光环即可将炸弹推车压向敌方防爆门（2 队直轨拔河、3 队 Y 型转盘、4 队十字转盘）。\n抢占侧翼蒸汽阀门触发 2.5 秒火箭助推！注意 40 秒震荡脉冲与 60 秒临界过载！\n[WASD / 方向键] 移动推进  |  [空格] 推搡敌人（友军免伤）/ 强力撞车 / 拍阀增压。",
+		"75 秒 2–4 隊自適應軌道攻防（優先採用組隊模式分隊；未開組隊時自動分為紅藍兩隊）！進入 2.6 公尺推進光環即可將炸彈推車壓向敵方防爆門（2 隊直軌拔河、3 隊 Y 型轉盤、4 隊十字轉盤）。\n搶佔側翼蒸氣閥門觸發 2.5 秒火箭助推！注意 40 秒震盪脈衝與 60 秒臨界過載！\n[WASD / 方向鍵] 移動推進  |  [空白鍵] 推搡敵人（友軍免傷）/ 強力撞車 / 拍閥增壓。"
 	)
 
 
@@ -162,7 +162,7 @@ func _register_into_hub(loader) -> void:
 		"brief_content": Callable(self, "_brief_content"),
 		"controls_data": Callable(self, "_controls_data"),
 		"admission": {
-			"mode_support": "team_only",
+			"mode_support": "both",
 			"auto_temp_teams": true,
 			"min_teams": 2,
 			"max_teams": 4,

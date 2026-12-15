@@ -9,7 +9,7 @@
 自动识别本机 Steam [《Machine Party》](https://store.steampowered.com/app/4108000/Machine_Party/) 副本，支持一键安装模组套件、无损校验还原纯净版，并提供面向海量自研及社区小游戏的按需懒加载架构。
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.2-C99A49?style=flat-square" height="24" alt="Release: v0.0.2"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/release-v0.0.4-C99A49?style=flat-square" height="24" alt="Release: v0.0.4"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--only-64748B?style=flat-square" height="24" alt="License: GPL-3.0-only"></a>
 </p>
 
@@ -50,12 +50,12 @@
 | `games/cut-off-chaos/`                   | 原创 1200m 工业高架暴力摩托竞速小游戏（别车大乱斗，含官方 GLB 人物模型与 1–12 人动态扩容）                            |
 | `games/roller-carnival/` 等 7 款社区游戏 | 按 `GPL-3.0-only` 协议引入的 `JamesGZM` 社区小游戏合集（详见下表与 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)） |
 | `apps/desktop/`                          | 独立桌面安装器（Rust + Tauri 2 + 原生 ES 模块 + 小游戏封面图库）                                                      |
-| `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.2`）                                                                     |
+| `catalog/games.json`                     | 统一模组与小游戏注册清单（当前套件版本 `v0.0.4`）                                                                     |
 | `scripts/`                               | 确定性打包、发布构建、契约测试、本地调试与新游戏脚手架                                                                |
 
 ## 内置核心模块与小游戏
 
-清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.2`**）：
+清单定义于 [catalog/games.json](catalog/games.json)（套件版本 **`v0.0.4`**）：
 
 ### 核心模块（3 个）
 
@@ -73,8 +73,8 @@
 | `games/roller-carnival` | `v0.1.16` | JamesGZM | 竞速 | 滚筒嘉年华：按实际人数自动开局，跳跃与短蹲躲避加速滚筒          |
 | `games/bubble-blitz`    | `v0.1.10` | JamesGZM | 派对 | 泡泡爆破：3 滴血结合版泡泡堂对抗，含 4 套随机地图与传送带       |
 | `games/spike-ring`      | `v0.1.8`  | JamesGZM | 生存 | 尖刺圆环：60 秒重工业环形生存赛，躲激光与缩圈并推搡抢空投       |
-| `games/core-heist`      | `v0.1.5`  | JamesGZM | 派对 | 能源抢夺战：纯组队 75 秒对抗（需 Team Party），双人合抬核心加速 |
-| `games/bomb-cart`       | `v0.1.5`  | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（需 Team Party），抢占蒸汽阀助推 |
+| `games/core-heist`      | `v0.1.5`  | JamesGZM | 派对 | 能源抢夺战：75 秒红蓝队能量夺宝（未开组队自动临时分队），双人合抬核心加速 |
+| `games/bomb-cart`       | `v0.1.5`  | JamesGZM | 派对 | 炸弹推车：2–4 队 75 秒轨道攻防（未开组队自动临时分队），抢占蒸汽阀助推 |
 | `games/voltage-greed`   | `v0.1.3`  | JamesGZM | 生存 | 高压绩效：3 轮电椅贪心博弈，按住刷分、松手锁分或踹踏陷害对手    |
 | `games/bonus-standoff`  | `v0.1.3`  | JamesGZM | 派对 | 暗枪分红：5 轮地下金库纯鼠标圆桌对峙，抢金、开枪或缩盾诱骗      |
 | `games/cut-off-chaos`   | `v0.0.2`  | k        | 竞速 | 别车大乱斗：1200m 工业高架暴力摩托竞速，躲路障积水、挥拳与丢香蕉皮 |
@@ -105,8 +105,8 @@ npm run build:release
 
 产出目录（构建产物均被 `.gitignore` 忽略，不会误提交至代码仓）：
 
-- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.2/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
-- `dist/production/MachineParty-Game-Mods-Prod-v0.0.2.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
+- `dist/installer/MachineParty-Game-Mods-Portable-v0.0.4/` — **便携版桌面安装器**（含 `.exe` 与内置 `payload/`）
+- `dist/production/MachineParty-Game-Mods-Prod-v0.0.4.zip` — **正式生产整合包**（标准 `mods/` 目录 + SHA-256 清单）
 - `dist/production/packages/*.zip` — **单游戏确定性生产包**
 
 ### 4. 快速新增或调试小游戏

@@ -73,6 +73,8 @@ var _summary_body: Label = null
 
 var _cached_legend: String = ""
 var _cached_legend_col: Color = Color.TRANSPARENT
+var _cached_cd_col: Color = Color.TRANSPARENT
+var _cached_bn_col: Color = Color.TRANSPARENT
 
 
 static func _loc(en: String, cn: String, tw: String) -> String:
@@ -232,11 +234,19 @@ func setup(parent: Node) -> void:
 	_apply_outlined(_summary_title, 28, Color(1.0, 0.80, 0.26), 5)
 	vbox.add_child(_summary_title)
 
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(480.0, 200.0)
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	vbox.add_child(scroll)
+
 	_summary_body = Label.new()
+	_summary_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_summary_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_summary_body.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 	_apply_outlined(_summary_body, 19, Color(0.84, 0.92, 0.78), 4)
-	vbox.add_child(_summary_body)
+	scroll.add_child(_summary_body)
 
 
 func set_you_marker(camera: Camera3D, world_pos: Vector3, visible: bool) -> void:
@@ -280,26 +290,34 @@ func set_countdown(text: String, visible: bool) -> void:
 	if _countdown_label == null or not is_instance_valid(_countdown_label):
 		return
 	if not visible or text.is_empty():
-		_countdown_label.visible = false
+		if _countdown_label.visible:
+			_countdown_label.visible = false
 		return
 	if _countdown_label.text != text:
 		_countdown_label.text = text
 	var is_go: bool = text.to_upper().contains("GO") or text.contains("开始") or text.contains("開始")
 	var col: Color = Color(1.0, 0.78, 0.22) if is_go else Color(1.0, 0.92, 0.68)
-	_countdown_label.add_theme_color_override("font_color", col)
-	_countdown_label.visible = true
+	if not _cached_cd_col.is_equal_approx(col):
+		_cached_cd_col = col
+		_countdown_label.add_theme_color_override("font_color", col)
+	if not _countdown_label.visible:
+		_countdown_label.visible = true
 
 
 func set_banner(text: String, color: Color, visible: bool) -> void:
 	if _banner_label == null or not is_instance_valid(_banner_label):
 		return
 	if not visible or text.is_empty():
-		_banner_label.visible = false
+		if _banner_label.visible:
+			_banner_label.visible = false
 		return
 	if _banner_label.text != text:
 		_banner_label.text = text
-	_banner_label.add_theme_color_override("font_color", color)
-	_banner_label.visible = true
+	if not _cached_bn_col.is_equal_approx(color):
+		_cached_bn_col = color
+		_banner_label.add_theme_color_override("font_color", color)
+	if not _banner_label.visible:
+		_banner_label.visible = true
 
 
 func set_key_legend(holding: bool, bailed: bool, kick_used: bool, alive: bool) -> void:

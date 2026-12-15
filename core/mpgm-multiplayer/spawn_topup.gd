@@ -70,6 +70,10 @@ static func ensure_minigame_spawns(root: Node) -> void:
 				parent_node.add_child(m)
 				m.position = extra[i]
 				arr.append(m)
+			if root.get("_mpgm_spawns_topped_up") != null:
+				root.set("_mpgm_spawns_topped_up", true)
+			else:
+				root.set_meta(&"_mpgm_spawns_topped_up", true)
 
 
 static func _unlock_spawners(node: Node, want: int) -> void:
@@ -230,6 +234,7 @@ static func _generate_extra_positions(seed_points: PackedVector3Array, count: in
 				best_pt = cand
 				found_interior = true
 		if not found_interior:
+			var best_fallback_d: float = -1.0
 			for cand in outer_candidates:
 				var min_d := 1e9
 				for p in all_pts:
@@ -241,8 +246,8 @@ static func _generate_extra_positions(seed_points: PackedVector3Array, count: in
 				if min_d >= min_spacing * 0.85 and score > best_score:
 					best_score = score
 					best_pt = cand
-				elif best_score < 0.0 and min_d > best_score:
-					best_score = min_d
+				elif best_score < 0.0 and min_d > best_fallback_d:
+					best_fallback_d = min_d
 					best_pt = cand
 		all_pts.append(best_pt)
 		result.append(best_pt)

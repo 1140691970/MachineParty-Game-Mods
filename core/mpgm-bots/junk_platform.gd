@@ -18,14 +18,16 @@ func spawn_players():
 		return
 	var spawn_count: int = raw_spawn_count
 	player_count = presences.size()
+	var occ_idx: int = 0
 	for seat in roster.size():
 		var id: int = roster[seat]
 		if id < 0:
 			continue
-		var spawn_idx: int = seat % spawn_count
+		var spawn_idx: int = occ_idx % spawn_count
 		var spawn: Vector3 = player_spawn_position_node.get_child(spawn_idx).global_position
-		if seat >= spawn_count:
-			spawn += Vector3(0.45 * float(seat - spawn_count + 1), 0.0, 0.0)
+		if occ_idx >= spawn_count:
+			spawn += Vector3(0.45 * float(occ_idx - spawn_count + 1), 0.0, 0.0)
+		occ_idx += 1
 		var rotation := 180.0 if spawn.z < 0.0 else 0.0
 		var actor = player_scene.instantiate()
 		players_node.add_child(actor, true)

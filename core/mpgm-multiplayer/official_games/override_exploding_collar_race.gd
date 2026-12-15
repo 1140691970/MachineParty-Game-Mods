@@ -230,7 +230,11 @@ func _apply_ranked_scores() -> void:
 	if total_n > 4:
 		var scale_f: float = 0.75 if total_n <= 8 else 0.70
 		if sb != null:
-			player_scores = sb.call("scale_scores_dict", player_scores, scale_f)
+			var scaled = sb.call("scale_scores_dict", player_scores, scale_f)
+			if scaled is Dictionary:
+				player_scores.clear()
+				for k in (scaled as Dictionary).keys():
+					player_scores[int(k)] = int((scaled as Dictionary)[k])
 		else:
 			for id in player_scores.keys():
 				var v: int = maxi(0, int(player_scores[id]))

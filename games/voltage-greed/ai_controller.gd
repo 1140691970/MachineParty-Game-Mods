@@ -14,6 +14,16 @@ var _brains: Dictionary = {}
 var _rng := RandomNumberGenerator.new()
 
 
+static func _bot_skill(nid: int) -> float:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var fn = (meta as Dictionary).get("get_skill", null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return clampf(float((fn as Callable).call(nid)), 0.05, 1.0)
+	return 0.55
+
+
 func reset_match(players: Dictionary, seed_val: int) -> void:
 	_brains.clear()
 	_rng.seed = int(seed_val) ^ 0x51A7E21
@@ -53,7 +63,8 @@ func reset_round(round_idx: int, players: Dictionary, seed_val: int) -> void:
 		else:
 			target = _rng.randf_range(62.0, 80.0)
 		b["bail_target"] = clampf(target, 52.0, 88.0)
-		b["start_delay"] = _rng.randf_range(0.16, 0.58)
+		var skill: float = _bot_skill(nid)
+		b["start_delay"] = _rng.randf_range(lerpf(0.32, 0.08, skill), lerpf(0.75, 0.28, skill))
 		b["kick_volt"] = _rng.randf_range(55.0, 75.0)
 		b["panic_bail_at"] = -1.0
 		b["false_alarm_checked"] = false

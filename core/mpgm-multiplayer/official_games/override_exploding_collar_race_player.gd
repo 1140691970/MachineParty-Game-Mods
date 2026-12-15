@@ -112,6 +112,8 @@ func set_player_presence(_network_id: int):
 	_mpgm_is_bot = _is_bot_id(_network_id)
 	if not GameManager.local_game and _mpgm_is_bot:
 		_force_bot_authority(self)
+		set_process_input(false)
+		set_process_unhandled_input(false)
 		var is_srv: bool = multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server()
 		set_physics_process(is_srv)
 		mpgm_ensure_bot_visible()

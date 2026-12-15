@@ -39,8 +39,11 @@ func enter(_msg: Dictionary = {}) -> void:
 	_run_gun_branch(sg_a, seats_a, players_by_position, eliminate_ids, 0, pending)
 	_run_gun_branch(sg_b, seats_b, players_by_position, eliminate_ids, 1, pending)
 
-	while active and (pending[0] or pending[1]):
+	while active and is_instance_valid(self) and is_inside_tree() and (pending[0] or pending[1]):
 		await _mpgm_branch_done
+
+	if not is_instance_valid(self) or not is_inside_tree() or owner == null or not is_instance_valid(owner):
+		return
 
 	if owner.has_method("zz_mpgm_set_shotgun_b_visible_rpc"):
 		owner.zz_mpgm_set_shotgun_b_visible_rpc.rpc(false)
@@ -88,10 +91,11 @@ func _run_gun_branch(
 		if first_valid_pos == -1:
 			first_valid_pos = int(seat)
 		var player = owner.active_players[nid]
-		var yaw: float = wrapf(owner.player_rotations[seat], -180.0, 180.0)
+		var rot_deg: float = float(owner.player_rotations[seat]) if (seat is int and int(seat) >= 0 and int(seat) < owner.player_rotations.size()) else 0.0
+		var yaw: float = wrapf(rot_deg, -180.0, 180.0)
 		sg.rotate_rpc.rpc(yaw, sequential)
 		await sg.rotation_finished
-		if not active or not is_instance_valid(sg):
+		if not active or not is_instance_valid(self) or not is_inside_tree() or not is_instance_valid(sg):
 			break
 		if not is_instance_valid(player):
 			sequential = false
@@ -101,7 +105,7 @@ func _run_gun_branch(
 		sg.verifiy_player_rpc.rpc(eliminate_ids.has(p_nid), p_nid)
 		await sg.player_verification_finished
 
-	if active and is_instance_valid(sg) and first_valid_pos != -1:
+	if active and is_instance_valid(self) and is_inside_tree() and is_instance_valid(sg) and first_valid_pos >= 0 and first_valid_pos < owner.player_rotations.size():
 		sg.set_to_standby_rpc.rpc(wrapf(owner.player_rotations[first_valid_pos], -180.0, 180.0))
 		await sg.verification_finished
 

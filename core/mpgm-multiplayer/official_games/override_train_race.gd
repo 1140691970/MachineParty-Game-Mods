@@ -156,6 +156,10 @@ func _carve_tunnel_doorways() -> void:
 	col_shape.shape = dup_shape
 
 
+static var _mpgm_src_wall_mesh: ArrayMesh = null
+static var _mpgm_carved_wall_cache: ArrayMesh = null
+
+
 func _carve_visual_wall_doorways() -> void:
 	var vis_wall := get_node_or_null("Geometry/train race visuals1/base walls bake") as MeshInstance3D
 	if vis_wall == null or vis_wall.mesh == null:
@@ -164,6 +168,9 @@ func _carve_visual_wall_doorways() -> void:
 	if not (src_mesh is ArrayMesh):
 		return
 	var arr_mesh := src_mesh as ArrayMesh
+	if _mpgm_src_wall_mesh == arr_mesh and _mpgm_carved_wall_cache != null:
+		vis_wall.mesh = _mpgm_carved_wall_cache
+		return
 	var new_mesh := ArrayMesh.new()
 	var xf: Transform3D = vis_wall.global_transform
 	var inv_xf: Transform3D = xf.affine_inverse()
@@ -248,6 +255,8 @@ func _carve_visual_wall_doorways() -> void:
 			new_mesh.surface_set_material(new_mesh.get_surface_count() - 1, mat)
 
 	if new_mesh.get_surface_count() > 0:
+		_mpgm_src_wall_mesh = arr_mesh
+		_mpgm_carved_wall_cache = new_mesh
 		vis_wall.mesh = new_mesh
 
 

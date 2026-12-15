@@ -570,7 +570,9 @@ func mpgm_override_final_scores(raw_scores: Dictionary) -> Dictionary:
 		for k in raw_scores.keys():
 			var v: int = maxi(0, int(raw_scores[k]))
 			out[k] = mini(cap, maxi(1, roundi(float(v) * scale_f))) if v > 0 else 0
-	player_scores = out
+	player_scores.clear()
+	for ok in out.keys():
+		player_scores[int(ok)] = int(out[ok])
 	set_meta(&"mpgm_scores_balanced", true)
 	return out
 

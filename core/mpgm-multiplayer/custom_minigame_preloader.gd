@@ -182,7 +182,8 @@ func request_preload(slot_id: int, loader = null, scene_tree: SceneTree = null, 
 		add_candidate.call(scene_path)
 
 	var explicit_list = spec.get("preload_resources", null)
-	if explicit_list is Array:
+	var has_explicit: bool = explicit_list is Array and not (explicit_list as Array).is_empty()
+	if has_explicit:
 		for item in (explicit_list as Array):
 			add_candidate.call(item)
 
@@ -190,7 +191,7 @@ func request_preload(slot_id: int, loader = null, scene_tree: SceneTree = null, 
 	var mod_dir: String = ""
 	if not mod_id.is_empty() and loader != null and loader.has_method("dir_of"):
 		mod_dir = str(loader.dir_of(mod_id))
-	if not mod_dir.is_empty():
+	if not has_explicit and not mod_dir.is_empty():
 		for scanned_path in scan_mod_assets(mod_id, mod_dir):
 			add_candidate.call(scanned_path)
 

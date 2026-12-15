@@ -27,7 +27,6 @@ func _restore_vanilla_minigame_state() -> void:
 func _ready() -> void:
 	$Stage.round_finished.connect(_finish)
 	_restore_vanilla_minigame_state()
-	GameManager.can_set_cursor = false
 	if not multiplayer.has_multiplayer_peer() or multiplayer.is_server():
 		host_loaded.emit()
 		player_loaded(1)
@@ -51,8 +50,15 @@ func all_players_loaded():
 	if is_all_player_loaded or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
 	var bot_ids: Dictionary = _collect_lobby_bot_ids()
+	var active_peers: Dictionary = {}
+	if multiplayer.has_multiplayer_peer():
+		active_peers[1] = true
+		for raw_p in multiplayer.get_peers():
+			active_peers[int(raw_p)] = true
 	for id in PlayerManager.player_presences:
 		var nid: int = int(id)
+		if not active_peers.is_empty() and not active_peers.has(nid):
+			continue
 		if bot_ids.has(nid) or nid >= 2147480000 or nid < 0:
 			continue
 		var presence = PlayerManager.player_presences[id]
@@ -110,7 +116,7 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 		var nid: int = int(id)
 		var presence = PlayerManager.player_presences[id]
 		var cust = presence.get("customization")
-		var is_bot: bool = bot_ids.has(nid) or (nid < 0)
+		var is_bot: bool = bot_ids.has(nid) or (nid < 0) or (nid >= 2147480000)
 		var entry := {
 			"id": roster.size(),
 			"network_id": nid,
@@ -156,4 +162,18 @@ func _finish(scores: Dictionary) -> void:
 		await get_tree().create_timer(_end_banner_delay, false).timeout
 		if not is_inside_tree():
 			return
+	_restore_cursor_safety()
 	minigame_finished.emit(1)
+
+
+func _restore_cursor_safety() -> void:
+	if Engine.has_meta(&"bs_cursor_state"):
+		return
+	if GameManager != null:
+		GameManager.can_set_cursor = true
+	if DisplayServer.get_name() != "headless":
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+func _exit_tree() -> void:
+	_restore_cursor_safety()

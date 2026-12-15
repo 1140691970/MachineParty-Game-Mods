@@ -107,6 +107,8 @@ func _exit_tree() -> void:
 		_ambience_player.stop()
 	if _fx_pool != null:
 		_fx_pool.clear()
+	if _meshes != null and _meshes.has_method("clear_caches"):
+		_meshes.clear_caches()
 	_ambience_player = null
 	_team = null
 	_fx_pool = null
@@ -419,6 +421,8 @@ func _start_new_round() -> void:
 		_you_marker.active = false
 		_you_marker.visible = false
 
+	if not _roster.is_empty():
+		config.max_players = clampi(_roster.size(), 1, 12)
 	if _meshes != null:
 		_meshes.update_starting_line(_scene_props, config)
 	_init_fx_pools()
@@ -438,6 +442,16 @@ func _resolve_roster_entries() -> Array[Dictionary]:
 				"nickname": _meshes.PLAYER_NAMES[i % _meshes.PLAYER_NAMES.size()],
 			})
 	return entries
+
+
+static func _mpgm_bot_skill(nid: int, default_skill: float = 0.55) -> float:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var fn = (meta as Dictionary).get("get_skill", null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return clampf(float((fn as Callable).call(nid)), 0.05, 1.0)
+	return default_skill
 
 
 func _spawn_players() -> void:
@@ -470,6 +484,7 @@ func _spawn_players() -> void:
 			"id": i,
 			"network_id": nid,
 			"team_id": 0,
+			"is_ai": bool(entry.get("is_ai", false)) or nid < 0 or nid >= 2147480000,
 			"is_local": is_local,
 			"nickname": nickname,
 			"color": _meshes.PLAYER_COLORS[i % _meshes.PLAYER_COLORS.size()],
@@ -481,6 +496,9 @@ func _spawn_players() -> void:
 			"x": spawn_x,
 			"y": 0.0,
 			"z": spawn_z,
+			"snap_x": spawn_x,
+			"snap_y": 0.0,
+			"snap_z": spawn_z,
 			"alive": true,
 			"dodges": 0,
 			"survival_time": 0.0,
@@ -497,8 +515,8 @@ func _spawn_players() -> void:
 			"hit_flash": 0.0,
 			"sink_progress": 0.0,
 			"ai_target_action": "",
-			"ai_reaction_delay": _rng.randf_range(0.03, 0.16),
-			"ai_mistake_rate": 0.14 + float(i % 4) * 0.05,
+			"ai_reaction_delay": clampf(lerpf(0.24, 0.02, _mpgm_bot_skill(nid)) + _rng.randf_range(-0.02, 0.03), 0.01, 0.28),
+			"ai_mistake_rate": clampf(lerpf(0.28, 0.02, _mpgm_bot_skill(nid)) + float(i % 3) * 0.02, 0.01, 0.36),
 			"ai_decided_roller_id": -1,
 		})
 
@@ -546,6 +564,18 @@ func _process(delta: float) -> void:
 
 	if _hosted_in_official_game and not multiplayer.is_server():
 		_step_rollers(delta)
+		var lerp_w: float = clampf(delta * 20.0, 0.0, 1.0)
+		for p in _players:
+			if bool(p["alive"]):
+				p["x"] = lerpf(float(p["x"]), float(p.get("snap_x", p["x"])), lerp_w)
+				p["y"] = lerpf(float(p["y"]), float(p.get("snap_y", p["y"])), lerp_w)
+				p["z"] = lerpf(float(p["z"]), float(p.get("snap_z", p["z"])), lerp_w)
+				_update_player_visuals(p)
+			else:
+				p["sink_progress"] = minf(1.0, float(p["sink_progress"]) + delta * 1.8)
+				var pn: Node3D = p["node"]
+				pn.position = Vector3(float(p["x"]), -float(p["sink_progress"]) * 1.6, float(p["z"]))
+				pn.rotation_degrees.z = float(p["sink_progress"]) * 48.0
 		return
 
 	_elapsed += delta
@@ -746,7 +776,24 @@ func _spawn_roller(roller_type: String, spawn_x: float) -> Dictionary:
 	return roller
 
 
+func _is_input_blocked_by_ui() -> bool:
+	if get_tree() == null or get_tree().root == null:
+		return false
+	var pause_menu: Node = get_tree().root.get_node_or_null("PauseMenu")
+	if pause_menu != null and bool(pause_menu.get("active")):
+		return true
+	var gm: Node = get_tree().root.get_node_or_null("GameManager")
+	if gm != null and gm.get("game_focused") == false:
+		return true
+	return false
+
+
 func _input(event: InputEvent) -> void:
+	if _is_input_blocked_by_ui():
+		if not _held_controls.is_empty():
+			for control_k in _held_controls.keys():
+				_release_control(control_k)
+		return
 	var action: int
 	var control: Vector2i
 	if event is InputEventKey:
@@ -865,18 +912,18 @@ func _step_players(delta: float) -> void:
 			p["knockback_remaining"] = float(p["knockback_remaining"]) - dx
 			p["knockback_timer"] = float(p["knockback_timer"]) - step_t
 
-		var is_ai_seat: bool = (not _hosted_in_official_game and int(p["id"]) > 0)
+		var nid: int = int(p["network_id"])
+		var is_ai_seat: bool = (not _hosted_in_official_game and int(p["id"]) > 0) or bool(p.get("is_ai", false)) or nid < 0 or nid >= 2147480000
 		if not is_ai_seat and _hosted_in_official_game and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
-			var nid: int = int(p["network_id"])
 			if Engine.has_meta(&"mpgm_bots"):
 				var bm = Engine.get_meta(&"mpgm_bots")
 				if bm is Dictionary and (bm as Dictionary).get("bots") is Dictionary:
 					is_ai_seat = ((bm as Dictionary).get("bots") as Dictionary).has(nid)
-			elif nid >= 2147480000:
-				is_ai_seat = true
 		if is_ai_seat:
 			var ai := _compute_ai_action(p)
 			var held := int(ai.crouch) | (int(ai.jump) << 1)
+			if (int(p.ai_held) & 1) != 0 and (held & 1) == 0:
+				_begin_action(p, RELEASE_CROUCH)
 			_begin_action(p, held & ~int(p.ai_held))
 			p.ai_held = held
 		_tick_crouch(p, delta)
@@ -928,7 +975,7 @@ func _compute_ai_action(p: Dictionary) -> Dictionary:
 
 	var time_to_hit: float = best_dist / speed
 	var act: String = str(p["ai_target_action"])
-	if act == "crouch" and time_to_hit <= 0.36 + float(p["ai_reaction_delay"]) and best_dist >= -0.35:
+	if act == "crouch" and time_to_hit <= 0.36 + float(p["ai_reaction_delay"]) and best_dist >= -0.65:
 		return {"crouch": true, "jump": false}
 	if act == "jump" and time_to_hit <= config.jump_air_time * 0.45 and time_to_hit >= 0.0:
 		return {"crouch": false, "jump": true}
@@ -991,7 +1038,7 @@ func _resolve_player_spacing(_delta: float) -> void:
 func _send_snapshot() -> void:
 	var poses := PackedFloat32Array()
 	for p in _players:
-		poses.append_array(PackedFloat32Array([p.x, p.y, int(p.crouching), int(p.jumping),
+		poses.append_array(PackedFloat32Array([p.x, p.y, p.z, int(p.crouching), int(p.jumping),
 			int(p.alive), p.dodges, p.hit_flash, p.sink_progress]))
 	var rollers := PackedFloat32Array()
 	for r in _rollers:
@@ -1001,28 +1048,39 @@ func _send_snapshot() -> void:
 
 @rpc("authority", "call_remote", "unreliable_ordered")
 func _show_snapshot(elapsed: float, poses: PackedFloat32Array, rollers: PackedFloat32Array) -> void:
-	if _match_ended or poses.size() != _players.size() * 8:
+	if _match_ended or poses.size() != _players.size() * 9:
 		return
+	if elapsed > 0.0 and _countdown > 0.0:
+		_countdown = 0.0
+		if _countdown_label != null:
+			_countdown_label.hide()
+		if _round_banner != null:
+			_round_banner.visible = false
 	_elapsed = elapsed
 	_time_left = maxf(0, config.round_duration - elapsed)
 	for i in range(_players.size()):
 		var p := _players[i]
-		var offset := i * 8
-		p.x = poses[offset]
-		p.y = poses[offset + 1]
-		p.crouching = bool(poses[offset + 2])
-		p.jumping = bool(poses[offset + 3])
-		if p.alive and not bool(poses[offset + 4]):
+		var offset := i * 9
+		p["snap_x"] = poses[offset]
+		p["snap_y"] = poses[offset + 1]
+		p["snap_z"] = poses[offset + 2]
+		p.crouching = bool(poses[offset + 3])
+		p.jumping = bool(poses[offset + 4])
+		if p.alive and not bool(poses[offset + 5]):
+			p.x = poses[offset]
+			p.y = poses[offset + 1]
+			p.z = poses[offset + 2]
 			_eliminate_player(p)
-		p.dodges = int(poses[offset + 5])
-		var new_flash: float = poses[offset + 6]
+		p.dodges = int(poses[offset + 6])
+		var new_flash: float = poses[offset + 7]
 		if new_flash > 0.85 and float(p.hit_flash) <= 0.4:
 			_play_hit_feedback(p)
 		p.hit_flash = new_flash
+		p.sink_progress = poses[offset + 8]
 		_update_player_visuals(p)
 		if not p.alive:
-			p.node.position.y = -poses[offset + 7] * 1.6
-			p.node.rotation_degrees.z = poses[offset + 7] * 48.0
+			p.node.position.y = -poses[offset + 8] * 1.6
+			p.node.rotation_degrees.z = poses[offset + 8] * 48.0
 	var existing := {}
 	for r in _rollers:
 		existing[r.id] = r

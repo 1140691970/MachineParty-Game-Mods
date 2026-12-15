@@ -200,14 +200,6 @@ const MP_TEX_CIRCULAR_SAW := "res://minigames/dvd_roomba/models/dvd roomba visua
 const MP_TEX_CIRCULAR_SAW_BLOODY := "res://minigames/dvd_roomba/models/dvd roomba visuals1_circular saw bloody.png"
 const MP_SFX_GEAR := "res://audio/sfx/manufacture_gun_pickup_gear.ogg"
 
-const GADGET_NAMES := {
-	"chicken": "延迟尖叫鸡",
-	"oil": "重油喷壶",
-	"plunger": "马桶搋子钩",
-	"spring": "隐形弹射垫",
-}
-const GADGET_KEYS := ["chicken", "oil", "plunger", "spring"]
-
 # ---------------------------------------------------------------------------
 # 运行时状态
 # ---------------------------------------------------------------------------
@@ -242,7 +234,6 @@ var _blast_waves: Array = []
 var _flash_lights: Array = []
 var _scorch_marks: Array = []
 var _sfx_gear: AudioStreamPlayer = null
-var _airdrop_timer: float = 8.0
 
 var _pendulums: Array = []
 var _side_coasters: Array = []      # 0 = 左侧悬崖过山车，1 = 右侧悬崖过山车
@@ -259,9 +250,8 @@ var _pedestal_available: bool = true
 var _pedestal_cd: float = 0.0
 var _bridge_blocks: Array = []
 var _start_line_mat: StandardMaterial3D = null
+var _built_mode: int = -1
 
-var _gadgets: Array = []
-var _airdrops: Array = []
 var _tracers: Array = []
 var _dropped_items: Array = []
 var _drop_seq: int = 0
@@ -273,7 +263,6 @@ var _local_pid: int = 1
 var _remote_inputs: Dictionary = {}
 var _pending_jump: bool = false
 var _pending_shove: bool = false
-var _pending_gadget: bool = false
 var _prev_action_bits: int = 0
 var _input_send_accum: float = 0.0
 var _sync_send_accum: float = 0.0
@@ -298,7 +287,6 @@ var _crosshair_root: Control = null
 var _banner_label: Label = null
 var _banner_timer: float = 0.0
 var _alert_panel: PanelContainer = null
-var _gadget_label: Label = null
 var _danger_vignette: ColorRect = null
 var _danger_vignette_mat: ShaderMaterial = null
 var _danger_strength: float = 0.0
@@ -415,6 +403,38 @@ func _ready() -> void:
 	_build_env()
 	_build_hud()
 	_build_level()
+	_prewarm_shaders()
+
+
+func _prewarm_shaders() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var holder := Node3D.new()
+	holder.name = "ShaderPrewarm"
+	holder.position = Vector3(0.0, -90.0, 0.0)
+	add_child(holder)
+	var qm := QuadMesh.new()
+	qm.size = Vector2(0.05, 0.05)
+	var mats: Array = [
+		_create_gear_spark_shader(),
+		_create_soft_smoke_shader(Color(0.24, 0.22, 0.21, 0.58)),
+		_create_blast_wave_shader(),
+		_create_scorch_shader(),
+		_create_pickup_ring_shader(),
+		_create_blood_splat_shader(),
+	]
+	for i in range(mats.size()):
+		var mi := MeshInstance3D.new()
+		mi.mesh = qm
+		mi.material_override = mats[i]
+		mi.position = Vector3(float(i) * 0.1, 0.0, 0.0)
+		holder.add_child(mi)
+	var tree: SceneTree = get_tree()
+	if tree != null:
+		tree.create_timer(0.3, false).timeout.connect(func():
+			if is_instance_valid(holder):
+				holder.queue_free()
+		, CONNECT_ONE_SHOT)
 
 
 func _exit_tree() -> void:
@@ -950,7 +970,6 @@ func _build_hud() -> void:
 
 	_hud_label = null
 	_coaster_hud_label = null
-	_gadget_label = null
 
 
 func _show_banner(_msg: String, _tint: Color = Color("#ffe2b8"), _duration: float = 2.0) -> void:
@@ -964,8 +983,6 @@ func _show_banner(_msg: String, _tint: Color = Color("#ffe2b8"), _duration: floa
 # 高空悬崖关卡构建（中央悬崖栈道 + 内外双悬崖铁架过山车 + 2 座悬崖龙门大摆锤）
 # ---------------------------------------------------------------------------
 func _clear_dynamic_fx() -> void:
-	_gadgets.clear()
-	_airdrops.clear()
 	_tracers.clear()
 	_obstacles.clear()
 	_gear_sparks.clear()
@@ -985,7 +1002,38 @@ func _clear_dynamic_fx() -> void:
 	add_child(_fx_root)
 
 
+func _reset_level_state() -> void:
+	for di in _dropped_items:
+		if di is Dictionary and is_instance_valid(di.get("node", null)):
+			(di["node"] as Node).queue_free()
+	_dropped_items.clear()
+	_clear_dynamic_fx()
+	_pedestal_available = true
+	_pedestal_cd = 0.0
+	if is_instance_valid(_pedestal_core):
+		_pedestal_core.visible = true
+	if is_instance_valid(_pedestal_lift):
+		_pedestal_lift.position.y = 0.54
+	for c in _side_coasters:
+		c["z"] = COASTER_BOARD_Z
+		c["state"] = "idle_far"
+		c["rider_pid"] = -1
+		var cnode := c.get("node", null) as Node3D
+		if is_instance_valid(cnode):
+			cnode.position.z = COASTER_BOARD_Z
+		var lb := c.get("loaded_ball", null) as Node3D
+		if is_instance_valid(lb):
+			lb.visible = true
+	for p in _pendulums:
+		var pnode := p.get("node", null) as Node3D
+		if is_instance_valid(pnode):
+			pnode.rotation.z = 0.0
+
+
 func _build_level() -> void:
+	if _built_mode == _mode and _scene.has("start_deck") and is_instance_valid(_scene["start_deck"]):
+		_reset_level_state()
+		return
 	for key in _scene.keys():
 		var v = _scene[key]
 		if v is Array:
@@ -1095,6 +1143,7 @@ func _build_level() -> void:
 	_build_bridges_and_lava()
 	_build_item_pedestal()
 	_build_boxing_springs()
+	_built_mode = _mode
 
 
 func _build_coaster_cart(parent: Node, pos: Vector3, facing_inward: float, cart_idx: int) -> Dictionary:
@@ -1860,6 +1909,8 @@ func _build_boxing_springs() -> void:
 # 回合初始化（start_round）
 # ---------------------------------------------------------------------------
 func _is_bot_peer(pid: int, is_local_player: bool) -> bool:
+	if _is_bot_peer_id_early(pid):
+		return true
 	if is_local_player:
 		return false
 	if not is_inside_tree() or multiplayer == null or not multiplayer.has_multiplayer_peer():
@@ -1877,6 +1928,10 @@ func _is_bot_peer(pid: int, is_local_player: bool) -> bool:
 		if not active_peers.has(pid):
 			return true
 	return false
+
+
+static func _is_bot_peer_id_early(pid: int) -> bool:
+	return pid >= 2147480000 or pid < 0
 
 
 func _build_carry_badge(parent: Node3D) -> Node3D:
@@ -1900,7 +1955,6 @@ func start_round(roster: Array) -> void:
 	_remote_inputs.clear()
 	_pending_jump = false
 	_pending_shove = false
-	_pending_gadget = false
 	_prev_action_bits = 0
 	_input_send_accum = 0.0
 	_sync_send_accum = 0.0
@@ -1922,7 +1976,6 @@ func start_round(roster: Array) -> void:
 	_cannon_seq = 0
 	_drop_seq = 0
 	_last_gear_lane = -1
-	_airdrop_timer = 6.0
 	_pedestal_available = true
 	_pedestal_cd = 0.0
 	_shake_trauma = 0.0
@@ -2004,15 +2057,12 @@ func start_round(roster: Array) -> void:
 			"deliveries": 0,
 			"last_delivery_order": 999999,
 			"crouching": false,
-			"oil_slide": 0.0,
 			"boost_timer": 0.0,
-			"oil_dir": Vector2(0.0, 1.0),
 			"invuln": 0.0,
 			"shove_cd": 0.0,
 			"shove_anim_t": 0.0,
 			"shoved_anim_t": 0.0,
 			"stun_timer": 0.0,
-			"gadget": GADGET_KEYS[i % GADGET_KEYS.size()],
 			"respawns": 0,
 			"dir": Vector2.ZERO,
 			"visual": built["visual"],
@@ -2025,7 +2075,6 @@ func start_round(roster: Array) -> void:
 			"yaw": 0.0,
 			"facing_dir": Vector2(0.0, 1.0),
 			"bot_target_bx": _nearest_bridge_x(float(pt["x"])),
-			"bot_gadget_timer": randf_range(4.0, 11.0),
 			"bot_skill": randf_range(0.48, 0.92),
 			"bot_lane_x": clampf(float(pt["x"]) + randf_range(-0.9, 0.9), -_runway_half_w() + 0.9, _runway_half_w() - 0.9),
 			"bot_lane_timer": randf_range(1.4, 3.6),
@@ -2035,7 +2084,6 @@ func start_round(roster: Array) -> void:
 
 	_score_list_sig = ""
 	_update_score_list_hud()
-	_spawn_airdrop_crates()
 	_show_banner("小心悬崖、大摆锤与空投大齿轮！看清红色警示列横向换道，乘过山车可发射炮弹！", Color("#ffcf70"), 4.2)
 
 
@@ -2092,13 +2140,11 @@ func _read_local_input(_delta: float) -> Dictionary:
 	var want_crouch := false
 	var want_shove := _lmb_shove_queued or Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT)
 	_lmb_shove_queued = false
-	var want_gadget := Input.is_key_pressed(KEY_F) or Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT)
 	return {
 		"dir": move_world,
 		"jump": want_jump,
 		"crouch": want_crouch,
 		"shove": want_shove,
-		"gadget": want_gadget,
 	}
 
 
@@ -2116,8 +2162,6 @@ func _rpc_client_input(move_x: float, move_z: float, yaw: float, flags: int) -> 
 	entry["crouch"] = false
 	if (flags & 4) != 0:
 		entry["shove"] = true
-	if (flags & 8) != 0:
-		entry["gadget"] = true
 	_remote_inputs[sender] = entry
 
 
@@ -2231,19 +2275,18 @@ func _rpc_sync_state(elapsed: float, time_left: float, countdown: float, pedesta
 		m["alive"] = bool(st[9])
 		m["dying"] = bool(st[10])
 		m["respawns"] = int(st[11])
-		m["gadget"] = str(st[12])
-		m["grounded"] = bool(st[13])
-		m["has_item"] = bool(st[16])
-		m["riding_coaster"] = int(st[17])
-		m["deliveries"] = int(st[18])
-		m["last_delivery_order"] = int(st[19])
-		m["shove_anim_t"] = maxf(float(m.get("shove_anim_t", 0.0)), float(st[20]))
-		m["shoved_anim_t"] = maxf(float(m.get("shoved_anim_t", 0.0)), float(st[21]))
-		m["cannon_cd"] = float(st[22])
-		m["coaster_ammo"] = 1 if float(st[22]) <= 0.0 else 0
+		m["grounded"] = bool(st[12])
+		m["has_item"] = bool(st[15])
+		m["riding_coaster"] = int(st[16])
+		m["deliveries"] = int(st[17])
+		m["last_delivery_order"] = int(st[18])
+		m["shove_anim_t"] = maxf(float(m.get("shove_anim_t", 0.0)), float(st[19]))
+		m["shoved_anim_t"] = maxf(float(m.get("shoved_anim_t", 0.0)), float(st[20]))
+		m["cannon_cd"] = float(st[21])
+		m["coaster_ammo"] = 1 if float(st[21]) <= 0.0 else 0
 
 		if not bool(m.get("is_local", false)):
-			m["dir"] = Vector2(float(st[14]), float(st[15]))
+			m["dir"] = Vector2(float(st[13]), float(st[14]))
 		else:
 			if int(m["riding_coaster"]) >= 0 and prev_riding < 0:
 				_enter_turret_mode()
@@ -2300,7 +2343,6 @@ func _broadcast_state_snapshot() -> void:
 			bool(m["alive"]),
 			bool(m.get("dying", false)),
 			int(m["respawns"]),
-			str(m.get("gadget", "")),
 			bool(m["grounded"]),
 			d.x,
 			d.y,
@@ -2364,16 +2406,18 @@ func _try_local_fire_cannon() -> void:
 			_sfx_shove.play()
 
 
-func _server_fire_cannon(pid: int, origin: Vector3, aim_dir: Vector3) -> void:
+func _server_fire_cannon(pid: int, _origin: Vector3, aim_dir: Vector3) -> void:
 	if not _meta.has(pid):
 		return
 	var m: Dictionary = _meta[pid]
 	var rc: int = int(m.get("riding_coaster", -1))
-	if rc < 0 or float(m.get("cannon_cd", 0.0)) > 0.0:
+	if rc < 0 or rc >= _side_coasters.size() or float(m.get("cannon_cd", 0.0)) > 0.0:
 		return
 	m["cannon_cd"] = CANNON_COOLDOWN
 	m["coaster_ammo"] = 0
+	var c: Dictionary = _side_coasters[rc]
 	var dir_n: Vector3 = aim_dir.normalized() if aim_dir.length_squared() > 0.01 else Vector3(1.0 if rc == 0 else -1.0, -0.1, 0.0).normalized()
+	var origin := Vector3(float(c["x"]) + float(c["facing_inward"]) * 0.42, 1.12, float(c["z"])) + dir_n * 1.05
 	var vel: Vector3 = dir_n * CANNON_SPEED
 	_cannon_seq += 1
 	_create_cannonball_visual(_cannon_seq, origin, vel, pid)
@@ -2671,7 +2715,7 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 					hit_explode = true
 					break
 
-		if hit_explode or (timed_out and not fell_out):
+		if check_hits and (hit_explode or (timed_out and not fell_out)):
 			var bid: int = int(b["id"])
 			if is_instance_valid(node):
 				node.queue_free()
@@ -2679,9 +2723,9 @@ func _step_cannonballs(delta: float, check_hits: bool) -> void:
 				sh.queue_free()
 			_cannonballs.remove_at(i)
 			_spawn_bomb_explosion_fx(pos)
-			if check_hits and _is_server_sim and is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
+			if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
 				_rpc_detonate_cannonball.rpc(bid, pos.x, pos.y, pos.z)
-		elif fell_out:
+		elif fell_out or (not check_hits and float(b["life"]) <= -1.5):
 			if is_instance_valid(node):
 				node.queue_free()
 			if is_instance_valid(sh):
@@ -2715,7 +2759,6 @@ func _physics_process(delta: float) -> void:
 				(1 if bool(loc_in["jump"]) else 0)
 				| (2 if bool(loc_in["crouch"]) else 0)
 				| (4 if bool(loc_in["shove"]) else 0)
-				| (8 if bool(loc_in["gadget"]) else 0)
 			)
 			var newly_pressed: int = action_bits & ~_prev_action_bits
 			_prev_action_bits = action_bits
@@ -2725,13 +2768,11 @@ func _physics_process(delta: float) -> void:
 				_pending_shove = true
 				if _meta.has(_local_pid) and float(_meta[_local_pid].get("shove_cd", 0.0)) <= 0.0 and not bool(_meta[_local_pid].get("dying", false)):
 					_meta[_local_pid]["shove_anim_t"] = 0.36
-			if (newly_pressed & 8) != 0:
-				_pending_gadget = true
 			var move_v: Vector2 = loc_in["dir"]
 			if _meta.has(_local_pid):
 				_meta[_local_pid]["dir"] = move_v
 			_input_send_accum += delta
-			var has_new_action: bool = _pending_jump or _pending_shove or _pending_gadget
+			var has_new_action: bool = _pending_jump or _pending_shove
 			var base_inp: float = 0.033 if _meta.size() <= 8 else (0.045 if _meta.size() <= 12 else 0.050)
 			var inp_iv: float = _get_mpgm_interval("get_input_interval", base_inp)
 			if has_new_action or _input_send_accum >= inp_iv:
@@ -2740,11 +2781,9 @@ func _physics_process(delta: float) -> void:
 					(1 if (_pending_jump or bool(loc_in["jump"])) else 0)
 					| (2 if bool(loc_in["crouch"]) else 0)
 					| (4 if (_pending_shove or bool(loc_in["shove"])) else 0)
-					| (8 if (_pending_gadget or bool(loc_in["gadget"])) else 0)
 				)
 				_pending_jump = false
 				_pending_shove = false
-				_pending_gadget = false
 				if is_inside_tree() and multiplayer != null and multiplayer.has_multiplayer_peer():
 					var cur_yaw: float = float(_meta[_local_pid].get("yaw", 0.0)) if _meta.has(_local_pid) else 0.0
 					_rpc_client_input.rpc_id(1, move_v.x, move_v.y, cur_yaw, flags)
@@ -2777,11 +2816,6 @@ func _physics_process(delta: float) -> void:
 	_elapsed += delta
 	_time_left = maxf(0.0, ROUND_TIME - _elapsed)
 
-	_airdrop_timer -= delta
-	if _airdrop_timer <= 0.0:
-		_airdrop_timer = 14.0
-		_spawn_airdrop_crates()
-
 	_step_pendulums(delta)
 	_step_boost_pads(delta, true)
 	_step_boxing_springs(delta, true)
@@ -2792,7 +2826,6 @@ func _physics_process(delta: float) -> void:
 	_step_cannonballs(delta, true)
 	_step_pedestal_refresh(delta)
 	_step_players(delta)
-	_step_gadgets(delta)
 	_check_obstacle_hits()
 	_check_end()
 
@@ -3192,9 +3225,6 @@ func _update_hud(delta: float) -> void:
 		_danger_vignette_mat.set_shader_parameter("u_strength", _danger_strength * 0.45)
 		_danger_vignette_mat.set_shader_parameter("u_tint", _danger_tint)
 
-
-func _spawn_airdrop_crates() -> void:
-	pass
 
 func _spawn_blood_stain(bx: float, bz: float) -> void:
 	if _fx_root == null:
@@ -4128,7 +4158,6 @@ func _step_players(delta: float) -> void:
 		var want_jump := false
 		var want_crouch := false
 		var want_shove := false
-		var want_gadget := false
 
 		if bool(m["is_local"]):
 			var loc := _read_local_input(delta)
@@ -4136,14 +4165,12 @@ func _step_players(delta: float) -> void:
 			want_jump = bool(loc["jump"])
 			want_crouch = bool(loc["crouch"])
 			want_shove = bool(loc["shove"])
-			want_gadget = bool(loc["gadget"])
 		elif bool(m.get("is_bot", false)):
 			var bot := _bot_think(pid, m, delta)
 			move_world = bot["dir"]
 			want_jump = bot["jump"]
 			want_crouch = bot["crouch"]
 			want_shove = bot["shove"]
-			want_gadget = bot["gadget"]
 		else:
 			var r_in: Dictionary = _remote_inputs.get(pid, {})
 			move_world = r_in.get("dir", Vector2.ZERO)
@@ -4151,11 +4178,9 @@ func _step_players(delta: float) -> void:
 			want_jump = bool(r_in.get("jump", false))
 			want_crouch = bool(r_in.get("crouch", false))
 			want_shove = bool(r_in.get("shove", false))
-			want_gadget = bool(r_in.get("gadget", false))
 			if not r_in.is_empty():
 				r_in["jump"] = false
 				r_in["shove"] = false
-				r_in["gadget"] = false
 				_remote_inputs[pid] = r_in
 
 		var is_stunned: bool = float(m.get("stun_timer", 0.0)) > 0.0
@@ -4164,12 +4189,9 @@ func _step_players(delta: float) -> void:
 			want_jump = false
 			want_crouch = false
 			want_shove = false
-			want_gadget = false
 
 		if want_shove and float(m["shove_cd"]) <= 0.0:
 			_do_shove(pid, m)
-		if want_gadget and not str(m.get("gadget", "")).is_empty():
-			_use_gadget(pid, m)
 
 		want_jump = false
 		want_crouch = false
@@ -4215,12 +4237,6 @@ func _step_players(delta: float) -> void:
 		var dx: float = eff_move_vel.x * delta
 		var dz: float = eff_move_vel.y * delta
 
-		if float(m["oil_slide"]) > 0.0:
-			var odir: Vector2 = m.get("oil_dir", Vector2(0.0, 1.0))
-			dx += odir.x * float(m["oil_slide"]) * delta
-			dz += odir.y * float(m["oil_slide"]) * delta
-			m["oil_slide"] = maxf(0.0, float(m["oil_slide"]) - delta * 3.5)
-
 		dx += float(m["vx"]) * delta
 		dz += float(m["vz"]) * delta
 		m["vx"] = lerpf(float(m["vx"]), 0.0, delta * 5.2)
@@ -4264,7 +4280,6 @@ func _step_players(delta: float) -> void:
 				_respawn_at_start(pid, "跌落悬崖，已返回起点！")
 				continue
 
-		_check_airdrop_pickup(m)
 		_check_item_pickup(pid, m)
 		_check_coaster_boarding(pid, m)
 
@@ -4489,7 +4504,7 @@ func _bot_think(pid: int, m: Dictionary, delta: float) -> Dictionary:
 					want_shove = true
 					break
 
-	return {"dir": dir.limit_length(1.0), "jump": want_jump, "crouch": want_crouch, "shove": want_shove, "gadget": false}
+	return {"dir": dir.limit_length(1.0), "jump": want_jump, "crouch": want_crouch, "shove": want_shove}
 
 
 func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
@@ -4515,7 +4530,6 @@ func _respawn_at_start(pid: int, reason_msg: String = "") -> void:
 	m["air_move_vel"] = Vector2.ZERO
 	m["spring_cd"] = 0.0
 	m["crouching"] = false
-	m["oil_slide"] = 0.0
 	m["boost_timer"] = 0.0
 	m["pendulum_cd"] = 0.0
 	m["facing_dir"] = Vector2(0.0, 1.0)
@@ -4593,130 +4607,6 @@ func _do_shove(pid: int, m: Dictionary) -> void:
 		_shake_trauma = maxf(_shake_trauma, 0.22)
 		if not stolen_msg.is_empty():
 			_show_banner(stolen_msg, Color("#6effa8"), 2.4)
-
-
-func _use_gadget(pid: int, m: Dictionary) -> void:
-	var gtype: String = str(m.get("gadget", ""))
-	m["gadget"] = ""
-	if _fx_root == null:
-		return
-	var px: float = float(m["x"])
-	var pz: float = float(m["z"])
-	var aim_dir: Vector2 = m.get("facing_dir", Vector2(0.0, 1.0))
-	if aim_dir.length_squared() < 0.05:
-		aim_dir = Vector2(0.0, 1.0)
-	aim_dir = aim_dir.normalized()
-
-	if gtype == "chicken":
-		var mat := _pbr_mat(Color(1.0, 0.88, 0.1), 0.3, 0.1, 0, 0.08, 2.0, Color(1.0, 0.8, 0.0), 1.5)
-		var drop_p := Vector2(px, pz) + aim_dir * 0.9
-		var node := _cyl(_fx_root, 0.24, 0.30, 0.65, Vector3(drop_p.x, 0.35, drop_p.y), mat, "", 14)
-		_gadgets.append({"type": "chicken", "node": node, "x": drop_p.x, "z": drop_p.y, "timer": 0.0, "shrieking": false, "owner": pid})
-
-	elif gtype == "oil":
-		if not _mat_cache.has("gadget_oil"):
-			_mat_cache["gadget_oil"] = _pbr_mat(Color(0.05, 0.06, 0.08), 0.10, 0.88, 808, 0.2, 1.0, Color(0.14, 0.12, 0.24), 0.35, 0.92)
-		var mat: Material = _mat_cache["gadget_oil"]
-		var drop_p := Vector2(px, pz) - aim_dir * 0.7
-		var node := _cyl(_fx_root, 1.9, 1.9, 0.02, Vector3(drop_p.x, 0.02, drop_p.y), mat, "", 24)
-		_gadgets.append({"type": "oil", "node": node, "x": drop_p.x, "z": drop_p.y, "timer": 0.0, "owner": pid})
-
-	elif gtype == "spring":
-		var mat := _pbr_mat(Color(0.36, 0.34, 0.33), 0.4, 0.75, 0, 0.1, 1.0, Color(0.95, 0.45, 0.1), 0.6, 0.8)
-		var node := _box(_fx_root, Vector3(1.35, 0.05, 1.35), Vector3(px, 0.03, pz), mat)
-		_gadgets.append({"type": "spring", "node": node, "x": px, "z": pz, "timer": 0.0, "owner": pid})
-
-	elif gtype == "plunger":
-		var best_pid: int = -1
-		var best_score: float = 11.5
-		for opid in _meta:
-			if opid == pid:
-				continue
-			var om: Dictionary = _meta[opid]
-			if not bool(om["alive"]) or bool(om.get("dying", false)) or int(om.get("riding_coaster", -1)) >= 0:
-				continue
-			var to_target := Vector2(float(om["x"]) - px, float(om["z"]) - pz)
-			var dist := to_target.length()
-			if dist > 0.5 and dist < best_score and to_target.normalized().dot(aim_dir) > 0.70:
-				best_score = dist
-				best_pid = opid
-		if best_pid != -1:
-			var target_m: Dictionary = _meta[best_pid]
-			target_m["vx"] = -aim_dir.x * 11.5
-			target_m["vz"] = -aim_dir.y * 11.5
-			_spawn_tracer(Vector3(px, 1.1, pz), Vector3(float(target_m["x"]), 1.1, float(target_m["z"])), Color(0.95, 0.32, 0.22))
-		else:
-			var end_p := Vector2(px, pz) + aim_dir * 8.5
-			_spawn_tracer(Vector3(px, 1.1, pz), Vector3(end_p.x, 1.1, end_p.y), Color(0.95, 0.32, 0.22))
-
-
-func _step_gadgets(delta: float) -> void:
-	for i in range(_gadgets.size() - 1, -1, -1):
-		var g: Dictionary = _gadgets[i]
-		g["timer"] = float(g["timer"]) + delta
-		var gtype: String = str(g["type"])
-		var gx: float = float(g["x"])
-		var gz: float = float(g["z"])
-		var node: Node3D = g["node"]
-
-		if gtype == "chicken":
-			if float(g["timer"]) >= 1.2 and not bool(g["shrieking"]):
-				g["shrieking"] = true
-			if bool(g["shrieking"]) and is_instance_valid(node):
-				node.scale = Vector3.ONE * (1.0 + sin(_elapsed * 34.0) * 0.28)
-			if float(g["timer"]) >= 4.8:
-				if is_instance_valid(node):
-					node.queue_free()
-				_gadgets.remove_at(i)
-
-		elif gtype == "oil":
-			for pid in _meta:
-				var m: Dictionary = _meta[pid]
-				if bool(m["alive"]) and not bool(m.get("dying", false)) and int(m.get("riding_coaster", -1)) < 0 and bool(m["grounded"]):
-					if Vector2(float(m["x"]) - gx, float(m["z"]) - gz).length() <= 1.85:
-						m["oil_slide"] = maxf(float(m["oil_slide"]), SLIDE_OIL)
-						var d: Vector2 = m.get("dir", Vector2(0.0, 1.0))
-						if d.length_squared() > 0.05:
-							m["oil_dir"] = d.normalized()
-			if float(g["timer"]) >= 9.0:
-				if is_instance_valid(node):
-					node.queue_free()
-				_gadgets.remove_at(i)
-
-		elif gtype == "spring":
-			var triggered := false
-			for pid in _meta:
-				if pid == int(g["owner"]) and float(g["timer"]) < 1.2:
-					continue
-				var m: Dictionary = _meta[pid]
-				if bool(m["alive"]) and not bool(m.get("dying", false)) and int(m.get("riding_coaster", -1)) < 0:
-					if absf(float(m["x"]) - gx) < 0.85 and absf(float(m["z"]) - gz) < 0.85 and float(m["y"]) <= 0.6:
-						m["crouching"] = false
-						m["vy"] = 10.5
-						m["grounded"] = false
-						m["vz"] = 7.5
-						m["vx"] = randf_range(-4.0, 4.0)
-						triggered = true
-						break
-			if triggered or float(g["timer"]) >= 14.0:
-				if is_instance_valid(node):
-					node.queue_free()
-				_gadgets.remove_at(i)
-
-
-func _check_airdrop_pickup(m: Dictionary) -> void:
-	if not str(m.get("gadget", "")).is_empty():
-		return
-	var px: float = float(m["x"])
-	var pz: float = float(m["z"])
-	for i in range(_airdrops.size() - 1, -1, -1):
-		var ad: Dictionary = _airdrops[i]
-		if Vector2(px - float(ad["x"]), pz - float(ad["z"])).length() <= 1.2:
-			m["gadget"] = GADGET_KEYS[randi() % GADGET_KEYS.size()]
-			if is_instance_valid(ad["node"]):
-				(ad["node"] as Node).queue_free()
-			_airdrops.remove_at(i)
-			break
 
 
 func _on_bridge_or_ground(m: Dictionary) -> bool:
@@ -5380,12 +5270,6 @@ func _step_fx(delta: float) -> void:
 			if is_instance_valid(item["node"]):
 				(item["node"] as Node).queue_free()
 			_tracers.remove_at(i)
-
-	for ad in _airdrops:
-		if is_instance_valid(ad["node"]):
-			var n := ad["node"] as Node3D
-			n.rotation.y += delta * 2.4
-			n.position.y = 0.5 + sin(_elapsed * 3.5 + float(ad["x"])) * 0.12
 
 
 # ---------------------------------------------------------------------------

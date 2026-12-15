@@ -360,28 +360,29 @@ static func point_chord_distance(p: Vector2, n: Vector2, d: float) -> float:
 	return absf(p.dot(n) - d)
 
 
-static func grid_dims() -> int:
-	return int(ceil(2.0 * ARENA_RADIUS / GRID_CELL)) + 2
+static func grid_dims(arena_r: float = ARENA_RADIUS) -> int:
+	return int(ceil(2.0 * arena_r / GRID_CELL)) + 2
 
 
-static func grid_index(world: Vector2) -> Vector2i:
+static func grid_index(world: Vector2, arena_r: float = ARENA_RADIUS) -> Vector2i:
 	return Vector2i(
-		int(floor((world.x + ARENA_RADIUS) / GRID_CELL)),
-		int(floor((world.y + ARENA_RADIUS) / GRID_CELL))
+		int(floor((world.x + arena_r) / GRID_CELL)),
+		int(floor((world.y + arena_r) / GRID_CELL))
 	)
 
 
-static func grid_center(cell: Vector2i) -> Vector2:
+static func grid_center(cell: Vector2i, arena_r: float = ARENA_RADIUS) -> Vector2:
 	return Vector2(
-		(float(cell.x) + 0.5) * GRID_CELL - ARENA_RADIUS,
-		(float(cell.y) + 0.5) * GRID_CELL - ARENA_RADIUS
+		(float(cell.x) + 0.5) * GRID_CELL - arena_r,
+		(float(cell.y) + 0.5) * GRID_CELL - arena_r
 	)
 
 
-static func grid_in_arena(cell: Vector2i) -> bool:
+static func grid_in_arena(cell: Vector2i, arena_r: float = ARENA_RADIUS) -> bool:
 	## 格子中心必须完全落在有效站立区内（留出半格余量）。
-	var p: Vector2 = grid_center(cell)
-	return p.length() <= EDGE_LIMIT_RADIUS - GRID_CELL * 0.5
+	var p: Vector2 = grid_center(cell, arena_r)
+	var edge_lim: float = arena_r - (ARENA_RADIUS - EDGE_LIMIT_RADIUS)
+	return p.length() <= edge_lim - GRID_CELL * 0.5
 
 
 # ============================================================================

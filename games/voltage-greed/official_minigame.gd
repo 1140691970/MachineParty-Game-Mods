@@ -59,9 +59,16 @@ func all_players_loaded():
 	if is_all_player_loaded or (multiplayer.has_multiplayer_peer() and not multiplayer.is_server()):
 		return
 	var bot_ids: Dictionary = _collect_lobby_bot_ids()
+	var has_peer: bool = multiplayer.has_multiplayer_peer()
+	var active_peers := {1: true}
+	if has_peer:
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
 	for id in PlayerManager.player_presences:
 		var nid: int = int(id)
 		if bot_ids.has(nid) or nid >= 2147480000 or nid < 0:
+			continue
+		if has_peer and not active_peers.has(nid):
 			continue
 		var presence = PlayerManager.player_presences[id]
 		if presence != null and bool(presence.get("debug_player")):
@@ -118,7 +125,7 @@ func initialize(current_round: int, rounds: int, _scores: Dictionary = {}):
 		var nid: int = int(id)
 		var presence = PlayerManager.player_presences[id]
 		var cust = presence.get("customization")
-		var is_bot: bool = bot_ids.has(nid) or (nid < 0)
+		var is_bot: bool = bot_ids.has(nid) or (nid < 0) or (nid >= 2147480000)
 		var entry := {
 			"id": roster.size(),
 			"network_id": nid,
@@ -164,4 +171,23 @@ func _finish(scores: Dictionary) -> void:
 		await get_tree().create_timer(_end_banner_delay, false).timeout
 		if not is_inside_tree():
 			return
+	_restore_cursor_state()
 	minigame_finished.emit(1)
+
+
+func _restore_cursor_state() -> void:
+	if GameManager != null:
+		GameManager.can_set_cursor = true
+	var root_node: Node = get_tree().root if get_tree() != null else null
+	var pm: Node = root_node.get_node_or_null("PauseMenu") if root_node != null else null
+	if pm != null:
+		if &"game_target_can_set_cursor" in pm:
+			pm.set(&"game_target_can_set_cursor", true)
+		if &"game_target_cursor_mouse_mode" in pm:
+			pm.set(&"game_target_cursor_mouse_mode", Input.MOUSE_MODE_VISIBLE)
+	if DisplayServer.get_name() != "headless":
+		Input.set_mouse_mode(Input.MOUSE_MODE_VISIBLE)
+
+
+func _exit_tree() -> void:
+	_restore_cursor_state()

@@ -154,7 +154,7 @@ func update_throwing(_delta: float):
 func set_spine_breaker_rpc(_has_spine_breaker: bool, _thrown: bool = false, _from_direction: int = 0):
 	if not _has_spine_breaker:
 		var still_owned: bool = false
-		if multiplayer.is_server():
+		if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 			for d in _mpgm_all_devices():
 				if is_instance_valid(d) and not ("mpgm_retired" in d and d.mpgm_retired) and d.attached_to == self:
 					still_owned = true
@@ -201,16 +201,17 @@ func break_spine_rpc():
 	if dev != null and is_instance_valid(dev):
 		spine_breaker_device = dev
 	await super.break_spine_rpc()
-	if is_instance_valid(self):
+	if is_instance_valid(self) and is_inside_tree():
 		spine_breaker_device = orig_dev
 		_mpgm_hide_attached_visuals()
+	_mpgm_breaking = false
 
 
 @rpc("any_peer", "call_local", "reliable")
 func throw_spine_breaker_rpc():
 	if not active:
 		return
-	if not multiplayer.is_server():
+	if multiplayer == null or not multiplayer.has_multiplayer_peer() or not multiplayer.is_server():
 		super.throw_spine_breaker_rpc()
 		return
 	var dev: SpineBreakerDevice = _mpgm_dev_to_throw()

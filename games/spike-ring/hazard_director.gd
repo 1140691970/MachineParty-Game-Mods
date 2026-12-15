@@ -149,38 +149,42 @@ func make_candidate(stage: Node3D, hz_type: int, phase: Dictionary, bundle_n: Ve
 	}
 
 
-func _mark_chord(cfg, grid: Dictionary, n: Vector2, d: float, half_width: float, mark: int) -> void:
-	var dim: int = cfg.grid_dims()
-	for gx in range(dim):
-		for gy in range(dim):
+func _mark_chord(cfg, grid: PackedByteArray, dim: int, arena_r: float, n: Vector2, d: float, half_width: float, mark: int) -> void:
+	for gy in range(dim):
+		var row_off: int = gy * dim
+		for gx in range(dim):
 			var cell := Vector2i(gx, gy)
-			if not cfg.grid_in_arena(cell):
+			if not cfg.grid_in_arena(cell, arena_r):
 				continue
-			var center: Vector2 = cfg.grid_center(cell)
+			var center: Vector2 = cfg.grid_center(cell, arena_r)
 			if cfg.point_chord_distance(center, n, d) <= half_width:
-				var cur: int = int(grid.get(cell, cfg.GRID_SAFE))
+				var idx: int = row_off + gx
+				var cur: int = int(grid[idx])
 				if mark == cfg.GRID_DANGER or cur != cfg.GRID_DANGER:
-					grid[cell] = mark
+					grid[idx] = mark
 
 
-func _mark_circle(cfg, grid: Dictionary, center: Vector2, radius: float, mark: int) -> void:
-	var dim: int = cfg.grid_dims()
-	var min_c: Vector2i = cfg.grid_index(center - Vector2(radius, radius))
-	var max_c: Vector2i = cfg.grid_index(center + Vector2(radius, radius))
-	for gx in range(maxi(0, min_c.x), mini(dim, max_c.x + 2)):
-		for gy in range(maxi(0, min_c.y), mini(dim, max_c.y + 2)):
+func _mark_circle(cfg, grid: PackedByteArray, dim: int, arena_r: float, center: Vector2, radius: float, mark: int) -> void:
+	var min_c: Vector2i = cfg.grid_index(center - Vector2(radius, radius), arena_r)
+	var max_c: Vector2i = cfg.grid_index(center + Vector2(radius, radius), arena_r)
+	for gy in range(maxi(0, min_c.y), mini(dim, max_c.y + 2)):
+		var row_off: int = gy * dim
+		for gx in range(maxi(0, min_c.x), mini(dim, max_c.x + 2)):
 			var cell := Vector2i(gx, gy)
-			if not cfg.grid_in_arena(cell):
+			if not cfg.grid_in_arena(cell, arena_r):
 				continue
-			if cfg.grid_center(cell).distance_to(center) <= radius:
-				var cur: int = int(grid.get(cell, cfg.GRID_SAFE))
+			if cfg.grid_center(cell, arena_r).distance_to(center) <= radius:
+				var idx: int = row_off + gx
+				var cur: int = int(grid[idx])
 				if mark == cfg.GRID_DANGER or cur != cfg.GRID_DANGER:
-					grid[cell] = mark
+					grid[idx] = mark
 
 
-func _build_danger_grid(stage: Node3D, extra: Array, horizon: float) -> Dictionary:
+func _build_danger_grid(stage: Node3D, extra: Array, horizon: float, dim: int, arena_r: float) -> PackedByteArray:
 	var cfg = stage.C
-	var grid: Dictionary = {}
+	var grid := PackedByteArray()
+	grid.resize(dim * dim)
+	grid.fill(cfg.GRID_SAFE)
 	var now: float = float(stage._srv_time)
 	var steps: int = 6
 	for raw in extra:
@@ -200,9 +204,9 @@ func _build_danger_grid(stage: Node3D, extra: Array, horizon: float) -> Dictiona
 					0.0, 1.0
 				)
 				var center: Vector2 = (h["a"] as Vector2).lerp(h["b"] as Vector2, prog)
-				_mark_circle(cfg, grid, center, float(h["width"]) * 0.5 + cfg.PLAYER_RADIUS, mark)
+				_mark_circle(cfg, grid, dim, arena_r, center, float(h["width"]) * 0.5 + cfg.PLAYER_RADIUS, mark)
 		else:
-			_mark_chord(cfg, grid, h["n"], float(h["d"]), float(h["width"]) * 0.5 + cfg.PLAYER_RADIUS, mark)
+			_mark_chord(cfg, grid, dim, arena_r, h["n"], float(h["d"]), float(h["width"]) * 0.5 + cfg.PLAYER_RADIUS, mark)
 	return grid
 
 
@@ -216,86 +220,136 @@ func _min_distance_to_hazard(cfg, p: Vector2, h: Dictionary) -> float:
 	return cfg.point_chord_distance(p, h["n"], float(h["d"])) - float(h["width"]) * 0.5
 
 
-func _bfs_reachable(cfg, grid: Dictionary, start: Vector2i, max_steps: int) -> Array:
+func _bfs_reachable(cfg, grid: PackedByteArray, dim: int, arena_r: float, start: Vector2i, max_steps: int) -> Array:
 	var out: Array = []
-	var visited: Dictionary = {}
-	var queue: Array = [[start, 0]]
-	visited[start] = true
+	var clamped := Vector2i(clampi(start.x, 0, dim - 1), clampi(start.y, 0, dim - 1))
+	var visited := PackedByteArray()
+	visited.resize(dim * dim)
+	visited.fill(0)
+	var queue_idx := PackedInt32Array()
+	var queue_dep := PackedInt32Array()
+	var s_idx: int = clamped.y * dim + clamped.x
+	visited[s_idx] = 1
+	queue_idx.append(s_idx)
+	queue_dep.append(0)
 	var head: int = 0
-	while head < queue.size():
-		var item: Array = queue[head]
+	var offs := [
+		Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
+		Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1),
+	]
+	while head < queue_idx.size():
+		var idx: int = queue_idx[head]
+		var depth: int = queue_dep[head]
 		head += 1
-		var cell: Vector2i = item[0]
-		var depth: int = int(item[1])
-		out.append(cell)
+		var cx: int = idx % dim
+		var cy: int = idx / dim
+		out.append(Vector2i(cx, cy))
 		if depth >= max_steps:
 			continue
-		for raw_off in [
-			Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1),
-			Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1),
-		]:
+		for raw_off in offs:
 			var off: Vector2i = raw_off
-			var nxt: Vector2i = cell + off
-			if visited.has(nxt) or not cfg.grid_in_arena(nxt):
+			var nx: int = cx + off.x
+			var ny: int = cy + off.y
+			if nx < 0 or ny < 0 or nx >= dim or ny >= dim:
 				continue
-			if int(grid.get(nxt, cfg.GRID_SAFE)) == cfg.GRID_DANGER:
+			var n_idx: int = ny * dim + nx
+			if visited[n_idx] != 0 or not cfg.grid_in_arena(Vector2i(nx, ny), arena_r):
 				continue
-			visited[nxt] = true
-			queue.append([nxt, depth + 1])
+			if int(grid[n_idx]) == cfg.GRID_DANGER:
+				continue
+			visited[n_idx] = 1
+			queue_idx.append(n_idx)
+			queue_dep.append(depth + 1)
 	return out
 
 
-func _has_safe_corridor(cfg, grid: Dictionary, cell: Vector2i) -> bool:
-	for ox in range(cfg.SAFE_CORRIDOR_MIN_CELLS):
-		for oy in range(cfg.SAFE_CORRIDOR_MIN_CELLS):
+func _has_safe_corridor(cfg, grid: PackedByteArray, dim: int, arena_r: float, cell: Vector2i) -> bool:
+	var min_cells: int = int(cfg.SAFE_CORRIDOR_MIN_CELLS)
+	for ox in range(min_cells):
+		for oy in range(min_cells):
 			var ok: bool = true
-			for dx in range(cfg.SAFE_CORRIDOR_MIN_CELLS):
-				for dy in range(cfg.SAFE_CORRIDOR_MIN_CELLS):
-					var c: Vector2i = Vector2i(cell.x - ox + dx, cell.y - oy + dy)
-					if not cfg.grid_in_arena(c) or int(grid.get(c, cfg.GRID_SAFE)) != cfg.GRID_SAFE:
+			for dx in range(min_cells):
+				for dy in range(min_cells):
+					var gx: int = cell.x - ox + dx
+					var gy: int = cell.y - oy + dy
+					if gx < 0 or gy < 0 or gx >= dim or gy >= dim:
 						ok = false
+						break
+					if not cfg.grid_in_arena(Vector2i(gx, gy), arena_r) or int(grid[gy * dim + gx]) != cfg.GRID_SAFE:
+						ok = false
+						break
+				if not ok:
+					break
 			if ok:
 				return true
 	return false
 
 
-func _safety_region_connected(cfg, grid: Dictionary) -> bool:
-	var dim: int = cfg.grid_dims()
-	var passable: Dictionary = {}
-	var first := Vector2i(-1, -1)
-	for gx in range(dim):
-		for gy in range(dim):
-			var cell := Vector2i(gx, gy)
-			if not cfg.grid_in_arena(cell):
+func _safety_region_connected(cfg, grid: PackedByteArray, dim: int, arena_r: float) -> bool:
+	var passable := PackedByteArray()
+	passable.resize(dim * dim)
+	passable.fill(0)
+	var passable_count: int = 0
+	var first_idx: int = -1
+	for gy in range(dim):
+		var row_off: int = gy * dim
+		for gx in range(dim):
+			if not cfg.grid_in_arena(Vector2i(gx, gy), arena_r):
 				continue
-			if int(grid.get(cell, cfg.GRID_SAFE)) == cfg.GRID_DANGER:
+			var idx: int = row_off + gx
+			if int(grid[idx]) == cfg.GRID_DANGER:
 				continue
-			passable[cell] = true
-			if first.x < 0:
-				first = cell
-	if first.x < 0:
+			passable[idx] = 1
+			passable_count += 1
+			if first_idx < 0:
+				first_idx = idx
+	if first_idx < 0:
 		return false
-	var seen: Dictionary = {}
-	var queue: Array = [first]
-	seen[first] = true
+	var seen := PackedByteArray()
+	seen.resize(dim * dim)
+	seen.fill(0)
+	var queue := PackedInt32Array([first_idx])
+	seen[first_idx] = 1
+	var seen_count: int = 1
 	var head: int = 0
 	while head < queue.size():
-		var cell: Vector2i = queue[head]
+		var idx: int = queue[head]
 		head += 1
-		for raw_off in [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]:
-			var off: Vector2i = raw_off
-			var nxt: Vector2i = cell + off
-			if seen.has(nxt) or not passable.has(nxt):
-				continue
-			seen[nxt] = true
-			queue.append(nxt)
-	return seen.size() >= passable.size()
+		var cx: int = idx % dim
+		var cy: int = idx / dim
+		if cx + 1 < dim:
+			var r_idx: int = idx + 1
+			if seen[r_idx] == 0 and passable[r_idx] != 0:
+				seen[r_idx] = 1
+				seen_count += 1
+				queue.append(r_idx)
+		if cx - 1 >= 0:
+			var l_idx: int = idx - 1
+			if seen[l_idx] == 0 and passable[l_idx] != 0:
+				seen[l_idx] = 1
+				seen_count += 1
+				queue.append(l_idx)
+		if cy + 1 < dim:
+			var d_idx: int = idx + dim
+			if seen[d_idx] == 0 and passable[d_idx] != 0:
+				seen[d_idx] = 1
+				seen_count += 1
+				queue.append(d_idx)
+		if cy - 1 >= 0:
+			var u_idx: int = idx - dim
+			if seen[u_idx] == 0 and passable[u_idx] != 0:
+				seen[u_idx] = 1
+				seen_count += 1
+				queue.append(u_idx)
+	return seen_count >= passable_count
 
 
 func safety_check(stage: Node3D, cand: Dictionary, _interval: float) -> bool:
 	var cfg = stage.C
 	var players: Dictionary = stage._players
 	var hazards: Dictionary = stage._hazards
+	var arena_r: float = float(stage._arena_radius)
+	var dim: int = cfg.grid_dims(arena_r)
 	var srv_time: float = float(stage._srv_time)
 
 	var alive_players: Array = []
@@ -321,25 +375,27 @@ func safety_check(stage: Node3D, cand: Dictionary, _interval: float) -> bool:
 		if int(h["state"]) != cfg.HAZARD_STATE_DONE:
 			existing.append(h)
 	existing.append(probe)
-	var grid: Dictionary = _build_danger_grid(stage, existing, cfg.SAFETY_HORIZON_SEC)
+	var grid: PackedByteArray = _build_danger_grid(stage, existing, cfg.SAFETY_HORIZON_SEC, dim, arena_r)
 
 	var reach: int = int(floor(float(cand["warn"]) * cfg.PLAYER_MOVE_SPEED / cfg.GRID_CELL))
 	for raw in alive_players:
 		var p: Dictionary = raw
 		var flat := Vector2(p["pos"].x, p["pos"].z)
-		var cells: Array = _bfs_reachable(cfg, grid, cfg.grid_index(flat), maxi(2, reach))
+		var cells: Array = _bfs_reachable(cfg, grid, dim, arena_r, cfg.grid_index(flat, arena_r), maxi(2, reach))
 		var found: bool = false
 		for raw_cell in cells:
 			var cell: Vector2i = raw_cell
-			if int(grid.get(cell, cfg.GRID_SAFE)) != cfg.GRID_SAFE:
+			if cell.x < 0 or cell.y < 0 or cell.x >= dim or cell.y >= dim:
 				continue
-			if _has_safe_corridor(cfg, grid, cell):
+			if int(grid[cell.y * dim + cell.x]) != cfg.GRID_SAFE:
+				continue
+			if _has_safe_corridor(cfg, grid, dim, arena_r, cell):
 				found = true
 				break
 		if not found:
 			return false
 
-	return _safety_region_connected(cfg, grid)
+	return _safety_region_connected(cfg, grid, dim, arena_r)
 
 
 func commit_hazard(stage: Node3D, cand: Dictionary) -> void:
@@ -456,23 +512,28 @@ func update_hazard_states(stage: Node3D, t: float) -> void:
 		hazards[hid] = h
 
 
-func step_hazards(stage: Node3D, _delta: float) -> void:
+func gc_done_hazards(stage: Node3D) -> void:
 	var cfg = stage.C
-	update_hazard_states(stage, float(stage._srv_time))
 	var hazards: Dictionary = stage._hazards
 	var hazard_nodes: Dictionary = stage._hazard_nodes
-	if hazards.size() > 16:
-		var done_ids: Array = []
-		for hid in hazards.keys():
-			if int(hazards[hid]["state"]) == cfg.HAZARD_STATE_DONE:
-				done_ids.append(hid)
-		for hid in done_ids:
-			hazards.erase(hid)
-			if hazard_nodes.has(hid):
-				var pack: Dictionary = hazard_nodes[hid]
-				if bool(pack.get("has_light", false)):
-					stage._active_saw_lights = maxi(0, int(stage._active_saw_lights) - 1)
-				var rnode = pack.get("root", null)
-				if is_instance_valid(rnode):
-					(rnode as Node3D).queue_free()
-				hazard_nodes.erase(hid)
+	if hazards.size() <= 16:
+		return
+	var done_ids: Array = []
+	for hid in hazards.keys():
+		if int(hazards[hid]["state"]) == cfg.HAZARD_STATE_DONE:
+			done_ids.append(hid)
+	for hid in done_ids:
+		hazards.erase(hid)
+		if hazard_nodes.has(hid):
+			var pack: Dictionary = hazard_nodes[hid]
+			if bool(pack.get("has_light", false)):
+				stage._active_saw_lights = maxi(0, int(stage._active_saw_lights) - 1)
+			var rnode = pack.get("root", null)
+			if is_instance_valid(rnode):
+				(rnode as Node3D).queue_free()
+			hazard_nodes.erase(hid)
+
+
+func step_hazards(stage: Node3D, _delta: float) -> void:
+	update_hazard_states(stage, float(stage._srv_time))
+	gc_done_hazards(stage)

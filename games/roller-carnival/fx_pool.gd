@@ -2,9 +2,9 @@ extends RefCounted
 
 ## Persistent blood/hit GPU particle pools, blood decal pool, and debris bursts for Roller Carnival.
 
-const POOL_HIT_BLOOD_FX := 6
-const POOL_BLOODMIST_FX := 4
-const POOL_IMPACT_DECALS := 24
+const POOL_HIT_BLOOD_FX := 10
+const POOL_BLOODMIST_FX := 6
+const POOL_IMPACT_DECALS := 32
 const LAVA_EMBER_COUNT := 24
 
 var decals: Array[Node3D] = []

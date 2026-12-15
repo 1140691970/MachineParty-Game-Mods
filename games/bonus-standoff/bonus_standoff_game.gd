@@ -1552,7 +1552,7 @@ func _rpc_submit_action(round_idx: int, submit_seq: int, action: int, target_nid
 	var sender: int = multiplayer.get_remote_sender_id()
 	var pid: int = 1 if sender == 0 else sender
 	var ack: Dictionary = _handle_client_submit(pid, round_idx, submit_seq, action, target_nid, locked_in)
-	if not ack.is_empty() and sender > 1 and not _standalone_mode and multiplayer.has_multiplayer_peer():
+	if not ack.is_empty() and sender > 1 and not _standalone_mode and multiplayer.has_multiplayer_peer() and Array(multiplayer.get_peers()).has(sender):
 		_rpc_action_ack.rpc_id(sender, int(ack["round_idx"]), int(ack["submit_seq"]), int(ack["action"]), int(ack["target_nid"]), bool(ack["locked_in"]))
 
 
@@ -1697,7 +1697,7 @@ func _enter_reveal_phase() -> void:
 			_local_pick_target = int(p["aim_target_nid"])
 			_local_pick_locked = true
 			_local_submit_seq = maxi(_local_submit_seq, int(p.get("submit_seq", 1)))
-		elif not _standalone_mode and multiplayer.has_multiplayer_peer() and nid > 1 and not bool(p["is_ai"]) and bool(p["connected"]):
+		elif not _standalone_mode and multiplayer.has_multiplayer_peer() and nid > 1 and not bool(p["is_ai"]) and bool(p["connected"]) and Array(multiplayer.get_peers()).has(nid):
 			_rpc_action_ack.rpc_id(nid, _round_idx, maxi(1, int(p.get("submit_seq", 1))), int(p["action"]), int(p["aim_target_nid"]), true)
 
 	_phase = PH_REVEAL
@@ -2050,9 +2050,15 @@ func _finish_match() -> void:
 	)
 
 	_summary_rows.clear()
+	var prev_rank: int = 1
 	for i in range(entries.size()):
-		var row: Dictionary = (entries[i] as Dictionary).duplicate(false)
-		row["rank"] = i + 1
+		var cur_e: Dictionary = entries[i] as Dictionary
+		var row: Dictionary = cur_e.duplicate(false)
+		if i > 0:
+			var prev_e: Dictionary = entries[i - 1] as Dictionary
+			if bool(cur_e["alive"]) != bool(prev_e["alive"]) or int(cur_e["gold"]) != int(prev_e["gold"]):
+				prev_rank = i + 1
+		row["rank"] = prev_rank
 		_summary_rows.append(row)
 
 	var raw_scores: Dictionary = {}
@@ -2086,9 +2092,15 @@ func _finish_match() -> void:
 		)
 		var team_pts: Dictionary = {}
 		var t_total: int = ranked_teams.size()
+		var t_rank_idx: int = 0
 		for ti in range(t_total):
 			var rt: Dictionary = ranked_teams[ti] as Dictionary
-			team_pts[int(rt["tid"])] = maxi(1, t_total - ti)
+			if ti > 0:
+				var prev_rt: Dictionary = ranked_teams[ti - 1] as Dictionary
+				var same_alive: bool = (not _early_victory) or (bool(rt["alive"]) == bool(prev_rt["alive"]))
+				if not same_alive or int(rt["gold"]) != int(prev_rt["gold"]):
+					t_rank_idx = ti
+			team_pts[int(rt["tid"])] = maxi(1, t_total - t_rank_idx)
 		if not ranked_teams.is_empty():
 			winner_tid = int((ranked_teams[0] as Dictionary)["tid"])
 		for raw_e in entries:

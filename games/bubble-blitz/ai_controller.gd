@@ -5,6 +5,16 @@ extends RefCounted
 const DIRS := [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 
 
+static func _bot_skill(nid: int) -> float:
+	if Engine.has_meta(&"mpgm_bots"):
+		var meta = Engine.get_meta(&"mpgm_bots")
+		if meta is Dictionary:
+			var fn = (meta as Dictionary).get("get_skill", null)
+			if fn is Callable and (fn as Callable).is_valid():
+				return clampf(float((fn as Callable).call(nid)), 0.05, 1.0)
+	return 0.55
+
+
 func compute_input(stage: Node3D, p: Dictionary, delta: float) -> Dictionary:
 	var cfg = stage.C
 	var map_w: int = int(stage._map_width)
@@ -29,12 +39,34 @@ func compute_input(stage: Node3D, p: Dictionary, delta: float) -> Dictionary:
 				danger[c] = true
 
 	if danger.has(cell):
+		var center_c := Vector2i(map_w / 2, map_h / 2)
+		var best_esc := Vector2.ZERO
+		var best_esc_dist: int = 999999
 		for d in DIRS:
 			var nc: Vector2i = cell + d
 			if not stage._is_tile_blocked(nc) and stage._bubble_at_cell(nc) == -1 and not danger.has(nc):
-				return {"dir": Vector2(float(d.x), float(d.y)), "drop": false}
+				var dc: int = absi(nc.x - center_c.x) + absi(nc.y - center_c.y)
+				if dc < best_esc_dist:
+					best_esc_dist = dc
+					best_esc = Vector2(float(d.x), float(d.y))
+		if best_esc.length_squared() > 0.1:
+			return {"dir": best_esc, "drop": false}
 
 	var my_id: int = int(p["network_id"])
+	var near_enemy := false
+	for other_id in players.keys():
+		var oid: int = int(other_id)
+		if oid == my_id:
+			continue
+		if team != null and team.is_active() and team.are_teammates(my_id, oid):
+			continue
+		var op_chk: Dictionary = players[other_id]
+		if not bool(op_chk["alive"]) or bool(op_chk["trapped"]):
+			continue
+		var ec: Vector2i = cfg.world_to_grid(op_chk["pos"], map_w, map_h)
+		if absi(ec.x - cell.x) + absi(ec.y - cell.y) <= 2:
+			near_enemy = true
+			break
 
 	# Rush adjacent downed players (finish rivals or rescue teammates) or adjacent pickups if safe.
 	for d in DIRS:
@@ -78,7 +110,7 @@ func compute_input(stage: Node3D, p: Dictionary, delta: float) -> Dictionary:
 	p["ai_cooldown"] = float(p["ai_cooldown"]) - delta
 	var drop := false
 	if float(p["ai_cooldown"]) <= 0.0:
-		p["ai_cooldown"] = 0.55
+		p["ai_cooldown"] = lerpf(0.85, 0.30, _bot_skill(my_id))
 		var open_dirs: Array = []
 		var near_crate := false
 		for d in DIRS:
@@ -89,12 +121,25 @@ func compute_input(stage: Node3D, p: Dictionary, delta: float) -> Dictionary:
 					near_crate = true
 				elif t == cfg.TILE_EMPTY and stage._bubble_at_cell(nc) == -1 and not danger.has(nc):
 					open_dirs.append(d)
-		if near_crate and open_dirs.size() >= 1 and int(p["active_bubbles"]) == 0:
+		if (near_crate or near_enemy) and open_dirs.size() >= 1 and int(p["active_bubbles"]) == 0:
 			drop = true
+		var hurry_flee: bool = float(stage._time_remaining) <= float(cfg.HURRY_UP_REMAINING_SEC) + 3.0
 		if not open_dirs.is_empty():
-			var rng: RandomNumberGenerator = stage._rng
-			var pick: Vector2i = open_dirs[rng.randi_range(0, open_dirs.size() - 1)]
-			p["ai_dir"] = Vector2(float(pick.x), float(pick.y))
+			if hurry_flee:
+				var center_flee := Vector2i(map_w / 2, map_h / 2)
+				var best_flee: Vector2i = open_dirs[0]
+				var best_fd: int = 999999
+				for d in open_dirs:
+					var nc: Vector2i = cell + d
+					var fd: int = absi(nc.x - center_flee.x) + absi(nc.y - center_flee.y)
+					if fd < best_fd:
+						best_fd = fd
+						best_flee = d
+				p["ai_dir"] = Vector2(float(best_flee.x), float(best_flee.y))
+			else:
+				var rng: RandomNumberGenerator = stage._rng
+				var pick: Vector2i = open_dirs[rng.randi_range(0, open_dirs.size() - 1)]
+				p["ai_dir"] = Vector2(float(pick.x), float(pick.y))
 		else:
 			p["ai_dir"] = Vector2.ZERO
 

@@ -9,21 +9,46 @@ extends "res://minigames/junk_platform/scripts/junk_handler.gd"
 
 var _mpgm_idle_time: Dictionary = {}
 var _mpgm_recycle_accum: float = 0.0
+var _mpgm_sync_tuned: Dictionary = {}
 
 
 func _physics_process(_delta: float) -> void:
-	if multiplayer.is_server():
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		_mpgm_recycle_accum += _delta
 		if _mpgm_recycle_accum >= 0.25:
 			var step: float = _mpgm_recycle_accum
 			_mpgm_recycle_accum = 0.0
+			_mpgm_tune_cube_syncs()
 			_mpgm_recycle_stuck_junk(step)
 	super(_delta)
 
 
+func _mpgm_tune_cube_syncs() -> void:
+	if junk_instances.size() <= 8:
+		return
+	for k in junk_instances.keys():
+		var junk = junk_instances[k]
+		if junk == null or not is_instance_valid(junk):
+			_mpgm_sync_tuned.erase(k)
+			continue
+		if _mpgm_sync_tuned.has(k):
+			continue
+		_mpgm_sync_tuned[k] = true
+		var stack: Array[Node] = [junk]
+		while not stack.is_empty():
+			var cur: Node = stack.pop_back()
+			if cur is MultiplayerSynchronizer:
+				var sync := cur as MultiplayerSynchronizer
+				sync.replication_interval = maxf(sync.replication_interval, 0.045)
+				sync.delta_interval = maxf(sync.delta_interval, 0.045)
+			for ch in cur.get_children():
+				stack.append(ch)
+
+
 func set_active(_active: bool):
 	_mpgm_idle_time.clear()
-	if _active and multiplayer.is_server():
+	_mpgm_sync_tuned.clear()
+	if _active and multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		var pcount: int = spawn_points.size()
 		if pcount <= 0 and PlayerManager != null and PlayerManager.player_presences != null:
 			pcount = PlayerManager.player_presences.size()

@@ -68,13 +68,13 @@ func update_counter():
 
 func _on_area_entered(body):
 	super(body)
-	if mpgm_score_mult != 1 and multiplayer.is_server():
+	if mpgm_score_mult != 1 and multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		update_counter_rpc.rpc(crates_in_area.size() * mpgm_score_mult)
 
 
 func _on_area_exited(body):
 	super(body)
-	if mpgm_score_mult != 1 and multiplayer.is_server():
+	if mpgm_score_mult != 1 and multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		update_counter_rpc.rpc(crates_in_area.size() * mpgm_score_mult)
 
 
@@ -112,7 +112,7 @@ func zz_mpgm_add_owner_rpc(network_id: int) -> void:
 @rpc("any_peer", "call_local", "reliable")
 func zz_mpgm_set_score_mult_rpc(mult: int) -> void:
 	mpgm_score_mult = maxi(1, mult)
-	if multiplayer.is_server():
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
 		update_counter_rpc.rpc(crates_in_area.size() * mpgm_score_mult)
 
 

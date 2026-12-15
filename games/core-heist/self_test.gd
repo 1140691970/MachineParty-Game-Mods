@@ -347,8 +347,8 @@ func run_self_tests(stage: Node3D) -> void:
 		return
 	stage._local_net_id = 1
 
-	# 8. Battery pool scaling (32 pool + scaled loose caps) & spawn non-overlap checks (2v2, 2v2v2, 2v2v2v2, 4v4)
-	if not _expect(stage, int(cfg.BATTERY_POOL_SIZE) == 32, "BATTERY_POOL_SIZE must be 32"):
+	# 8. Battery pool scaling (44 pool + scaled loose caps) & spawn non-overlap checks (2v2, 2v2v2, 2v2v2v2, 4v4)
+	if not _expect(stage, int(cfg.BATTERY_POOL_SIZE) == 44, "BATTERY_POOL_SIZE must be 44"):
 		return
 	if not _expect(stage, int(cfg.max_loose_standard(4, 8)) > int(cfg.max_loose_standard(2, 4)), "4-team 8p standard loose cap must scale above 2v2"):
 		return
@@ -463,7 +463,7 @@ func run_self_tests(stage: Node3D) -> void:
 			return
 		if not _expect(stage, saw_core1 and saw_core2 and saw_overdrive, "%s phase transitions (45s Core1, 60s Overdrive, 62s Core2) must all trigger" % lbl):
 			return
-		if not _expect(stage, stage._batteries.size() == int(cfg.BATTERY_POOL_SIZE), "%s battery pool size must remain fixed at 32" % lbl):
+		if not _expect(stage, stage._batteries.size() == int(cfg.BATTERY_POOL_SIZE), "%s battery pool size must remain fixed at 44" % lbl):
 			return
 		var total_pts: int = 0
 		for sc in stage._team_scores.values():

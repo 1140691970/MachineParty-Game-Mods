@@ -99,6 +99,8 @@ func shoot():
 			return
 		_mpgm_last_bot_shot_msec = now_msec
 	await super()
+	if not is_instance_valid(self) or not is_inside_tree():
+		return
 
 
 @rpc("any_peer", "call_local", "reliable")
@@ -129,6 +131,9 @@ func reload():
 		return
 	_mpgm_reloading = true
 	await super()
+	if not is_instance_valid(self) or not is_inside_tree() or not active:
+		_mpgm_reloading = false
+		return
 	if _mpgm_balanced_mag > 0:
 		magazine_capacity = _mpgm_balanced_mag
 		num_of_current_rounds_in_magazine = _mpgm_balanced_mag

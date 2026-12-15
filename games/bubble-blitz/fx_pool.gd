@@ -2,14 +2,14 @@ extends RefCounted
 
 ## Persistent FX, decal, OmniLight3D, and blast-cell object pools for Bubble Blitz.
 
-const POOL_EXPLOSION_FX := 4
-const POOL_HIT_BLOOD_FX := 3
-const POOL_BLOODMIST_FX := 2
-const POOL_EXPLOSION_DECALS := 16
-const POOL_BLOOD_DECALS := 12
-const POOL_BLAST_LIGHTS := 2
-const POOL_BLAST_CENTER_CELLS := 12
-const POOL_BLAST_ARM_CELLS := 48
+const POOL_EXPLOSION_FX := 8
+const POOL_HIT_BLOOD_FX := 6
+const POOL_BLOODMIST_FX := 4
+const POOL_EXPLOSION_DECALS := 20
+const POOL_BLOOD_DECALS := 16
+const POOL_BLAST_LIGHTS := 3
+const POOL_BLAST_CENTER_CELLS := 20
+const POOL_BLAST_ARM_CELLS := 80
 const AMBIENT_MOTE_COUNT := 16
 const EXPLOSION_SFX_MIN_INTERVAL_MS := 45
 

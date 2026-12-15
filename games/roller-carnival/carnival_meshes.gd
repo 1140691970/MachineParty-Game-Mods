@@ -1387,6 +1387,10 @@ static func _first_existing_path(candidates: Array) -> String:
 static var _roller_asset_cache: Dictionary = {}
 
 
+static func clear_caches() -> void:
+	_roller_asset_cache.clear()
+
+
 static func _get_roller_assets(roller_type: String, radius: float, length: float) -> Dictionary:
 	var key := "%s_%d_%d" % [roller_type, int(round(radius * 1000.0)), int(round(length * 1000.0))]
 	if _roller_asset_cache.has(key):
