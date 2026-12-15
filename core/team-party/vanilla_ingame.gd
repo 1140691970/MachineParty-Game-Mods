@@ -25,14 +25,6 @@ func on_game_exiting() -> void:
 	tp._early_win_triggered = false
 	tp._initial_teams_seen.clear()
 	tp.locked = false
-	for rec in tp._tracked_actors.values():
-		cleanup_actor_record(rec)
-func on_game_exiting() -> void:
-	tp.game = null
-	tp.current_minigame = null
-	tp._minigame_synced = false
-	tp._early_win_triggered = false
-	tp._initial_teams_seen.clear()
 	tp._hud_wins.clear()
 	tp._pending_actors.clear()
 	for key in tp._tracked_actors.keys():

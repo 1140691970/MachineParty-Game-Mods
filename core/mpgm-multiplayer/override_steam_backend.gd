@@ -27,15 +27,6 @@ func join_host(_player_name: String) -> void:
 	super(_player_name)
 
 
-func start_host(_player_name: String) -> void:
-	var cap: int = _mpgm_capacity()
-	if NetworkManager != null:
-		NetworkManager.max_player_count = cap
-	if "max_players" in self:
-		set("max_players", cap)
-	super(_player_name)
-
-
 func _mpgm_prune_stale_players(joining_id: int) -> void:
 	if multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
