@@ -48,18 +48,11 @@ func _mpgm_tune_cube_syncs() -> void:
 func set_active(_active: bool):
 	_mpgm_idle_time.clear()
 	_mpgm_sync_tuned.clear()
-	if _active and multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
-		var pcount: int = spawn_points.size()
-		if pcount <= 0 and PlayerManager != null and PlayerManager.player_presences != null:
-			pcount = PlayerManager.player_presences.size()
-		if pcount > 8:
-			spawn_interval = 4.2
-			min_spawn_interval = 2.3
-		else:
-			spawn_interval = 3.8
-			min_spawn_interval = 2.0
-		time_to_spawn_interval_limit = 35.0
-		elapsed = 0.0
+	if multiplayer != null and multiplayer.has_multiplayer_peer() and multiplayer.is_server():
+		if _active:
+			elapsed = 0.0
+		elif timer != null and is_instance_valid(timer):
+			timer.stop()
 	super(_active)
 
 

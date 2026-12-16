@@ -38,6 +38,7 @@ const MULTIPLAYER_OVERRIDES := {
 	"res://minigames/scavenger_chairs/components/player/scripts/scavanger_chairs_player.gd": "official_games/override_scavenger_chairs_player.gd",
 	"res://minigames/chisel_gauntlet_multiplayer/scripts/chisel_gauntlet.gd": "official_games/override_chisel_gauntlet.gd",
 	"res://minigames/chisel_gauntlet_multiplayer/components/player/scripts/chisel_gauntlet_player.gd": "official_games/override_chisel_gauntlet_player.gd",
+	"res://minigames/chisel_gauntlet_multiplayer/components/player/components/interaction_handler/interaction_handler.gd": "official_games/override_chisel_interaction_handler.gd",
 	"res://minigames/chisel_gauntlet_multiplayer/states/round_eliminate.gd": "official_games/override_chisel_round_eliminate.gd",
 	"res://minigames/junk_platform/scripts/junk_platform.gd": "official_games/override_junk_platform.gd",
 	"res://minigames/junk_platform/scripts/junk_handler.gd": "official_games/override_junk_handler.gd",

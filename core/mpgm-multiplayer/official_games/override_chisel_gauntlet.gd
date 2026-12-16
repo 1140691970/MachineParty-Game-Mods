@@ -77,6 +77,20 @@ func _ready() -> void:
 	if _mpgm_want > 8:
 		_lift_jumbotron_preview()
 		_setup_second_shotgun()
+	_disable_non_interactive_ray_pickable()
+
+
+func _disable_non_interactive_ray_pickable() -> void:
+	var colliders := get_node_or_null("Colliders")
+	if colliders == null:
+		return
+	var stack: Array[Node] = [colliders]
+	while not stack.is_empty():
+		var cur: Node = stack.pop_back()
+		if cur is CollisionObject3D:
+			(cur as CollisionObject3D).input_ray_pickable = false
+		for ch in cur.get_children():
+			stack.append(ch)
 
 
 func _setup_seats(force_want: int = -1) -> void:
@@ -87,12 +101,14 @@ func _setup_seats(force_want: int = -1) -> void:
 	var want: int = clampi(force_want, 2, 12) if force_want > 0 else _target_count()
 	_mpgm_want = want
 	if want <= 4:
+		_disable_non_interactive_ray_pickable()
 		return
 
 	if want <= 8:
 		_setup_seats_8(want)
 	else:
 		_setup_seats_9_16(want)
+	_disable_non_interactive_ray_pickable()
 
 
 func _setup_seats_8(want: int) -> void:

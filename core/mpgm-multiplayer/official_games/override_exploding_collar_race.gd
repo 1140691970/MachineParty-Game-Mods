@@ -30,6 +30,10 @@ var _mpgm_bot_heartbeat: float = 0.0
 var _mpgm_last_sent_bots: Dictionary = {} # nid -> [pos, yaw, moving, alive]
 var _mpgm_remote_bot_targets: Dictionary = {} # nid -> {pos, yaw, moving, alive}
 var _mpgm_remote_bot_nodes: Dictionary = {} # nid -> Node3D
+var _mpgm_game_ended: bool = false
+var _mpgm_watchdog_accum: float = 0.0
+var _mpgm_dead_since: Dictionary = {} # nid -> elapsed seconds while lives <= 0 and not active
+var _mpgm_harvester_done_time: float = 0.0
 
 
 static func _unlock_spawners(node: Node) -> void:
@@ -158,6 +162,11 @@ func _spread_x_row(count: int, half_x: float, z: float, x_offset: float) -> Arra
 
 
 func spawn_players():
+	_mpgm_game_ended = false
+	_mpgm_watchdog_accum = 0.0
+	_mpgm_dead_since.clear()
+	_mpgm_harvester_done_time = 0.0
+	_mpgm_dead_order.clear()
 	var want: int = maxi(int(PlayerManager.player_presences.size()), player_spawn_positions.size())
 	if player_spawn_positions.size() < want:
 		_setup_staggered_spawns(clampi(want, 1, 12))
@@ -183,9 +192,19 @@ func _on_player_exploded(network_id):
 
 
 func check_game_end():
+	if _mpgm_game_ended:
+		return
 	if active_players.is_empty():
+		_mpgm_game_ended = true
 		_apply_ranked_scores()
 	super()
+
+
+func _on_finish_area_entered(body):
+	if body is ExplodingCollarRacePlayer:
+		if not body.active or finished_players.has(body):
+			return
+	super(body)
 
 
 func _apply_ranked_scores() -> void:
@@ -375,10 +394,76 @@ func zz_mpgm_sync_bot_players_reliable_rpc(batch: Array) -> void:
 	_ingest_bot_players_batch(batch, true)
 
 
+func _mpgm_prune_active_players() -> void:
+	for i in range(active_players.size() - 1, -1, -1):
+		var p = active_players[i]
+		if p == null or not is_instance_valid(p) or p.player_presence == null:
+			active_players.remove_at(i)
+
+
+func _mpgm_run_round_watchdog(step: float) -> void:
+	if _mpgm_game_ended:
+		return
+	if state_machine == null or state_machine.current_state == null or String(state_machine.current_state.name) != "Play":
+		return
+	var active_peers := {1: true}
+	if not GameManager.local_game and multiplayer != null and multiplayer.has_multiplayer_peer():
+		for pid in multiplayer.get_peers():
+			active_peers[int(pid)] = true
+	var has_harv_dir: bool = false
+	var harv_dir: Vector3 = Vector3.FORWARD
+	if harvester != null and is_instance_valid(harvester) and harvester.active:
+		var harv_vec: Vector3 = harvester.end_position - harvester.start_position
+		if harv_vec.length_squared() > 0.01:
+			has_harv_dir = true
+			harv_dir = harv_vec.normalized()
+	for p in active_players.duplicate():
+		if p == null or not is_instance_valid(p) or p.player_presence == null:
+			active_players.erase(p)
+			continue
+		var nid: int = int(p.player_presence.network_id)
+		if finished_players.has(p):
+			active_players.erase(p)
+			_mpgm_dead_since.erase(nid)
+			continue
+		if not GameManager.local_game and not _is_bot_id(nid) and not active_peers.has(nid):
+			remove_active_player_rpc.rpc(nid, true)
+			_mpgm_dead_since.erase(nid)
+			continue
+		if p.lives <= 0 and not p.active:
+			var dead_elapsed: float = float(_mpgm_dead_since.get(nid, 0.0)) + step
+			_mpgm_dead_since[nid] = dead_elapsed
+			if dead_elapsed >= 4.5:
+				if not _mpgm_dead_order.has(nid):
+					_mpgm_dead_order.append(nid)
+				remove_active_player_rpc.rpc(nid)
+				_mpgm_dead_since.erase(nid)
+			continue
+		_mpgm_dead_since.erase(nid)
+		if p.active and p.lives > 0 and has_harv_dir:
+			if (p.global_position - harvester.global_position).dot(harv_dir) < -3.5:
+				p.explode_rpc.rpc(999)
+	if harvester != null and is_instance_valid(harvester) and harvester.active and harvester.global_position.distance_to(harvester.end_position) < 0.5:
+		_mpgm_harvester_done_time += step
+		if _mpgm_harvester_done_time >= 15.0:
+			for p in active_players.duplicate():
+				if is_instance_valid(p) and p.active:
+					p.explode_rpc.rpc(999)
+	if active_players.is_empty() and not _mpgm_game_ended:
+		check_game_end()
+
+
 func _physics_process(delta: float) -> void:
+	_mpgm_prune_active_players()
+	super._physics_process(delta)
 	if GameManager.local_game or multiplayer == null or not multiplayer.has_multiplayer_peer():
 		return
 	if multiplayer.is_server():
+		_mpgm_watchdog_accum += delta
+		if _mpgm_watchdog_accum >= 0.5:
+			var step: float = _mpgm_watchdog_accum
+			_mpgm_watchdog_accum = 0.0
+			_mpgm_run_round_watchdog(step)
 		if active_players.is_empty() or multiplayer.get_peers().is_empty():
 			return
 		_mpgm_bot_sync_accum += delta

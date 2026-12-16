@@ -146,11 +146,11 @@ func _expand_platforms() -> void:
 	_update_compactor_visibility_layers(0.0)
 
 	if junk_handler != null:
-		# Cap active synced RigidBody3D cubes at 72 (combined with faster idle recycling)
+		# Cap active synced RigidBody3D cubes (combined with idle recycling)
 		# so 12P never floods physics or MultiplayerSynchronizer bandwidth.
-		junk_handler.max_junk = clampi(want * 6, 36, 72)
-		if "mpgm_stuck_recycle_time" in junk_handler and want > 8:
-			junk_handler.mpgm_stuck_recycle_time = 12.0
+		junk_handler.max_junk = clampi(want * 8, 40, 84)
+		if "mpgm_stuck_recycle_time" in junk_handler:
+			junk_handler.mpgm_stuck_recycle_time = 12.0 if want > 8 else 15.0
 		junk_handler.platform_radius = 5.0 * plat_scale
 
 	var extra_r: float = maxf(0.0, radius - 18.385)

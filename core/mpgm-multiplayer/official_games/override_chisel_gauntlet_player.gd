@@ -283,6 +283,25 @@ func _mpgm_hide_others(hide_them: bool) -> void:
 
 
 @rpc("any_peer", "call_local", "reliable")
+func set_player_presence(_network_id: int):
+	super(_network_id)
+	if not GameManager.local_game and interaction_handler != null:
+		var is_local: bool = _mpgm_is_local_view()
+		if interaction_handler.submit_button != null:
+			interaction_handler.submit_button.input_ray_pickable = is_local
+		if interaction_handler.reset_button != null:
+			interaction_handler.reset_button.input_ray_pickable = is_local
+		if not is_local and interaction_handler.cube_segment_parent_node != null:
+			var stack: Array[Node] = [interaction_handler.cube_segment_parent_node]
+			while not stack.is_empty():
+				var cur: Node = stack.pop_back()
+				if cur is CollisionObject3D:
+					(cur as CollisionObject3D).input_ray_pickable = false
+				for ch in cur.get_children():
+					stack.append(ch)
+
+
+@rpc("any_peer", "call_local", "reliable")
 func look_at_rpc(target: ChiselGauntletPlayer.LookAtTarget):
 	if not alive:
 		return
